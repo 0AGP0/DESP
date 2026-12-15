@@ -1,0 +1,968 @@
+/** DESP canlı bakış — lab mock + prod mountRay. */
+(function () {
+  window.escapeHtml =
+    window.escapeHtml ||
+    function (v) {
+      return String(v == null ? "" : v).replace(/[&<>"']/g, (ch) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])
+      );
+    };
+
+  window.mountRay = function mountRay(root, opts) {
+    opts = opts || {};
+    const live = !!opts.live;
+    const lab = !!opts.lab || !live;
+    let CAST = opts.cast || window.DESP_CAST || [];
+    let shared = opts.shared || null;
+    let S = opts.sample || window.DESP_SAMPLE;
+    if (!root || !S) return null;
+
+    let castId = S.id || (CAST[0] && CAST[0].id) || "";
+    let hubNote = null;
+    let lastSig = "";
+
+    document.documentElement.classList.add(live ? "canli-live" : "canli-lab");
+    root.className = "canli-root";
+    root.setAttribute("data-live", live ? "1" : "0");
+
+  const SHELL = `
+  <div class="sky" id="sky" data-period="ogle" aria-hidden="true">
+    <div class="sky-shot" data-show="sabah"></div>
+    <div class="sky-shot" data-show="ogle"></div>
+    <div class="sky-shot" data-show="aksam"></div>
+    <div class="sky-shot" data-show="gece"></div>
+    <div class="sky-veil"></div>
+  </div>
+  ${lab ? `<div class="lab-bar">
+    <a href="/web/lab/index.html">← lab</a>
+    <strong>canlı bakış</strong>
+    <div class="lab-periods" id="lab-periods" aria-label="Saat dilimi önizleme">
+      <button type="button" data-period="sabah">sabah</button>
+      <button type="button" data-period="ogle">öğle</button>
+      <button type="button" data-period="aksam">akşam</button>
+      <button type="button" data-period="gece">gece</button>
+    </div>
+    <span class="hint">lab önizleme</span>
+  </div>` : ""}
+  <div class="shell" id="canli-shell">
+    <div class="app" id="app-phone">
+      <header class="top" id="top"></header>
+      <main class="pane" id="pane" tabindex="-1"></main>
+      <nav class="nav" id="nav" aria-label="Bölümler"></nav>
+    </div>
+    <aside class="desk-status" id="desk-status" aria-label="Durum"></aside>
+  </div>
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="sheet" id="sheet" aria-hidden="true" role="dialog" aria-label="Durum">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h2>Durum</h2>
+      <button type="button" class="sheet-x" id="sheet-close" aria-label="Kapat">×</button>
+    </div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </aside>`;
+
+    root.innerHTML = SHELL;
+
+    const q = (id) => root.querySelector("#" + id);
+    const shellEl = q("canli-shell");
+
+  const NAV = [
+    ["bugun", "Bugün"],
+    ["sosyal", "Paylaşım"],
+    ["daha", "Daha fazla"],
+  ];
+  const MORE = [
+    ["para", "Parası", "Para, sipariş, eşya ve evcil"],
+    ["is", "İşi", "Mesleği ve işte ilerlemesi"],
+    ["yakin", "Yakınları", "Kimlerle ne kadar yakın"],
+    ["anilar", "Anıları", "Aklında kalanlar"],
+    ["dunya", "Dışarıdaki dünya", "Haber, hava ve mahalle"],
+  ];
+  const ORDER_ST = {
+    yolda: "Yolda",
+    siparis: "Yolda",
+    "sipariş": "Yolda",
+    kapida: "Kapıda",
+    "kapıda bekliyor": "Kapıda",
+    teslim: "Evde",
+    "kullanıldı": "Kullanıyor",
+    kullanildi: "Kullanıyor",
+    "satıldı": "Satıldı",
+    satildi: "Satıldı",
+  };
+  const DEATH_CAUSE = {
+    physical_neglect: "Bakımsızlık",
+    crisis_decision: "Kriz kararı",
+    old_age: "Yaşlılık",
+  };
+  const JOURNAL_FILTERS = [
+    ["tumu", "Tümü"],
+    ["is", "İş"],
+    ["sosyal", "Sosyal"],
+    ["bakim", "Bakım"],
+    ["gezinme", "Gezinme"],
+    ["eglence", "Eğlence"],
+    ["diger", "Diğer"],
+  ];
+  const MEM_LAYER = {
+    gun: "Günlük anılar",
+    hafta: "Haftalık özet",
+    yil: "Yıllık anılar",
+  };
+
+  const KIND_LAB = {
+    uyku: "Uyku",
+    yemek: "Yemek",
+    bakim: "Bakım",
+    sosyal: "Sosyal",
+    is: "İş",
+    eglence: "Eğlence",
+    gezinme: "Gezinme",
+    alisveris: "Alışveriş",
+    dusunce: "Düşünce",
+    disari: "Dışarı",
+    diger: "Diğer",
+  };
+
+  const NEED_ORDER = ["hunger", "energy", "hygiene", "bladder", "fun", "social"];
+  const NEED_HUMAN = {
+    hunger: { lab: "Tokluk", good: "Tok", mid: "Biraz aç", bad: "Aç" },
+    energy: { lab: "Enerji", good: "Dinç", mid: "Yorgun", bad: "Bitkin" },
+    hygiene: { lab: "Temizlik", good: "Bakımlı", mid: "Orta", bad: "İhmal" },
+    bladder: { lab: "Mesane", good: "Rahat", mid: "Sıkışıyor", bad: "Acil" },
+    fun: { lab: "Eğlence", good: "Keyifli", mid: "Sıkılıyor", bad: "Sıkılmış" },
+    social: { lab: "Sosyal", good: "Bağlı", mid: "Biraz yalnız", bad: "Yalnız" },
+  };
+
+  let tab = "bugun";
+  let moreSub = null;
+  let sosMode = "akis";
+  let dmPeer = null;
+  let sheetOpen = false;
+  let gunlukFilter = "tumu";
+  let soldOpen = false;
+  let expandKey = null;
+
+  const esc = (v) =>
+    String(v == null ? "" : v).replace(/[&<>"']/g, (ch) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])
+    );
+
+  function hueOf(idOrName) {
+    const c = CAST.find((x) => x.id === idOrName || x.name === idOrName);
+    if (c && c.hue != null) return c.hue;
+    const api = window.DESP_API;
+    if (api && typeof api.hueOf === "function") return api.hueOf(idOrName, 45);
+    return 45;
+  }
+  function face(h, dead) {
+    const hue = Number(h) || 45;
+    if (dead) return `background:hsl(${hue} 8% 62%)`;
+    return `background:hsl(${hue} 48% 58%)`;
+  }
+  /* NEED_BANDS SSOT ile aynı: bad=35, warn=50 (yüksek = iyi) */
+  function tone(n) {
+    const v = Number(n) || 0;
+    if (v < 35) return "kotu";
+    if (v < 50) return "warn";
+    return "iyi";
+  }
+  function moodPip() {
+    const m = Number(S.mood) || 50;
+    const d = Number(S.depression) || 0;
+    if (d >= 50 || m < 30) return "bad";
+    if (d >= 30 || m < 50) return "warn";
+    return "";
+  }
+  function channelLab(ch) {
+    if (ch === "telefon") return "Telefondan";
+    if (ch === "bilgisayar") return "Bilgisayardan";
+    return null;
+  }
+  function money(n) {
+    if (n == null || Number.isNaN(Number(n))) return "—";
+    return Number(n).toLocaleString("tr-TR") + " ₺";
+  }
+  function needIcon(key) {
+    const s = 'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"';
+    if (key === "hunger")
+      return `<svg viewBox="0 0 24 24" ${s}><path d="M4 10h16l-1.5 9H5.5L4 10z"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>`;
+    if (key === "energy")
+      return `<svg viewBox="0 0 24 24" ${s}><path d="M13 3 6 14h6l-1 7 7-11h-6l1-7z"/></svg>`;
+    if (key === "hygiene")
+      return `<svg viewBox="0 0 24 24" ${s}><path d="M7 11c0-4 2.5-7 5-7s5 3 5 7c0 4-5 9-5 9s-5-5-5-9z"/></svg>`;
+    if (key === "bladder")
+      return `<svg viewBox="0 0 24 24" ${s}><path d="M12 3c-2.5 3-4 5.5-4 8a4 4 0 0 0 8 0c0-2.5-1.5-5-4-8z"/><path d="M10 19h4"/></svg>`;
+    if (key === "fun")
+      return `<svg viewBox="0 0 24 24" ${s}><circle cx="12" cy="12" r="8"/><path d="M8.5 14s1.5 2.5 3.5 2.5 3.5-2.5 3.5-2.5M9 10h.01M15 10h.01"/></svg>`;
+    return `<svg viewBox="0 0 24 24" ${s}><circle cx="9" cy="9" r="3"/><circle cx="16" cy="10" r="2.5"/><path d="M4 19c1-3 3-4.5 5.5-4.5S14 16 15 19"/></svg>`;
+  }
+  function humanAlert(text) {
+    const t = (text || "").toLowerCase();
+    if (t.includes("eğlence")) return "Sıkılmış görünüyor";
+    if (t.includes("açlık") || t.includes("aç")) return "Acıkmaya başladı";
+    if (t.includes("kira")) return "Kira yaklaşıyor";
+    return text;
+  }
+  function isDesktop() {
+    return window.matchMedia("(min-width: 900px)").matches;
+  }
+
+  function setSheet(open) {
+    if (isDesktop()) {
+      sheetOpen = false;
+      return;
+    }
+    sheetOpen = open;
+    const sheet = q("sheet");
+    const scrim = q("scrim");
+    sheet.classList.toggle("on", open);
+    sheet.setAttribute("aria-hidden", open ? "false" : "true");
+    scrim.hidden = !open;
+    scrim.classList.toggle("on", open);
+    if (open) renderStatusBody();
+  }
+
+  function renderTop() {
+    const online = S.deviceOnline !== false;
+    const pip = moodPip();
+    q("top").innerHTML = `
+      <button type="button" class="top-av" style="${face(hueOf(S.id))}" data-open-sheet aria-label="Durumu aç">
+        <span class="mood-pip ${pip}"></span>
+      </button>
+      <button type="button" class="top-mid" data-open-sheet style="text-align:left">
+        <div class="top-name">
+          <i class="live ${online ? "" : "off"}" aria-hidden="true"></i>
+          ${esc(S.name)}
+        </div>
+        <p class="top-doing">${esc(S.pending || S.doing === "Bekliyor" ? "Henüz güncellenmedi" : S.doing)}</p>
+      </button>
+      <div class="top-right">
+        <span class="clock">${esc(S.gameClock || "")}</span>
+        <button type="button" class="durum-btn" data-open-sheet>Durumu</button>
+      </div>`;
+  }
+
+  function needTrendHtml(key) {
+    const trend = S.needsTrend;
+    if (!trend || !trend.delta || trend.delta[key] == null) return "";
+    const d = Math.round(Number(trend.delta[key]) || 0);
+    if (Math.abs(d) < 1)
+      return `<span class="need-trend flat" title="Son ${esc(trend.windowMin || "")} dk">→</span>`;
+    const up = d > 0;
+    return `<span class="need-trend ${up ? "up" : "down"}" title="Son ${esc(
+      trend.windowMin || ""
+    )} dk">${up ? "▲" : "▼"} ${Math.abs(d)}</span>`;
+  }
+
+  function needsTilesHtml() {
+    return NEED_ORDER.map((k) => {
+      const val = Number((S.needs || {})[k]) || 0;
+      const meta = NEED_HUMAN[k];
+      const t = tone(val);
+      const phrase = t === "iyi" ? meta.good : t === "warn" ? meta.mid : meta.bad;
+      const pct = Math.max(0, Math.min(100, val));
+      const tr = needTrendHtml(k);
+      return `<div class="need-tile" data-t="${t}">
+        <div class="need-tile-top">
+          <span class="need-tile-ico">${needIcon(k)}</span>
+          <span class="need-lab">${esc(meta.lab)}</span>
+          ${tr}
+        </div>
+        <div class="need-bar"><i style="width:${pct}%"></i></div>
+        <div class="need-tile-foot">
+          <span class="need-phrase">${esc(phrase)}</span>
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  function moodletsHtml() {
+    const moodlets = [];
+    const dep = Number(S.depression) || 0;
+    if (dep >= 30) {
+      moodlets.push({
+        bad: dep >= 50,
+        text: dep >= 50 ? "İç sıkıntısı ağır" : "İç sıkıntısı var",
+      });
+    }
+    (S.alerts || []).forEach((a) => {
+      if (a.level === "info") return;
+      moodlets.push({ bad: a.level === "kotu", text: humanAlert(a.text) });
+    });
+    if (!moodlets.length) return "";
+    return `<div class="moodlets">${moodlets
+      .slice(0, 4)
+      .map((m) => `<span class="moodlet ${m.bad ? "bad" : ""}">${esc(m.text)}</span>`)
+      .join("")}</div>`;
+  }
+
+  /** Mobil sheet: kimlik + his (üst çubuk sheet’te yok). */
+  function statusBodyHtml() {
+    const ch = channelLab(S.channelNow);
+    const place = [S.room, ch].filter(Boolean).join(" · ");
+    const thought = S.thoughts && S.thoughts[0] ? S.thoughts[0].label : null;
+    const online = S.deviceOnline !== false;
+    const whoDoing =
+      S.pending || S.doing === "Bekliyor"
+        ? "Henüz güncellenmedi"
+        : S.doing || "—";
+
+    return `
+      <div class="status-who">
+        <div class="status-who-name">
+          <i class="live ${online ? "" : "off"}" aria-hidden="true"></i>
+          ${esc(S.name)}
+        </div>
+        <p class="status-who-doing">${esc(whoDoing)}</p>
+        <p class="place-line">${esc(place || "Yeri bilinmiyor")}</p>
+      </div>
+      ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
+      ${moodletsHtml()}
+      <div class="needs" aria-label="Nasıl hissediyor">${needsTilesHtml()}</div>`;
+  }
+
+  /** Masaüstü sağ: kimlik yok (solda var) — düşünce, uyarı, ihtiyaçlar. */
+  function deskBodyHtml() {
+    const thought = S.thoughts && S.thoughts[0] ? S.thoughts[0].label : null;
+    return `
+      <div class="desk-panel-head">
+        <h2>İhtiyaçlar</h2>
+      </div>
+      ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
+      ${moodletsHtml()}
+      <div class="needs" aria-label="İhtiyaçlar">${needsTilesHtml()}</div>`;
+  }
+
+  function renderStatusBody() {
+    q("sheet-body").innerHTML = statusBodyHtml();
+    const desk = q("desk-status");
+    if (desk) desk.innerHTML = deskBodyHtml();
+    const sheetTitle = document.querySelector("#sheet .sheet-head h2");
+    if (sheetTitle) sheetTitle.textContent = S.name || "Durum";
+  }
+
+  function renderNav() {
+    q("nav").innerHTML = NAV.map(([id, lab]) => {
+      const on = tab === id ? "on" : "";
+      return `<button type="button" class="${on}" data-tab="${id}"${on ? ' aria-current="page"' : ""}>${esc(lab)}</button>`;
+    }).join("");
+  }
+
+  function pageSosyal() {
+    if (dmPeer) {
+      const dm = (S.dms || []).find((d) => d.peer === dmPeer);
+      if (!dm) {
+        dmPeer = null;
+        return pageSosyal();
+      }
+      const ch = channelLab(dm.channel);
+      const bubbles = (dm.thread || [])
+        .map((m) => {
+          const self = m.who === S.name;
+          return `<div class="msg ${self ? "self" : ""}"><div class="who">${esc(m.who)} · ${esc(m.t || "")}</div>${esc(m.text)}</div>`;
+        })
+        .join("");
+      return `
+        <button type="button" class="back" data-dm-back>← Yazışmalar</button>
+        <h2 style="margin-top:0">${esc(dmPeer)}</h2>
+        ${ch ? `<p class="note">${esc(ch)}</p>` : ""}
+        ${bubbles || '<p class="empty">Bu konuşmada henüz mesaj yok.</p>'}`;
+    }
+
+    const tabs = `<div class="tabs-mini">
+      <button type="button" data-sos="akis" class="${sosMode === "akis" ? "on" : ""}">Paylaşımlar</button>
+      <button type="button" data-sos="yazi" class="${sosMode === "yazi" ? "on" : ""}">Yazışmalar</button>
+    </div>`;
+
+    if (sosMode === "yazi") {
+      const list = (S.dms || [])
+        .map((d) => {
+          const last = (d.thread || [])[(d.thread || []).length - 1];
+          const ch = channelLab(d.channel);
+          const preview = last
+            ? last.text
+            : "Henüz mesaj yok";
+          const whenBits = [ch, d.when].filter(Boolean).join(" · ");
+          return `<li class="${d.unread ? "unread" : ""}" data-dm="${esc(d.peer)}">
+            <div class="av" style="${face(hueOf(d.peer))}"></div>
+            <div><div class="name">${esc(d.peer)}</div><div class="preview">${esc(preview)}</div></div>
+            <span class="when">${esc(whenBits)}</span>
+          </li>`;
+        })
+        .join("");
+      return `${tabs}
+        <ul class="inbox">${list || '<li class="empty">Henüz yazışma yok</li>'}</ul>`;
+    }
+
+    const stories = (S.stories || [])
+      .map(
+        (st) => `<div class="story ${st.seen ? "seen" : ""}">
+        <div class="ring"><div class="av" style="${face(st.hue)}"></div></div>
+        ${esc(st.who)}
+      </div>`
+      )
+      .join("");
+
+    const posts = (S.feed || [])
+      .map(
+        (p) => `<article class="post">
+        <div class="post-h">
+          <div class="av" style="${face(p.hue)}"></div>
+          <span>${esc(p.who)}</span>
+          <span class="ago">${esc(p.ago || "")}</span>
+        </div>
+        ${p.image_url ? `<img src="${esc(p.image_url)}" alt="" loading="lazy">` : ""}
+        <p class="cap">${esc(p.caption || "")}</p>
+        <div class="meta">${esc(p.likes || 0)} kişi beğendi${p.comments ? ` · ${esc(p.comments)} yorum` : ""}</div>
+      </article>`
+      )
+      .join("");
+
+    return `${tabs}
+      ${stories ? `<p class="stories-lab">Kısa anlar</p><div class="stories">${stories}</div>` : ""}
+      ${posts || '<p class="empty">Henüz paylaşım yok — bekleniyor.</p>'}`;
+  }
+
+  function journalMatch(kind, filter) {
+    if (filter === "tumu") return true;
+    if (filter === "bakim") return kind === "yemek" || kind === "uyku" || kind === "bakim";
+    if (filter === "diger")
+      return kind === "diger" || kind === "alisveris" || kind === "dusunce" || kind === "disari";
+    return kind === filter;
+  }
+
+  function pageAnit() {
+    const m = S.memorial || {};
+    const cause = DEATH_CAUSE[m.cause] || m.cause || "—";
+    return `
+      <h2>Anıt</h2>
+      <div class="card">
+        <div class="lab">${esc(S.name || "Desp")}</div>
+        <div style="font-weight:700;font-size:1.15rem;margin-top:0.25rem">${esc(cause)}</div>
+        <div style="margin-top:0.45rem;color:var(--mute);font-size:0.9rem">${esc([m.room, m.date].filter(Boolean).join(" · ") || "—")}</div>
+        ${m.text ? `<p style="margin:0.85rem 0 0;line-height:1.45">${esc(m.text)}</p>` : ""}
+      </div>`;
+  }
+
+  function pageBugun() {
+    const raw =
+      S.journal && S.journal.length
+        ? S.journal
+        : (S.lifeLog || []).map((e) => ({
+            day: "Bugün",
+            t: e.t,
+            title: e.text,
+            kind: e.kind,
+            detail: null,
+            lines: e.lines,
+            place: e.place,
+            channel: e.channel,
+            chat: e.chat,
+          }));
+    const filtered = raw.filter((e) => journalMatch(e.kind, gunlukFilter));
+    const counts = {};
+    JOURNAL_FILTERS.forEach(([k]) => {
+      counts[k] =
+        k === "tumu" ? raw.length : raw.filter((e) => journalMatch(e.kind, k)).length;
+    });
+    const filters = JOURNAL_FILTERS.map(([id, lab]) => {
+      const n = counts[id] || 0;
+      if (id !== "tumu" && n === 0) return "";
+      return `<button type="button" class="j-filter ${gunlukFilter === id ? "on" : ""}" data-jfilter="${id}">${esc(lab)}</button>`;
+    }).join("");
+
+    const groups = [];
+    let cur = null;
+    filtered.forEach((e) => {
+      const day = e.day || "Bugün";
+      if (!cur || cur.day !== day) {
+        cur = { day, items: [] };
+        groups.push(cur);
+      }
+      cur.items.push(e);
+    });
+    const body = groups.length
+      ? groups
+          .map((g) => {
+            const rows = g.items
+              .map((e, i) => {
+                const title = e.title || e.text || "";
+                const lines = Array.isArray(e.lines) ? e.lines.filter(Boolean) : [];
+                const chat = Array.isArray(e.chat) ? e.chat : [];
+                const key = `${g.day}|${e.t || ""}|${title}|${i}`;
+                const isGez = e.kind === "gezinme" || lines.length > 2 || chat.length > 0;
+                const preview = [];
+                if (e.detail) preview.push(e.detail);
+                lines.slice(0, isGez ? 1 : 3).forEach((ln) => {
+                  if (ln && ln !== title && !preview.includes(ln)) preview.push(ln);
+                });
+                const open = expandKey === key;
+                const extra =
+                  open && isGez
+                    ? `<div class="tl-extra">${lines
+                        .slice(preview.length ? 1 : 0)
+                        .map((d) => `<div class="tl-detail">${esc(d)}</div>`)
+                        .join("")}${chat
+                        .map(
+                          (c) =>
+                            `<div class="tl-detail"><b>${esc(c.who || "")}</b> ${esc(c.text || "")}</div>`
+                        )
+                        .join("")}</div>`
+                    : "";
+                const detail = preview
+                  .map((d) => `<div class="tl-detail">${esc(d)}</div>`)
+                  .join("");
+                const meta = [KIND_LAB[e.kind], e.place, channelLab(e.channel)]
+                  .filter(Boolean)
+                  .join(" · ");
+                const place = meta
+                  ? `<div class="tl-detail">${esc(meta)}</div>`
+                  : "";
+                const toggle =
+                  isGez && (lines.length > 1 || chat.length)
+                    ? `<button type="button" class="tl-more" data-expand="${esc(key)}">${open ? "Daralt" : "Ayrıntı"}</button>`
+                    : "";
+                return `<li><time>${esc(e.t || "")}</time><div><div class="tl-title">${esc(title)}</div>${detail}${extra}${place}${toggle}</div></li>`;
+              })
+              .join("");
+            return `<h3 class="day-h">${esc(g.day)}</h3><ul class="timeline">${rows}</ul>`;
+          })
+          .join("")
+      : '<p class="empty">Bu filtrede kayıt yok</p>';
+    return `
+      <h2>Bugün neler oldu</h2>
+      <div class="j-filters">${filters}</div>
+      ${body}`;
+  }
+
+  function pageDaha() {
+    if (moreSub) return pageMoreSub(moreSub);
+    const items = MORE.map(
+      ([id, t, h]) => `<li>
+        <button type="button" data-more="${id}">
+          <span><div class="t">${esc(t)}</div><div class="h">${esc(h)}</div></span>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+      </li>`
+    ).join("");
+    return `
+      <h2>Hayatının diğer yanları</h2>
+      <ul class="more-list">${items}</ul>`;
+  }
+
+  function pageMoreSub(id) {
+    const meta = MORE.find((x) => x[0] === id);
+    const title = meta ? meta[1] : id;
+    const back = `<button type="button" class="back" data-more-back>← Daha fazla</button>
+      <h2 style="margin-top:0">${esc(title)}</h2>`;
+
+    if (id === "para") {
+      const rows = (S.economy || [])
+        .slice(0, 10)
+        .map((e) => {
+          const neg = Number(e.amount) < 0;
+          const when = [e.day, e.time].filter(Boolean).join(" · ");
+          return `<div class="row"><span>${esc(when)} · ${esc(e.title)}</span>
+            <span class="${neg ? "neg" : "pos"}">${neg ? "" : "+"}${esc(e.amount)} ₺</span></div>`;
+        })
+        .join("");
+      const orders = (S.orders || [])
+        .map((o) => {
+          const st = ORDER_ST[o.status] || o.status || "Yolda";
+          const sub = [o.when, o.place && o.place !== "—" ? o.place : null]
+            .filter(Boolean)
+            .join(" · ");
+          return `<div class="order-row">
+            <div><strong>${esc(o.item)}</strong>${sub ? `<div class="inv-sub">${esc(sub)}</div>` : ""}</div>
+            <span class="order-st">${esc(st)}</span>
+          </div>`;
+        })
+        .join("");
+      const owned = (S.inventory || []).filter(
+        (it) => it.status !== "satıldı" && it.status !== "satildi"
+      );
+      const sold = (S.inventory || []).filter(
+        (it) => it.status === "satıldı" || it.status === "satildi"
+      );
+      const invRows = owned
+        .map((it) => {
+          const st = ORDER_ST[it.status] || "";
+          const sub = [it.place, it.since, st].filter(Boolean).join(" · ");
+          return `<div class="inv-row"><strong>${esc(it.item)}</strong>${
+            sub ? `<div class="inv-sub">${esc(sub)}</div>` : ""
+          }</div>`;
+        })
+        .join("");
+      const soldRows = sold
+        .map(
+          (it) =>
+            `<div class="inv-row sold"><strong>${esc(it.item)}</strong><div class="inv-sub">Satıldı${it.since ? " · " + esc(it.since) : ""}</div></div>`
+        )
+        .join("");
+      const extras = [];
+      if (Number(S.debt) > 0)
+        extras.push(`<div class="mini-stat"><span>Borç</span><b class="neg">${esc(money(S.debt))}</b></div>`);
+      if (Number(S.invested) > 0)
+        extras.push(`<div class="mini-stat"><span>Yatırım</span><b>${esc(money(S.invested))}</b></div>`);
+      const g = S.gambling || {};
+      if (Number(g.sessions) > 0 || Number(g.net) !== 0)
+        extras.push(
+          `<div class="mini-stat"><span>Kumar</span><b class="${Number(g.net) < 0 ? "neg" : "pos"}">${Number(g.net) > 0 ? "+" : ""}${esc(g.net)} ₺ · ${esc(g.sessions || 0)} el</b></div>`
+        );
+      const pet = S.pet
+        ? `<div class="card"><div class="lab">Evcil</div>
+            <div style="font-weight:700;font-size:1.05rem">${esc(S.pet.name)}</div>
+            <div style="margin-top:0.3rem;color:var(--mute);font-size:0.88rem">${esc(
+              [S.pet.species, S.pet.stage, S.pet.mood].filter(Boolean).join(" · ")
+            )}</div>
+            ${
+              S.pet.care != null
+                ? `<div class="bar" style="margin-top:0.55rem"><i style="width:${esc(
+                    Math.max(0, Math.min(100, Number(S.pet.care) || 0))
+                  )}%"></i></div>`
+                : ""
+            }
+          </div>`
+        : "";
+      const past =
+        !S.pet && (S.pastPets || []).length
+          ? `<div class="card"><div class="lab">Geçmiş evcil</div>${(S.pastPets || [])
+              .slice(0, 3)
+              .map(
+                (p) =>
+                  `<div class="inv-row sold"><strong>${esc(p.name)}</strong><div class="inv-sub">${esc(
+                    [p.species, p.deathDay || p.cause].filter(Boolean).join(" · ")
+                  )}</div></div>`
+              )
+              .join("")}</div>`
+          : "";
+      return `${back}
+        <div class="card"><div class="lab">Cebindeki para</div><div class="money">${esc(money(S.money))}</div>
+          <div style="margin-top:0.5rem;font-size:0.88rem;color:var(--mute)">Kira ${esc(money(S.rentAmount))} · ${esc(S.rentDue)} gün içinde ödenecek</div>
+        </div>
+        ${extras.length ? `<div class="mini-stats">${extras.join("")}</div>` : ""}
+        ${S.savingsGoal ? `<div class="card"><div class="lab">Biriktirdiği · ${esc(S.savingsGoal.label)}</div>
+          <div class="bar"><i style="width:${esc(S.savingsGoal.progress)}%"></i></div>
+          <div style="margin-top:0.4rem;font-size:0.85rem;color:var(--mute)">Hedef ${esc(money(S.savingsGoal.target))}</div></div>` : ""}
+        ${orders ? `<div class="card"><div class="lab">Siparişleri</div>${orders}</div>` : ""}
+        ${
+          owned.length || sold.length
+            ? `<div class="card"><div class="lab">Eşyaları</div>${invRows || '<div class="inv-sub">Evde eşya yok</div>'}
+            ${
+              sold.length
+                ? `<button type="button" class="tl-more" data-sold-toggle>${soldOpen ? "Satılanları gizle" : `Satılanlar (${sold.length})`}</button>
+                   ${soldOpen ? soldRows : ""}`
+                : ""
+            }</div>`
+            : ""
+        }
+        ${pet}${past}
+        <h2>Son harcamalar ve gelirler</h2>${rows || '<p class="empty">Henüz hareket yok</p>'}`;
+    }
+
+    if (id === "is") {
+      const c = S.career || {};
+      const pct = Math.round(((Number(c.xp) || 0) / (Number(c.next) || 1)) * 100);
+      const shiftLab =
+        c.shift === "gunduz" || c.shift === "gündüz"
+          ? "gündüz vardiyası"
+          : c.shift
+            ? `${c.shift} vardiyası`
+            : "";
+      return `${back}
+        <div class="card"><div class="lab">Mesleği</div>
+          <div style="font-weight:700;font-size:1.2rem;letter-spacing:-0.02em">${esc(c.title || "Henüz belli değil")}</div>
+          <div style="margin-top:0.35rem;color:var(--mute)">${esc([c.employer, shiftLab].filter(Boolean).join(" · "))}</div>
+          ${c.description ? `<p style="margin:0.65rem 0 0;color:var(--mute)">${esc(c.description)}</p>` : ""}
+          ${c.fitReason ? `<p style="margin:0.45rem 0 0;color:var(--mute)">${esc(c.fitReason)}</p>` : ""}
+        </div>
+        <div class="card"><div class="lab">İşte ilerleme · ${esc(c.level != null ? `${c.level}. basamak` : "—")}</div>
+          <div class="bar"><i style="width:${pct}%"></i></div>
+          <div style="margin-top:0.4rem;font-size:0.85rem;color:var(--mute)">Bir sonraki basamağa yüzde ${pct}</div>
+        </div>
+        ${S.lifeGoal ? `<div class="card"><div class="lab">Hayatta peşinde olduğu</div><div style="font-weight:600">${esc(S.lifeGoal.label)}</div>
+          <div class="bar"><i style="width:${esc(S.lifeGoal.progress)}%"></i></div></div>` : ""}`;
+    }
+
+    if (id === "yakin") {
+      const bonds = (S.bonds || [])
+        .map((b) => {
+          const n = Math.round((Number(b.bond) || 0) / 20);
+          const hearts = Array.from({ length: 5 }, (_, i) =>
+            `<span class="heart ${i < n ? "on" : ""}">♥</span>`
+          ).join("");
+          const topics = (b.topics || []).filter(Boolean);
+          return `<div class="bond">
+            <div class="bond-top"><span>${esc(b.peer)}</span><span class="bond-stage">${esc(b.title || b.stage || "")}</span></div>
+            <div class="hearts" aria-label="Yakınlık">${hearts}</div>
+            ${b.conflict && b.note ? `<div style="margin-top:0.35rem;font-size:0.85rem;color:var(--warn)">Gerginlik: ${esc(b.note)}</div>` : ""}
+            ${topics.length ? `<div class="bond-topics">Açık konular: ${esc(topics.join(" · "))}</div>` : ""}
+          </div>`;
+        })
+        .join("");
+      return `${back}
+        ${bonds || '<p class="empty">Henüz kayıtlı yakın yok</p>'}`;
+    }
+
+    if (id === "anilar") {
+      const mems = S.memories || [];
+      const order = ["gun", "hafta", "yil"];
+      const by = {};
+      mems.forEach((m) => {
+        const k = m.layer || "gun";
+        if (!by[k]) by[k] = [];
+        by[k].push(m);
+      });
+      const blocks = order
+        .filter((k) => by[k] && by[k].length)
+        .map((k) => {
+          const items = by[k]
+            .map(
+              (m) => `<div class="mem-item"><span class="mem-when">${esc(m.day || "")}</span>${esc(m.text)}</div>`
+            )
+            .join("");
+          return `<div class="mem-block"><h3>${esc(MEM_LAYER[k] || k)}</h3>${items}</div>`;
+        })
+        .join("");
+      return `${back}
+        ${blocks || '<p class="empty">Henüz anı yok — zamanla dolacak.</p>'}`;
+    }
+
+    if (id === "dunya") {
+      const kind = {
+        haber: "Haber",
+        piyasa: "Fiyatlar",
+        takvim: "Takvim",
+        hava: "Hava",
+      };
+      const items = (S.world || [])
+        .map(
+          (w) => `<div class="world-item"><div class="world-kind">${esc(kind[w.kind] || w.kind)}</div>${esc(w.text)}</div>`
+        )
+        .join("");
+      const cal = S.calendar || {};
+      const mkt = S.market || {};
+      const marketLine = [mkt.regime, mkt.inflation].filter(Boolean).join(" · ");
+      const seasonBits = [
+        cal.season ? `Mevsim: ${cal.season}` : null,
+        cal.weekend ? "Hafta sonu" : null,
+        cal.holiday || null,
+        marketLine ? `Piyasa: ${marketLine}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return `${back}
+        <div class="card"><div class="lab">Bugünün ortamı</div>${esc(seasonBits || "Henüz bilgi yok")}</div>
+        ${items || '<p class="empty">Dışarıdan henüz haber yok</p>'}`;
+    }
+
+    return `${back}<p class="empty">Bu bölüm henüz hazır değil.</p>`;
+  }
+
+  function renderPane(opts) {
+    const el = q("pane");
+    const keep = opts && opts.keepScroll;
+    const y = keep ? el.scrollTop : 0;
+    let html = "";
+    if (S.alive === false) html = pageAnit();
+    else if (tab === "sosyal") html = pageSosyal();
+    else if (tab === "bugun") html = pageBugun();
+    else html = pageDaha();
+    el.innerHTML = `<div class="pane-anim">${html}</div>`;
+    el.scrollTop = keep ? y : 0;
+  }
+
+  function render() {
+    renderTop();
+    renderNav();
+    renderPane();
+    renderStatusBody();
+  }
+
+  q("top").addEventListener("click", (e) => {
+    if (e.target.closest("[data-open-sheet]")) setSheet(true);
+  });
+  q("sheet-close").addEventListener("click", () => setSheet(false));
+  q("scrim").addEventListener("click", () => setSheet(false));
+
+  q("nav").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tab]");
+    if (!btn) return;
+    tab = btn.getAttribute("data-tab");
+    moreSub = null;
+    dmPeer = null;
+    setSheet(false);
+    renderNav();
+    renderPane();
+  });
+
+  q("pane").addEventListener("click", (e) => {
+    const jf = e.target.closest("[data-jfilter]");
+    if (jf) {
+      gunlukFilter = jf.getAttribute("data-jfilter");
+      expandKey = null;
+      renderPane();
+      return;
+    }
+    const ex = e.target.closest("[data-expand]");
+    if (ex) {
+      const k = ex.getAttribute("data-expand");
+      expandKey = expandKey === k ? null : k;
+      renderPane({ keepScroll: true });
+      return;
+    }
+    if (e.target.closest("[data-sold-toggle]")) {
+      soldOpen = !soldOpen;
+      renderPane({ keepScroll: true });
+      return;
+    }
+    const sos = e.target.closest("[data-sos]");
+    if (sos) {
+      sosMode = sos.getAttribute("data-sos");
+      dmPeer = null;
+      renderPane();
+      return;
+    }
+    const dm = e.target.closest("[data-dm]");
+    if (dm) {
+      dmPeer = dm.getAttribute("data-dm");
+      renderPane();
+      return;
+    }
+    if (e.target.closest("[data-dm-back]")) {
+      dmPeer = null;
+      renderPane();
+      return;
+    }
+    const more = e.target.closest("[data-more]");
+    if (more) {
+      moreSub = more.getAttribute("data-more");
+      soldOpen = false;
+      renderPane();
+      return;
+    }
+    if (e.target.closest("[data-more-back]")) {
+      moreSub = null;
+      soldOpen = false;
+      renderPane();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && sheetOpen) setSheet(false);
+  });
+
+  /** Sim saati → dilim. */
+  function periodFromClock(clock) {
+    const m = String(clock || "").match(/(\d{1,2})\s*:\s*(\d{2})/);
+    if (!m) return "ogle";
+    const h = Number(m[1]);
+    if (h >= 5 && h < 11) return "sabah";
+    if (h >= 11 && h < 17) return "ogle";
+    if (h >= 17 && h < 21) return "aksam";
+    return "gece";
+  }
+
+  let periodOverride = null;
+
+  function applySky(period) {
+    const sky = q("sky");
+    if (!sky) return;
+    const p = period || periodFromClock(S.gameClock);
+    sky.setAttribute("data-period", p);
+    root.querySelectorAll("#lab-periods [data-period]").forEach((btn) => {
+      btn.classList.toggle("on", btn.getAttribute("data-period") === p);
+    });
+  }
+
+  const labPeriods = q("lab-periods");
+  if (labPeriods) {
+    labPeriods.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-period]");
+      if (!btn) return;
+      periodOverride = btn.getAttribute("data-period");
+      applySky(periodOverride);
+    });
+  }
+
+
+  function update(bundle) {
+    if (!live || !bundle) return Promise.resolve();
+    shared = bundle;
+    CAST = bundle.cast || CAST;
+    if (!CAST.some((c) => c.id === castId)) {
+      castId = bundle.primaryId || (CAST[0] && CAST[0].id) || castId;
+    }
+    const wantedId = castId;
+    const row = CAST.find((c) => c.id === wantedId);
+    let next;
+    if (wantedId === bundle.primaryId && bundle.primary) {
+      next = Promise.resolve(bundle.primary);
+    } else if (row && row.alive === false && typeof window.DESP_deadShell === "function") {
+      next = Promise.resolve(window.DESP_deadShell(row, bundle));
+    } else if (typeof opts.reloadAgent === "function") {
+      next = Promise.resolve(opts.reloadAgent(wantedId, bundle));
+    } else {
+      next = Promise.resolve(S);
+    }
+    return next.then(
+      (data) => {
+        if (castId !== wantedId || !data) return;
+        const sig = JSON.stringify([data.id, data.gameClock, data.doing, data.needs, data.journal && data.journal[0], data.money]);
+        if (sig === lastSig && !hubNote) return;
+        lastSig = sig;
+        hubNote = null;
+        const peer = dmPeer;
+        S = data;
+        castId = S.id || castId;
+        if (peer && !(S.dms || []).some((d) => d.peer === peer)) dmPeer = null;
+        if (!periodOverride) applySky(null);
+        render();
+      },
+      (err) => setHubError(err)
+    );
+  }
+
+  function setHubError(err) {
+    if (err) console.warn("DESP quiet poll", err);
+    hubNote = "Şu an sessiz — son görünen yaşam duruyor.";
+    render();
+  }
+
+  // hubNote göstergesi: top doing altına küçük not — renderTop içinde
+  const _renderTop = renderTop;
+  renderTop = function () {
+    _renderTop();
+    if (!hubNote) return;
+    const mid = q("top") && q("top").querySelector(".top-doing");
+    if (mid) {
+      const n = document.createElement("p");
+      n.className = "note";
+      n.style.margin = "0.15rem 0 0";
+      n.textContent = hubNote;
+      mid.insertAdjacentElement("afterend", n);
+    }
+  };
+
+  applySky(periodOverride);
+  render();
+  return {
+    update,
+    setHubError,
+    getCastId: () => castId || S.id,
+    getTab: () => tab,
+  };
+  };
+
+  /* Lab: sample.js ile otomatik mount */
+  if (document.body && document.body.dataset.canliLab === "1") {
+    window.mountRay(document.body, {
+      live: false,
+      lab: true,
+      cast: window.DESP_CAST || [],
+      sample: window.DESP_SAMPLE,
+    });
+  }
+})();

@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DESP lab — palet + cam dil · 3. tur</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh;
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    background: #09090b; color: #fafafa;
+    padding: 1.25rem 1.25rem 2.75rem;
+  }
+  a.back { color: #7aa2f7; text-decoration: none; font-size: 0.85rem; }
+  h1 { margin: 0.65rem 0 0.25rem; font-size: 1.35rem; letter-spacing: -0.02em; }
+  .lead { margin: 0 0 1rem; color: #a1a1aa; font-size: 0.92rem; max-width: 44rem; line-height: 1.5; }
+  .note {
+    margin: 0 0 1.5rem; padding: 0.85rem 1rem; max-width: 44rem;
+    background: #141416; border: 1px solid #27272a; border-radius: 12px;
+    font-size: 0.84rem; color: #d4d4d8; line-height: 1.45;
+  }
+  .note b { color: #fafafa; }
+  h2 {
+    margin: 0 0 0.75rem; font-size: 0.75rem; font-weight: 700;
+    letter-spacing: 0.06em; text-transform: uppercase; color: #71717a;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1.25rem;
+    align-items: start;
+    margin-bottom: 2rem;
+  }
+  .card {
+    border: 1px solid #27272a;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #111113;
+  }
+  .card-head {
+    padding: 0.9rem 1rem 0.75rem;
+    border-bottom: 1px solid #27272a;
+  }
+  .card-head strong { display: block; font-size: 1rem; margin-bottom: 0.2rem; }
+  .card-head span { color: #a1a1aa; font-size: 0.8rem; line-height: 1.35; }
+  .tag {
+    display: inline-block; margin-top: 0.45rem;
+    font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em;
+    text-transform: uppercase; padding: 0.15rem 0.4rem; border-radius: 4px;
+  }
+  .tag.ok { color: #86efac; background: #14532d55; }
+  .tag.warn { color: #fcd34d; background: #713f1255; }
+  .tag.no { color: #fca5a5; background: #7f1d1d55; }
+
+  .stage {
+    padding: 1rem;
+    min-height: 420px;
+    display: flex; justify-content: center; align-items: stretch;
+    gap: 0.65rem;
+    background: var(--bg, #0f1115);
+  }
+  .stage.rich-bg {
+    background-color: #0b1018;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 20% 30%, #1e3a5f55, transparent),
+      radial-gradient(ellipse 60% 40% at 80% 70%, #3b1d4a44, transparent),
+      linear-gradient(160deg, #0b1018, #12181f);
+  }
+
+  .phone {
+    width: 100%;
+    max-width: 248px;
+    border-radius: 18px;
+    border: 1px solid var(--line);
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: 48px 1fr 52px;
+    min-height: 390px;
+    background: var(--surface);
+    color: var(--fg);
+    position: relative;
+  }
+  .side {
+    display: none;
+    width: 96px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    padding: 0.65rem 0.55rem;
+    font-size: 0.65rem;
+    background: var(--surface);
+    color: var(--fg);
+  }
+  @media (min-width: 360px) {
+    .stage.has-side .side { display: block; }
+  }
+
+  .top {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0 0.65rem; border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    z-index: 2;
+  }
+  .av {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 2px solid var(--accent); flex-shrink: 0;
+    background: var(--av);
+  }
+  .top-txt b { display: block; font-size: 0.72rem; font-weight: 700; }
+  .top-txt i { display: block; font-style: normal; font-size: 0.62rem; color: var(--mute); }
+  .live { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+
+  .pane { padding: 0.7rem 0.65rem; overflow: hidden; background: var(--pane-bg, var(--surface)); }
+  .chip {
+    display: inline-block;
+    font-size: 0.58rem; font-weight: 700;
+    padding: 0.2rem 0.45rem; border-radius: 999px;
+    margin-bottom: 0.55rem;
+    background: var(--lift); color: var(--accent);
+  }
+  .title { margin: 0 0 0.45rem; font-size: 0.88rem; font-weight: 700; letter-spacing: -0.02em; }
+  .row {
+    display: flex; align-items: center; gap: 0.4rem;
+    margin: 0.4rem 0; font-size: 0.68rem;
+  }
+  .bar {
+    flex: 1; height: 6px; border-radius: 999px; overflow: hidden;
+    background: var(--lift);
+  }
+  .bar i { display: block; height: 100%; border-radius: inherit; }
+  .bar.good i { width: 72%; background: var(--good); }
+  .bar.warn i { width: 38%; background: var(--warn); }
+  .event {
+    margin-top: 0.55rem; padding: 0.45rem 0.5rem;
+    border-radius: 10px; font-size: 0.65rem; line-height: 1.35;
+    background: var(--lift);
+  }
+  .event time { display: block; font-size: 0.58rem; color: var(--mute); margin-bottom: 0.15rem; }
+
+  .nav {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    z-index: 2;
+  }
+  .nav button {
+    font: inherit; border: 0; background: none; cursor: default;
+    padding: 0.4rem 0.2rem; font-size: 0.62rem; font-weight: 600;
+    color: var(--mute);
+  }
+  .nav button.on { color: var(--accent); font-weight: 700; background: var(--lift); }
+
+  .side h3 { margin: 0 0 0.5rem; font-size: 0.7rem; }
+  .side .need { margin: 0.35rem 0; }
+  .side .need span { display: block; margin-bottom: 0.15rem; color: var(--mute); }
+  .side .bar i { width: 60%; background: var(--good); }
+
+  .swatches {
+    display: flex; flex-wrap: wrap; gap: 0.35rem;
+    padding: 0.75rem 1rem 1rem;
+    border-top: 1px solid #27272a;
+  }
+  .swatch {
+    width: 28px; height: 28px; border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+
+  /* G · Midnight ink (2025 product dark) */
+  .p-g {
+    --bg: #0f1115; --surface: #1a1d24; --lift: #252a34; --line: #2e3440;
+    --fg: #e8eaed; --mute: #9aa3b2;
+    --accent: #7aa2f7; --good: #7fd99a; --warn: #e0b35a; --bad: #f7768e;
+    --av: #3d4658;
+  }
+
+  /* H · Soft zinc + indigo (2026 accessible) */
+  .p-h {
+    --bg: #0a0a0a; --surface: #171717; --lift: #27272a; --line: #3f3f46;
+    --fg: #e4e4e7; --mute: #a1a1aa;
+    --accent: #818cf8; --good: #4ade80; --warn: #fbbf24; --bad: #f87171;
+    --av: #52525b;
+  }
+
+  /* I · Slate life (tinted blue-gray, soft coral accent) */
+  .p-i {
+    --bg: #0b1220; --surface: #121a2b; --lift: #1c2740; --line: #2a3650;
+    --fg: #eef2ff; --mute: #94a3b8;
+    --accent: #fb7185; --good: #34d399; --warn: #fbbf24; --bad: #f87171;
+    --av: #475569;
+  }
+
+  /* J · Apple dili: içerik düz, üst+nav cam (Liquid Glass kuralı) */
+  .p-j {
+    --bg: #0b0d12; --surface: #141820; --lift: rgba(255,255,255,0.08); --line: rgba(255,255,255,0.14);
+    --fg: #f4f4f5; --mute: #a1a1aa;
+    --accent: #64d2ff; --good: #30d158; --warn: #ffd60a; --bad: #ff453a;
+    --av: #5ac8fa;
+    --pane-bg: #0e1218;
+  }
+  .p-j .phone {
+    background:
+      radial-gradient(ellipse 90% 60% at 50% 0%, #1a2740, transparent 55%),
+      #0e1218;
+    border-color: rgba(255,255,255,0.12);
+  }
+  .p-j .top, .p-j .nav {
+    background: rgba(22, 26, 34, 0.55);
+    backdrop-filter: blur(18px) saturate(1.35);
+    -webkit-backdrop-filter: blur(18px) saturate(1.35);
+    border-color: rgba(255,255,255,0.12);
+  }
+  .p-j .nav button.on {
+    background: rgba(100, 210, 255, 0.16);
+    color: #64d2ff;
+    border-radius: 10px;
+    margin: 4px;
+  }
+  .p-j .chip {
+    background: rgba(100, 210, 255, 0.14);
+    color: #64d2ff;
+  }
+  .p-j .event, .p-j .bar { background: rgba(255,255,255,0.07); }
+  .p-j .side {
+    background: rgba(22, 26, 34, 0.55);
+    backdrop-filter: blur(18px) saturate(1.35);
+    -webkit-backdrop-filter: blur(18px) saturate(1.35);
+    border-color: rgba(255,255,255,0.12);
+  }
+
+  /* K · Tam glassmorphism (kötü örnek — içerik de cam) */
+  .p-k {
+    --bg: #0b0d12; --surface: transparent; --lift: rgba(255,255,255,0.1); --line: rgba(255,255,255,0.18);
+    --fg: #fff; --mute: #d4d4d8;
+    --accent: #c4b5fd; --good: #86efac; --warn: #fde68a; --bad: #fca5a5;
+    --av: #a78bfa;
+  }
+  .p-k .phone {
+    background: rgba(255,255,255,0.08);
+    backdrop-filter: blur(22px) saturate(1.5);
+    -webkit-backdrop-filter: blur(22px) saturate(1.5);
+    border-color: rgba(255,255,255,0.22);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.35);
+  }
+  .p-k .top, .p-k .nav, .p-k .pane {
+    background: transparent;
+    border-color: rgba(255,255,255,0.12);
+  }
+  .p-k .event, .p-k .chip, .p-k .bar, .p-k .nav button.on {
+    background: rgba(255,255,255,0.12);
+  }
+  .p-k .nav button.on { color: #c4b5fd; }
+  .p-k .side {
+    background: rgba(255,255,255,0.08);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border-color: rgba(255,255,255,0.2);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .p-j .top, .p-j .nav, .p-j .side,
+    .p-k .phone, .p-k .side {
+      backdrop-filter: none; -webkit-backdrop-filter: none;
+      background: #1a1d24;
+    }
+  }
+</style>
+</head>
+<body>
+  <a class="back" href="index.html">← lab</a>
+  <h1>Palet + cam dil · 3. tur</h1>
+  <p class="lead">
+    2025–26 koyu tema pratiği: saf siyah değil tinted near-black; yüzey yükseldikçe biraz açılır;
+    vurgu biraz desatüre; metin kırık beyaz. Cam konusunda Apple’ın kendi kuralı net.
+  </p>
+  <div class="note">
+    <b>Glass / iPhone dili:</b> Apple Liquid Glass (iOS 26) camı <b>yalnız navigasyon ve kontroller</b> için kullanıyor —
+    içerik katmanında değil. NN/g: tam sayfa şeffaflık okunurluğu bozuyor.
+    DESP için öneri: <b>J</b> gibi üst + alt sekme cam, Bugün içeriği düz opak.
+    <b>K</b> = her şeyi cam yapmak (kaçın).
+  </div>
+
+  <h2>Güncel koyu paletler</h2>
+  <div class="grid">
+    <article class="card p-g" id="g">
+      <div class="card-head">
+        <strong>G · Midnight ink</strong>
+        <span>Ürün UI standardı: #0F1115 + soft mavi vurgu + pembe uyarı.</span>
+        <div class="tag ok">Modern düz</div>
+      </div>
+      <div class="stage has-side">
+        <div class="phone">
+          <header class="top">
+            <div class="av"></div>
+            <div class="top-txt"><b>Mavi</b><i>Mutfakta · şimdi</i></div>
+            <div class="live"></div>
+          </header>
+          <div class="pane">
+            <span class="chip">Bugün</span>
+            <p class="title">Kahvaltı hazırlıyor</p>
+            <div class="row">Enerji <div class="bar good"><i></i></div></div>
+            <div class="row">Açlık <div class="bar warn"><i></i></div></div>
+            <div class="event"><time>09:14</time>Bulaşık makinesini çalıştırdı</div>
+          </div>
+          <nav class="nav">
+            <button type="button" class="on">Bugün</button>
+            <button type="button">Günlük</button>
+            <button type="button">Dünya</button>
+          </nav>
+        </div>
+        <aside class="side">
+          <h3>Durumu</h3>
+          <div class="need"><span>Uyku</span><div class="bar"><i style="width:55%"></i></div></div>
+          <div class="need"><span>Sosyal</span><div class="bar"><i style="width:80%"></i></div></div>
+        </aside>
+      </div>
+      <div class="swatches" aria-hidden="true">
+        <i class="swatch" style="background:#0f1115"></i>
+        <i class="swatch" style="background:#1a1d24"></i>
+        <i class="swatch" style="background:#7aa2f7"></i>
+        <i class="swatch" style="background:#7fd99a"></i>
+        <i class="swatch" style="background:#f7768e"></i>
+      </div>
+    </article>
+
+    <article class="card p-h" id="h">
+      <div class="card-head">
+        <strong>H · Zinc + indigo</strong>
+        <span>2026 erişilebilir set: #0a0a0a / #171717 / #818cf8.</span>
+        <div class="tag ok">Sade ürün</div>
+      </div>
+      <div class="stage has-side">
+        <div class="phone">
+          <header class="top">
+            <div class="av"></div>
+            <div class="top-txt"><b>Mavi</b><i>Mutfakta · şimdi</i></div>
+            <div class="live"></div>
+          </header>
+          <div class="pane">
+            <span class="chip">Bugün</span>
+            <p class="title">Kahvaltı hazırlıyor</p>
+            <div class="row">Enerji <div class="bar good"><i></i></div></div>
+            <div class="row">Açlık <div class="bar warn"><i></i></div></div>
+            <div class="event"><time>09:14</time>Bulaşık makinesini çalıştırdı</div>
+          </div>
+          <nav class="nav">
+            <button type="button" class="on">Bugün</button>
+            <button type="button">Günlük</button>
+            <button type="button">Dünya</button>
+          </nav>
+        </div>
+        <aside class="side">
+          <h3>Durumu</h3>
+          <div class="need"><span>Uyku</span><div class="bar"><i style="width:55%"></i></div></div>
+          <div class="need"><span>Sosyal</span><div class="bar"><i style="width:80%"></i></div></div>
+        </aside>
+      </div>
+      <div class="swatches" aria-hidden="true">
+        <i class="swatch" style="background:#0a0a0a"></i>
+        <i class="swatch" style="background:#171717"></i>
+        <i class="swatch" style="background:#818cf8"></i>
+        <i class="swatch" style="background:#4ade80"></i>
+        <i class="swatch" style="background:#f87171"></i>
+      </div>
+    </article>
+
+    <article class="card p-i" id="i">
+      <div class="card-head">
+        <strong>I · Slate + mercan</strong>
+        <span>Mavi-gri gece zemini, sıcak mercan vurgu — hayat hissi için.</span>
+        <div class="tag ok">Hayat yönü</div>
+      </div>
+      <div class="stage has-side">
+        <div class="phone">
+          <header class="top">
+            <div class="av"></div>
+            <div class="top-txt"><b>Mavi</b><i>Mutfakta · şimdi</i></div>
+            <div class="live"></div>
+          </header>
+          <div class="pane">
+            <span class="chip">Bugün</span>
+            <p class="title">Kahvaltı hazırlıyor</p>
+            <div class="row">Enerji <div class="bar good"><i></i></div></div>
+            <div class="row">Açlık <div class="bar warn"><i></i></div></div>
+            <div class="event"><time>09:14</time>Bulaşık makinesini çalıştırdı</div>
+          </div>
+          <nav class="nav">
+            <button type="button" class="on">Bugün</button>
+            <button type="button">Günlük</button>
+            <button type="button">Dünya</button>
+          </nav>
+        </div>
+        <aside class="side">
+          <h3>Durumu</h3>
+          <div class="need"><span>Uyku</span><div class="bar"><i style="width:55%"></i></div></div>
+          <div class="need"><span>Sosyal</span><div class="bar"><i style="width:80%"></i></div></div>
+        </aside>
+      </div>
+      <div class="swatches" aria-hidden="true">
+        <i class="swatch" style="background:#0b1220"></i>
+        <i class="swatch" style="background:#121a2b"></i>
+        <i class="swatch" style="background:#fb7185"></i>
+        <i class="swatch" style="background:#34d399"></i>
+        <i class="swatch" style="background:#fbbf24"></i>
+      </div>
+    </article>
+  </div>
+
+  <h2>Cam dili (iPhone / Liquid Glass)</h2>
+  <div class="grid">
+    <article class="card p-j" id="j">
+      <div class="card-head">
+        <strong>J · Krom cam (önerilen)</strong>
+        <span>İçerik opak. Üst bar + sekme + yan durum: blur cam. Apple kuralı.</span>
+        <div class="tag ok">Bunu dene</div>
+      </div>
+      <div class="stage has-side rich-bg">
+        <div class="phone">
+          <header class="top">
+            <div class="av"></div>
+            <div class="top-txt"><b>Mavi</b><i>Mutfakta · şimdi</i></div>
+            <div class="live"></div>
+          </header>
+          <div class="pane">
+            <span class="chip">Bugün</span>
+            <p class="title">Kahvaltı hazırlıyor</p>
+            <div class="row">Enerji <div class="bar good"><i></i></div></div>
+            <div class="row">Açlık <div class="bar warn"><i></i></div></div>
+            <div class="event"><time>09:14</time>Bulaşık makinesini çalıştırdı</div>
+          </div>
+          <nav class="nav">
+            <button type="button" class="on">Bugün</button>
+            <button type="button">Günlük</button>
+            <button type="button">Dünya</button>
+          </nav>
+        </div>
+        <aside class="side">
+          <h3>Durumu</h3>
+          <div class="need"><span>Uyku</span><div class="bar"><i style="width:55%"></i></div></div>
+          <div class="need"><span>Sosyal</span><div class="bar"><i style="width:80%"></i></div></div>
+        </aside>
+      </div>
+      <div class="swatches" aria-hidden="true">
+        <i class="swatch" style="background:#0e1218"></i>
+        <i class="swatch" style="background:#64d2ff"></i>
+        <i class="swatch" style="background:#30d158"></i>
+        <i class="swatch" style="background:#ff453a"></i>
+        <span style="font-size:0.7rem;color:#a1a1aa;align-self:center">cam = yalnız krom</span>
+      </div>
+    </article>
+
+    <article class="card p-k" id="k">
+      <div class="card-head">
+        <strong>K · Tam glassmorphism</strong>
+        <span>Her panel cam. Trend mock’larda güzel, takip UI’da okunmaz.</span>
+        <div class="tag no">Kaçın</div>
+      </div>
+      <div class="stage has-side rich-bg">
+        <div class="phone">
+          <header class="top">
+            <div class="av"></div>
+            <div class="top-txt"><b>Mavi</b><i>Mutfakta · şimdi</i></div>
+            <div class="live"></div>
+          </header>
+          <div class="pane">
+            <span class="chip">Bugün</span>
+            <p class="title">Kahvaltı hazırlıyor</p>
+            <div class="row">Enerji <div class="bar good"><i></i></div></div>
+            <div class="row">Açlık <div class="bar warn"><i></i></div></div>
+            <div class="event"><time>09:14</time>Bulaşık makinesini çalıştırdı</div>
+          </div>
+          <nav class="nav">
+            <button type="button" class="on">Bugün</button>
+            <button type="button">Günlük</button>
+            <button type="button">Dünya</button>
+          </nav>
+        </div>
+        <aside class="side">
+          <h3>Durumu</h3>
+          <div class="need"><span>Uyku</span><div class="bar"><i style="width:55%"></i></div></div>
+          <div class="need"><span>Sosyal</span><div class="bar"><i style="width:80%"></i></div></div>
+        </aside>
+      </div>
+      <div class="swatches" aria-hidden="true">
+        <span style="font-size:0.75rem;color:#fca5a5">İçerik de cam → kontrast kayar, Sims-hayat değil Dribbble</span>
+      </div>
+    </article>
+  </div>
+</body>
+</html>

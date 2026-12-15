@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DESP CRT v8 — RetroMonitor silüet + 7 pin kilit</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #141618; color: #e8eaed;
+      font-family: system-ui, sans-serif; overflow: hidden; }
+    #ui {
+      position: absolute; z-index: 2; left: 10px; top: 10px; width: 360px;
+      max-height: calc(100% - 20px); overflow: auto;
+      background: rgba(18,20,24,.94); border: 1px solid #3a4048;
+      border-radius: 8px; padding: 12px; font-size: 13px;
+    }
+    #ui h1 { margin: 0 0 6px; font-size: 15px; }
+    #ui h2 { margin: 12px 0 6px; font-size: 11px; color: #9aa3ad;
+      text-transform: uppercase; letter-spacing: .04em; }
+    #ui label { display: flex; align-items: center; gap: 8px; margin: 4px 0; cursor: pointer; }
+    #ui button {
+      margin: 2px 4px 2px 0; padding: 5px 8px; background: #2a3038; color: #eee;
+      border: 1px solid #4a5560; border-radius: 4px; cursor: pointer;
+    }
+    #ui input[type=range] { width: 100%; }
+    #note { font-size: 12px; color: #b0b8c0; line-height: 1.45; }
+    #canvas { position: absolute; inset: 0; }
+    .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px;
+      background: #1b5e3b; color: #c6f6d5; margin-left: 4px; }
+    .stat { font-size: 11px; color: #8ab4f8; margin-top: 6px; }
+    table { width: 100%; font-size: 11px; border-collapse: collapse; }
+    td { padding: 2px 0; border-bottom: 1px solid #2a3038; vertical-align: top; }
+    td:first-child { color: #9aa3ad; width: 38%; }
+  </style>
+  <script src="./models/models-embedded.js"></script>
+</head>
+<body>
+  <div id="ui">
+    <h1>DESP CRT v8</h1>
+    <div id="note" style="background:#1d2a3b;border:1px solid #4a7ab0;padding:10px;border-radius:8px">
+      Silüet: <b>RetroMonitor</b> (taper boyun + ayak + bevel).<br/>
+      Fit: <b>Tinytosh</b> (C3 + OLED). Kilit: <u>7 erkek pin deliği</u>.
+      <span class="badge">v8</span>
+    </div>
+    <div class="stat" id="status">Yükleniyor…</div>
+    <p style="margin:8px 0">
+      <a href="./case-tinytosh-viewer.html" style="display:inline-block;padding:5px 8px;background:#2a3038;color:#eee;border:1px solid #4a5560;border-radius:4px;text-decoration:none;font-size:12px">Tinytosh Mac kasası →</a>
+    </p>
+
+    <h2>Parça</h2>
+    <label><input type="checkbox" id="showFront" checked /> Ön alın</label>
+    <label><input type="checkbox" id="showBack" checked /> Taper gövde</label>
+    <label><input type="checkbox" id="showFoot" checked /> Ayak</label>
+    <label><input type="checkbox" id="frontTransparent" /> Ön saydam</label>
+    <label><input type="checkbox" id="backTransparent" checked /> Gövde saydam</label>
+
+    <h2>Elektronik</h2>
+    <label><input type="checkbox" id="elOled" checked /> OLED + 7 pin</label>
+    <label><input type="checkbox" id="elEsp" checked /> SuperMini</label>
+    <label><input type="checkbox" id="elWire" checked /> Kablo → pin uçları</label>
+
+    <h2>Patlat / kamera</h2>
+    <input type="range" id="explode" min="0" max="50" value="0" />
+    <div class="stat" id="explodeVal">Patlat: 0</div>
+    <label><input type="checkbox" id="clipEnable" /> X kesit</label>
+    <input type="range" id="clipX" min="0" max="48" value="24" step="0.5" />
+    <button type="button" data-view="front">Ön</button>
+    <button type="button" data-view="side">Yan CRT</button>
+    <button type="button" data-view="pins">Pin kilit</button>
+    <button type="button" data-view="iso">İzo</button>
+
+    <h2>Özet</h2>
+    <table>
+      <tr><td>Form</td><td>Ön geniş → arka boyun + ayak</td></tr>
+      <tr><td>Pin</td><td>7 delik, erkek pin geçer, sonra lehim</td></tr>
+      <tr><td>Ref</td><td>RetroMonitor + Tinytosh ölçü</td></tr>
+    </table>
+  </div>
+  <div id="canvas"></div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+
+const statusEl = document.getElementById("status");
+const data = window.DESP_MODELS;
+if (!data?.espGlbB64 || !data?.oledStlB64) throw new Error("models-embedded.js eksik");
+
+function b64ToBuf(b64) {
+  const bin = atob(b64);
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u.buffer;
+}
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x141618);
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.5, 500);
+camera.up.set(0, 1, 0);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.localClippingEnabled = true;
+document.getElementById("canvas").appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer();
+Object.assign(labelRenderer.domElement.style, { position: "absolute", inset: "0", pointerEvents: "none" });
+document.getElementById("canvas").appendChild(labelRenderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.AmbientLight(0xfff2dd, 0.55));
+scene.add(new THREE.DirectionalLight(0xffffff, 1.05).translateX(40).translateY(70).translateZ(-50));
+scene.add(new THREE.DirectionalLight(0x88aacc, 0.3).translateX(-40).translateY(20).translateZ(40));
+
+const stlLoader = new STLLoader();
+const clipX = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 24);
+const matPin = new THREE.MeshStandardMaterial({
+  color: 0xffd070, metalness: 0.95, roughness: 0.18, emissive: 0x664410, emissiveIntensity: 0.35,
+});
+const wireColors = [0xe74c3c, 0xe67e22, 0xf1c40f, 0x2ecc71, 0x3498db, 0x9b59b6, 0xecf0f1];
+
+const G = {
+  front: new THREE.Group(), back: new THREE.Group(), foot: new THREE.Group(),
+  oled: new THREE.Group(), esp: new THREE.Group(), wire: new THREE.Group(),
+};
+Object.values(G).forEach((g) => scene.add(g));
+let frontMesh, backMesh, footMesh, meta;
+
+function Lbl(text, pos, parent) {
+  const el = document.createElement("div");
+  el.textContent = text;
+  el.style.cssText = "padding:2px 6px;border-radius:4px;background:rgba(0,0,0,.82);color:#f3ebe0;font:10px/1.2 sans-serif;border:1px solid #4a4034;white-space:nowrap";
+  const o = new CSS2DObject(el);
+  o.position.copy(pos);
+  parent.add(o);
+  return o;
+}
+
+function meshFromGeo(geo, color, op = 1) {
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color, metalness: 0.05, roughness: 0.72, transparent: op < 1, opacity: op,
+    side: THREE.DoubleSide, clippingPlanes: [],
+  }));
+}
+
+function polishPins(root) {
+  let n = 0;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.name) return;
+    if (o.name.toLowerCase().includes("gpio_pin")) {
+      o.material = matPin.clone(); o.visible = true; n++;
+    }
+  });
+  return n;
+}
+
+async function build() {
+  meta = await (await fetch("./cad/output/layout_meta.json")).json();
+  const OX = meta.outer[0], OY = meta.outer[1], OZ = meta.outer[2];
+  const CX = OX / 2;
+  const pl = meta.oled.pin_lock;
+  const [gx, gy] = meta.oled.glass_mesh;
+  const dispZ = meta.oled.disp_z ?? 1.3;
+
+  const [fg, bg, ft] = await Promise.all([
+    fetch("./cad/output/DESP_CRT_FRONT.stl").then(async (r) => stlLoader.parse(await r.arrayBuffer())),
+    fetch("./cad/output/DESP_CRT_BACK.stl").then(async (r) => stlLoader.parse(await r.arrayBuffer())),
+    fetch("./cad/output/DESP_CRT_FOOT.stl").then(async (r) => stlLoader.parse(await r.arrayBuffer())),
+  ]);
+  frontMesh = meshFromGeo(fg, 0xc9b896, 1);
+  backMesh = meshFromGeo(bg, 0xb8a888, 0.28);
+  footMesh = meshFromGeo(ft, 0x9a8b72, 1);
+  G.front.add(frontMesh);
+  G.back.add(backMesh);
+  G.foot.add(footMesh);
+
+  const oled = new THREE.Mesh(
+    stlLoader.parse(b64ToBuf(data.oledStlB64)),
+    new THREE.MeshStandardMaterial({
+      color: 0x0c1c12, roughness: 0.4, emissive: 0x163828, emissiveIntensity: 0.4, clippingPlanes: [],
+    })
+  );
+  {
+    const b0 = new THREE.Box3().setFromObject(oled);
+    if (Math.max(...b0.getSize(new THREE.Vector3()).toArray()) < 1) oled.scale.setScalar(1000);
+  }
+  oled.rotation.z = Math.PI;
+  {
+    const [wx, wy, wdx, wdy] = meta.oled.win;
+    oled.position.set(wx + wdx / 2 + gx, wy + wdy / 2 + gy, dispZ);
+  }
+  G.oled.add(oled);
+
+  const pinLen = pl.lock_thick + 5.5;
+  for (let i = 0; i < pl.n; i++) {
+    const pin = new THREE.Mesh(new THREE.BoxGeometry(0.64, pinLen, 0.64), matPin.clone());
+    const yMid = pl.lock_y0 + pl.lock_thick / 2 - (pinLen / 2 - pl.lock_thick / 2);
+    pin.position.set(pl.xs[i], yMid, pl.z);
+    G.oled.add(pin);
+  }
+  Lbl("7 pin → kasa delikleri", new THREE.Vector3(CX + 12, pl.y + 3, pl.z + 8), G.oled);
+  Lbl("lehim uçları", new THREE.Vector3(CX - 10, pl.tip_y, pl.z + 6), G.oled);
+
+  const gltf = await new GLTFLoader().parseAsync(b64ToBuf(data.espGlbB64), "");
+  const esp = gltf.scene;
+  const et = meta.esp.three || {
+    scale: 1000,
+    rotation_euler_xyz: [0, (meta.esp.rot_y_deg || 0) * Math.PI / 180, 0],
+    position: meta.esp.origin,
+  };
+  esp.scale.setScalar(et.scale ?? 1000);
+  const pinN = polishPins(esp);
+  esp.rotation.order = "XYZ";
+  esp.rotation.set(et.rotation_euler_xyz[0], et.rotation_euler_xyz[1], et.rotation_euler_xyz[2]);
+  esp.position.set(...et.position);
+  G.esp.add(esp);
+  if (pinN < 8) {
+    const pitch = 2.54, start = -3.5 * pitch;
+    for (const zOff of [-7.2, 7.2]) {
+      for (let i = 0; i < 8; i++) {
+        const p = new THREE.Mesh(new THREE.BoxGeometry(0.65, 7.5, 0.65), matPin.clone());
+        p.position.set(start + i * pitch, -4.2, zOff);
+        esp.add(p);
+      }
+    }
+  }
+
+  const wires = meta.esp.wire_xyz;
+  for (let i = 0; i < pl.n; i++) {
+    const w = wires[i] || wires[wires.length - 1];
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(pl.xs[i], pl.tip_y, pl.z),
+      new THREE.Vector3(pl.xs[i], pl.tip_y - 2, pl.z + 6),
+      new THREE.Vector3(CX, (pl.tip_y + w[1]) * 0.5, OZ * 0.45),
+      new THREE.Vector3(w[0], w[1], w[2]),
+    ]);
+    G.wire.add(new THREE.Mesh(
+      new THREE.TubeGeometry(curve, 24, 0.3, 5, false),
+      new THREE.MeshStandardMaterial({ color: wireColors[i % wireColors.length], roughness: 0.7, clippingPlanes: [] })
+    ));
+  }
+
+  const crt = meta.crt || {};
+  statusEl.textContent =
+    `${meta.version} · yüz ${crt.face?.[0]}×${crt.face?.[1]} · boyun ${crt.neck?.[0]}×${crt.neck?.[1]} · 7 pin`;
+  document.getElementById("clipX").max = String(OX);
+  document.getElementById("clipX").value = String(CX);
+  window.__desp = { THREE, G, meta, scene };
+  setView("side");
+  applyClip();
+}
+
+function setOp(mesh, ghost, base) {
+  if (!mesh) return;
+  mesh.material.transparent = ghost || base < 1;
+  mesh.material.opacity = ghost ? 0.14 : base;
+  mesh.material.depthWrite = !ghost && base >= 1;
+  mesh.material.needsUpdate = true;
+}
+function applyClip() {
+  const planes = [];
+  if (document.getElementById("clipEnable").checked) {
+    clipX.constant = Number(document.getElementById("clipX").value);
+    planes.push(clipX);
+  }
+  scene.traverse((o) => {
+    if (o.isMesh && o.material) {
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+        m.clippingPlanes = planes; m.needsUpdate = true;
+      });
+    }
+  });
+}
+function setExplode(v) {
+  const t = v / 50;
+  G.front.position.set(0, 0, -t * 18);
+  G.back.position.set(0, 0, t * 22);
+  G.foot.position.set(0, -t * 12, t * 10);
+  G.esp.position.set(0, 0, t * 22);
+  G.wire.position.set(0, 0, t * 8);
+  document.getElementById("explodeVal").textContent =
+    t < 0.05 ? "Birleşik" : `Patlat ${(t * 100).toFixed(0)}%`;
+}
+function setView(name) {
+  if (!meta) return;
+  const OX = meta.outer[0], OY = meta.outer[1], OZ = meta.outer[2];
+  const CX = OX / 2, CY = OY / 2;
+  const pl = meta.oled.pin_lock;
+  const map = {
+    front: [[CX, CY, -100], [CX, CY, 4]],
+    side: [[CX + 95, CY * 0.4, OZ * 0.35], [CX, CY * 0.45, OZ * 0.35]],
+    iso: [[CX + 60, CY + 25, -40], [CX, CY * 0.4, OZ * 0.3]],
+    pins: [[CX, pl.tip_y - 25, pl.z + 40], [CX, pl.y, pl.z]],
+  };
+  const [p, t] = map[name] || map.iso;
+  camera.position.set(...p);
+  controls.target.set(...t);
+}
+
+document.getElementById("showFront").onchange = (e) => { G.front.visible = e.target.checked; };
+document.getElementById("showBack").onchange = (e) => { G.back.visible = e.target.checked; };
+document.getElementById("showFoot").onchange = (e) => { G.foot.visible = e.target.checked; };
+document.getElementById("frontTransparent").onchange = (e) => setOp(frontMesh, e.target.checked, 1);
+document.getElementById("backTransparent").onchange = (e) => setOp(backMesh, e.target.checked, 0.28);
+document.getElementById("elOled").onchange = (e) => { G.oled.visible = e.target.checked; };
+document.getElementById("elEsp").onchange = (e) => { G.esp.visible = e.target.checked; };
+document.getElementById("elWire").onchange = (e) => { G.wire.visible = e.target.checked; };
+document.getElementById("explode").oninput = (e) => setExplode(Number(e.target.value));
+document.getElementById("clipEnable").onchange = applyClip;
+document.getElementById("clipX").oninput = applyClip;
+document.querySelectorAll("[data-view]").forEach((b) => {
+  b.onclick = () => setView(b.getAttribute("data-view"));
+});
+window.addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  labelRenderer.setSize(innerWidth, innerHeight);
+});
+labelRenderer.setSize(innerWidth, innerHeight);
+
+build().catch((e) => { console.error(e); statusEl.textContent = "Hata: " + e.message; });
+(function tick() {
+  controls.update();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+  requestAnimationFrame(tick);
+})();
+  </script>
+</body>
+</html>

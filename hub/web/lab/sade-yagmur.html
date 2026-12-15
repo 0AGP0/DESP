@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sade · Yağmur — DESP</title>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,500;7..72,600&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="sade-base.css">
+<style>
+  /* YERLEŞİM: üst bant + hap ihtiyaçlar + olay kartları; masaüstünde ÜST NAV, alt nav gizli */
+  :root {
+    --font: "Sora", system-ui, sans-serif;
+    --font-display: "Literata", Georgia, serif;
+    --page-bg: linear-gradient(165deg, #9aafc2, #c5ced8 50%, #b0becb);
+    --bg: #c5ced8;
+    --phone-bg: transparent;
+    --fg: #1a2533;
+    --mute: #5c6b7a;
+    --line: #aebaca;
+    --card: rgba(255,255,255,0.7);
+    --track: #c9d3de;
+    --ok: #2f6f8f; --warn: #a86b2d; --bad: #a84848; --live: #2f6f8f;
+    --money: #1a2533; --me-bg: #2f6f8f; --me-fg: #f2f6fa;
+    --nav: rgba(223,230,238,0.9);
+    --nav-blur: blur(12px);
+    --shell-max: 100%;
+  }
+  body { background: linear-gradient(165deg, #9aafc2 0%, #c5ced8 45%, #b0becb 100%); }
+
+  .top-bar {
+    display: flex; align-items: center; gap: 1rem;
+    padding: 0.85rem 1.1rem;
+    background: rgba(255,255,255,0.35);
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(10px);
+  }
+  .top-bar .name { flex: 0 0 auto; }
+  .top-bar .meta { margin-left: auto; }
+
+  .band {
+    display: flex; flex-direction: column; gap: 0.65rem;
+    padding: 1.25rem 1.15rem;
+    background: rgba(255,255,255,0.55);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    backdrop-filter: blur(8px);
+    margin-bottom: 0.35rem;
+  }
+  .band .doing { font-style: italic; font-weight: 500; }
+  .pill { border-radius: 999px; backdrop-filter: blur(6px); }
+  .event-card { border-radius: 14px; backdrop-filter: blur(6px); }
+  .post, .dm, .bubble:not(.me) { border-radius: 14px; backdrop-filter: blur(6px); }
+
+  @media (max-width: 859px) {
+    .nav-top { display: none !important; }
+    .nav-bottom { display: grid; }
+    .top-bar { flex-wrap: wrap; }
+    .view { padding-top: 0.75rem; }
+  }
+
+  @media (min-width: 860px) {
+    .phone {
+      max-width: 1040px;
+      margin: 1.25rem auto 2rem;
+      min-height: calc(100vh - 3.5rem);
+    }
+    .nav-bottom { display: none !important; }
+    .nav-top {
+      display: flex !important;
+      grid-template-columns: none;
+      gap: 0.35rem;
+      border: 0;
+      background: transparent;
+      flex: 1;
+      justify-content: center;
+    }
+    .nav-top button {
+      padding: 0.45rem 0.9rem;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+    .nav-top button.on {
+      background: #1a2533; color: #fff;
+    }
+    .view { padding: 1.5rem 2rem 2rem; }
+    .band {
+      flex-direction: row;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding: 1.75rem 1.75rem;
+    }
+    .band-l { max-width: 65%; }
+    .band-r { text-align: right; }
+    .event-cards {
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.75rem;
+    }
+    .pills { margin: 1rem 0 0.5rem; }
+    .feed { grid-template-columns: repeat(3, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="lab-back">
+  <a href="index.html">← Lab</a>
+  <span>Yağmur</span>
+  <span class="hint">mobil: alt nav + bant · masaüstü: üst nav + 3’lü olay kartları</span>
+</div>
+<div class="phone" id="app"></div>
+<script src="sample.js"></script>
+<script src="sade-app.js"></script>
+<script>mountSade(document.getElementById("app"), { layout: "yagmur" });</script>
+</body>
+</html>

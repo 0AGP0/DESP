@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DESP — Tinytosh orijinal STL + OLED/C3</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #141618; color: #e8eaed;
+      font-family: system-ui, sans-serif; overflow: hidden; }
+    #ui {
+      position: absolute; z-index: 2; left: 10px; top: 10px; width: 360px;
+      max-height: calc(100% - 20px); overflow: auto;
+      background: rgba(18,20,24,.94); border: 1px solid #3a4048;
+      border-radius: 8px; padding: 12px; font-size: 13px;
+    }
+    #ui h1 { margin: 0 0 6px; font-size: 15px; }
+    #ui h2 { margin: 12px 0 6px; font-size: 11px; color: #9aa3ad;
+      text-transform: uppercase; letter-spacing: .04em; }
+    #ui label { display: flex; align-items: center; gap: 8px; margin: 4px 0; cursor: pointer; }
+    #ui button, #ui a.btn {
+      display: inline-block; margin: 2px 4px 2px 0; padding: 5px 8px;
+      background: #2a3038; color: #eee; border: 1px solid #4a5560;
+      border-radius: 4px; cursor: pointer; text-decoration: none; font-size: 12px;
+    }
+    #ui input[type=range] { width: 100%; }
+    #note { font-size: 12px; color: #b0b8c0; line-height: 1.45; }
+    #canvas { position: absolute; inset: 0; }
+    .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px;
+      background: #1b5e3b; color: #c6f6d5; margin-left: 4px; }
+    .stat { font-size: 11px; color: #8ab4f8; margin-top: 6px; }
+  </style>
+  <script src="./models/models-embedded.js"></script>
+</head>
+<body>
+  <div id="ui">
+    <h1>Tinytosh (orijinal)</h1>
+    <div id="note" style="background:#1d2a3b;border:1px solid #4a7ab0;padding:10px;border-radius:8px">
+      <b>Boy = alın:</b> gerçek delik donduruldu; uzatma Z≥34’ten (+3 mm) → <b>~31×43.1</b>.<br/>
+      Açıklık = REF (dx/dz değişmez). Çene/taban sabit. Destek +1.5 mm.<br/>
+      <b>Ctrl+Shift+R</b>
+      <span class="badge">ALIN</span>
+    </div>
+    <div class="stat" id="status">Yükleniyor…</div>
+    <p style="margin:8px 0">
+      <a class="btn" href="./case-crt-viewer.html">CRT RetroMonitor →</a>
+    </p>
+
+    <h2>Parça</h2>
+    <label><input type="checkbox" id="showCover" checked /> Cover OLED</label>
+    <label><input type="checkbox" id="showMain" checked /> Main OLED</label>
+    <label><input type="checkbox" id="coverTransparent" /> Cover saydam</label>
+    <label><input type="checkbox" id="mainTransparent" checked /> Main saydam</label>
+
+    <h2>Elektronik</h2>
+    <label><input type="checkbox" id="elOled" checked /> OLED (hizalı)</label>
+    <label><input type="checkbox" id="elDisp" /> Display.stl referans</label>
+    <label><input type="checkbox" id="elEsp" checked /> SuperMini</label>
+    <label><input type="checkbox" id="elGuide" checked /> Pencere kılavuzu</label>
+
+    <h2>Bölge seçici</h2>
+    <div class="stat">Açıkken Cover’a tıkla → pembe kutu oraya oturur. Boyutu ayarla, JSON’u kopyala bana yapıştır.</div>
+    <label><input type="checkbox" id="pickMode" /> Seçici açık (tıkla)</label>
+    <label>X genişlik <input type="range" id="pickDx" min="4" max="40" step="0.5" value="20" /></label>
+    <div class="stat" id="pickDxVal">dx=20</div>
+    <label>Y derinlik <input type="range" id="pickDy" min="1" max="12" step="0.2" value="2.5" /></label>
+    <div class="stat" id="pickDyVal">dy=2.5</div>
+    <label>Z yükselt <input type="range" id="pickDz" min="0.4" max="4" step="0.1" value="1.2" /></label>
+    <div class="stat" id="pickDzVal">dz=1.2</div>
+    <div class="stat" id="pickInfo" style="color:#ff7eb6;white-space:pre-wrap;user-select:all">Henüz nokta yok</div>
+    <button type="button" id="pickCopy">JSON kopyala</button>
+    <button type="button" id="pickClear">Seçimi sil</button>
+
+    <h2>Montaj animasyonu</h2>
+    <div class="stat">0 = arkada (Main içi) → 100 = Cover cebine oturdu</div>
+    <input type="range" id="assemble" min="0" max="100" value="0" />
+    <div class="stat" id="assembleVal">OLED: arkada, cebine giriyor…</div>
+
+    <h2>Patlat / kamera</h2>
+    <input type="range" id="explode" min="0" max="50" value="0" />
+    <div class="stat" id="explodeVal">Patlat: 0</div>
+    <button type="button" data-view="front">Ön</button>
+    <button type="button" data-view="side">Yan</button>
+    <button type="button" data-view="top">Üst</button>
+    <button type="button" data-view="iso">İzo</button>
+  </div>
+  <div id="canvas"></div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+
+const statusEl = document.getElementById("status");
+const data = window.DESP_MODELS;
+if (!data?.espGlbB64 || !data?.oledStlB64) throw new Error("models-embedded.js eksik");
+
+function b64ToBuf(b64) {
+  const bin = atob(b64);
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u.buffer;
+}
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x141618);
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.5, 500);
+camera.up.set(0, 0, 1); // Z = yükseklik (Tinytosh)
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.getElementById("canvas").appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer();
+Object.assign(labelRenderer.domElement.style, { position: "absolute", inset: "0", pointerEvents: "none" });
+document.getElementById("canvas").appendChild(labelRenderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.AmbientLight(0xfff2dd, 0.55));
+scene.add(new THREE.DirectionalLight(0xffffff, 1.05).translateX(40).translateY(-50).translateZ(70));
+scene.add(new THREE.DirectionalLight(0x8899aa, 0.35).translateX(-30).translateY(40).translateZ(20));
+
+const stlLoader = new STLLoader();
+const matPin = new THREE.MeshStandardMaterial({
+  color: 0xffd070, metalness: 0.95, roughness: 0.18, emissive: 0x664410, emissiveIntensity: 0.35,
+});
+
+const G = {
+  cover: new THREE.Group(), main: new THREE.Group(),
+  oled: new THREE.Group(), disp: new THREE.Group(), esp: new THREE.Group(),
+  guide: new THREE.Group(), fill: new THREE.Group(),
+};
+Object.values(G).forEach((g) => scene.add(g));
+let coverMesh, mainMesh, meta;
+/** OLED + 7 pin rig: montaj slider ile Y boyunca cebe kayar */
+const oledRig = new THREE.Group();
+G.oled.add(oledRig);
+let oledSeat = new THREE.Vector3();
+let assembleT = 0;
+let explodeT = 0;
+
+function Lbl(text, pos, parent) {
+  const el = document.createElement("div");
+  el.textContent = text;
+  el.style.cssText = "padding:2px 6px;border-radius:4px;background:rgba(0,0,0,.82);color:#f3ebe0;font:10px/1.2 sans-serif;border:1px solid #4a4034;white-space:nowrap";
+  const o = new CSS2DObject(el);
+  o.position.copy(pos);
+  parent.add(o);
+  return o;
+}
+
+function meshFromGeo(geo, color, op = 1) {
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color, metalness: 0.04, roughness: 0.65, transparent: op < 1, opacity: op, side: THREE.DoubleSide,
+  }));
+}
+
+function polishPins(root) {
+  let n = 0;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.name) return;
+    if (o.name.toLowerCase().includes("gpio_pin")) {
+      o.material = matPin.clone(); o.visible = true; n++;
+    }
+  });
+  return n;
+}
+
+async function build() {
+  meta = await (await fetch("./cad/output/tinytosh_meta.json?v=" + Date.now())).json();
+  const win = meta.win;
+  const ot = meta.oled.three;
+  const et = meta.esp.three || meta.esp;
+
+  const bust = "?v=" + Date.now();
+  const [cg, mg, dg] = await Promise.all([
+    fetch("./cad/output/Tinytosh_Cover_OLED.stl" + bust).then(async (r) => stlLoader.parse(await r.arrayBuffer())),
+    fetch("./cad/output/Tinytosh_Main_OLED.stl" + bust).then(async (r) => stlLoader.parse(await r.arrayBuffer())),
+    fetch("./cad/ref/tinytosh/Tinytosh%20-%20Display.stl" + bust).then(async (r) => stlLoader.parse(await r.arrayBuffer())),
+  ]);
+  coverMesh = meshFromGeo(cg, 0xece8e0, 1);
+  mainMesh = meshFromGeo(mg, 0xd0ccc4, 0.32);
+  G.cover.add(coverMesh);
+  G.main.add(mainMesh);
+
+  /* Orijinal Display.stl — Cover CS'ye montaj (referans) */
+  const disp = new THREE.Mesh(
+    dg,
+    new THREE.MeshStandardMaterial({
+      color: 0x44c8ff, roughness: 0.35, metalness: 0.1,
+      transparent: true, opacity: 0.35, side: THREE.DoubleSide,
+    })
+  );
+  {
+    const b0 = new THREE.Box3().setFromObject(disp);
+    if (Math.max(...b0.getSize(new THREE.Vector3()).toArray()) < 1) disp.scale.setScalar(1000);
+  }
+  const da = meta.display_assembly;
+  if (da) {
+    disp.rotation.order = "XYZ";
+    disp.rotation.set(...da.rotation_euler_xyz);
+    disp.position.set(...da.position);
+  }
+  G.disp.add(disp);
+  G.disp.visible = document.getElementById("elDisp").checked;
+
+  /* —— Cover ön yüzünde ekran deliği: grow sonrası raycast kırılgan; meta win kilitliyse onu kullan —— */
+  const yMax = meta.face?.y_max ?? 35.664;
+  let hole = measureScreenHole(coverMesh, yMax);
+  if (meta.grow?.window_z_locked_to_ref && meta.win?.dx) {
+    const w = meta.win;
+    hole = {
+      cx: Number(w.cx), cz: Number(w.cz),
+      dx: Number(w.dx), dz: Number(w.dz),
+      z0: Number(w.z0), z1: Number(w.z1),
+      yFront: yMax - 1.4,
+      source: "meta_win_locked",
+    };
+  }
+  Lbl("Display.stl", new THREE.Vector3(hole.cx + 10, yMax + 1, hole.cz), G.disp);
+
+  /* Pencere kılavuzu = ölçülen delik */
+  const guide = new THREE.Mesh(
+    new THREE.PlaneGeometry(hole.dx, hole.dz),
+    new THREE.MeshBasicMaterial({ color: 0x44ff88, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
+  );
+  guide.position.set(hole.cx, yMax - 0.05, hole.cz);
+  guide.rotation.x = Math.PI / 2;
+  G.guide.add(guide);
+  Lbl("OLED pencere", new THREE.Vector3(hole.cx + 8, yMax + 2, hole.cz), G.guide);
+
+  /* OLED — tamamen sıfırdan: mm → Rx(-π/2) → deliğe sığdır → yapıştır */
+  const oled = new THREE.Mesh(
+    stlLoader.parse(b64ToBuf(data.oledStlB64)),
+    new THREE.MeshStandardMaterial({
+      color: 0x0a2018, roughness: 0.35, emissive: 0x22cc88, emissiveIntensity: 0.9,
+    })
+  );
+  {
+    oled.geometry.computeBoundingBox();
+    const bb = oled.geometry.boundingBox;
+    const ext = bb.max.clone().sub(bb.min);
+    const m = Math.max(ext.x, ext.y, ext.z);
+    if (m > 0 && m < 1) {
+      oled.geometry.scale(1000, 1000, 1000);
+      oled.geometry.computeBoundingBox();
+    }
+  }
+  /* Cam yüzeyi (yüksek +Y) deliğe oturur; PCB kulakları bezel arkasına taşar */
+  oled.rotation.order = "XYZ";
+  oled.rotation.set(-Math.PI / 2, 0, 0);
+  oled.position.set(0, 0, 0);
+  oled.scale.set(1, 1, 1);
+  oled.updateMatrixWorld(true);
+
+  function glassXZ(mesh) {
+    mesh.updateMatrixWorld(true);
+    const pos = mesh.geometry.attributes.position;
+    const v = new THREE.Vector3();
+    let maxY = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      if (v.y > maxY) maxY = v.y;
+    }
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, n = 0;
+    const thr = maxY - 0.2;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      if (v.y < thr) continue;
+      minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x);
+      minZ = Math.min(minZ, v.z); maxZ = Math.max(maxZ, v.z);
+      n++;
+    }
+    return {
+      cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2,
+      dx: maxX - minX, dz: maxZ - minZ, maxY, n,
+    };
+  }
+
+  let glass = glassXZ(oled);
+  const fit = Math.min(hole.dx / glass.dx, hole.dz / glass.dz) * 0.96;
+  oled.scale.setScalar(fit);
+  oled.updateMatrixWorld(true);
+  glass = glassXZ(oled);
+  /* Önce cam merkezini deliğe getir */
+  oled.position.x += hole.cx - glass.cx;
+  oled.position.z += hole.cz - glass.cz;
+  oled.updateMatrixWorld(true);
+  glass = glassXZ(oled);
+  /* Cam ön yüzü panel arkasına */
+  oled.position.y += hole.yFront - glass.maxY;
+  oled.updateMatrixWorld(true);
+  let box = new THREE.Box3().setFromObject(oled);
+  glass = glassXZ(oled);
+
+  /* Rig: oturmuş pozu sıfır kabul et; slider -Y’den cebe kaydırır */
+  oledRig.clear();
+  oledRig.add(oled);
+  oledSeat.set(0, 0, 0);
+  oledRig.position.copy(oledSeat);
+
+  /* 7 dik erkek pin — PCB alt kenarı (çene / -Z), pitch 2.54 */
+  const pinLen = 8.0;
+  const pitch = 2.54;
+  const pinXs = Array.from({ length: 7 }, (_, i) => hole.cx + (i - 3) * pitch);
+  const pinZ = box.min.z + 0.8; // PCB alt kenarı
+  const pinY = (box.min.y + box.max.y) / 2;
+  for (let i = 0; i < 7; i++) {
+    const pin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.32, pinLen, 10),
+      matPin.clone()
+    );
+    pin.rotation.x = Math.PI / 2; // silindir ekseni → Z (dik)
+    /* pin gövdesi PCB’den aşağı -Z’ye uzansın; üstü PCB’de */
+    pin.position.set(pinXs[i], pinY, pinZ - pinLen / 2 + 1.2);
+    oledRig.add(pin);
+  }
+  Lbl("OLED", new THREE.Vector3(hole.cx - 10, hole.yFront + 2, hole.cz + 6), oledRig);
+  Lbl("7 erkek pin", new THREE.Vector3(hole.cx + 12, pinY + 2, pinZ - 4), oledRig);
+
+  /* SuperMini — yan destek duvarı yok; yalnız oturma */
+  const mainBB = new THREE.Box3().setFromObject(mainMesh);
+  const coverBB = new THREE.Box3().setFromObject(coverMesh);
+  const espL = 22.5;
+  const cradleZ0 = mainBB.min.z + 1.5;
+  const cradleY0 = mainBB.min.y + 1.2;
+  const coverLimitY = coverBB.min.y - 1.5;
+  const boardL = Math.min(espL, coverLimitY - cradleY0 - 0.8);
+  const cradleFloorZ = cradleZ0;
+
+  const gltf = await new GLTFLoader().parseAsync(b64ToBuf(data.espGlbB64), "");
+  const esp = gltf.scene;
+  esp.scale.setScalar(et.scale ?? 1000);
+  /* breadboard pinleri gizle — yuva PCB gövdesini tutar */
+  esp.traverse((o) => {
+    if (!o.isMesh || !o.name) return;
+    const n = o.name.toLowerCase();
+    if (n.includes("gpio_pin")) o.visible = false;
+  });
+  polishPins(esp);
+  /* PCB’yi koyu yeşil boya — turuncu yuvadan ayrılsın */
+  esp.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    if (o.name === "PCB_1" || o.name === "PCB_2") {
+      o.material = new THREE.MeshStandardMaterial({
+        color: 0x1a5c2e, metalness: 0.15, roughness: 0.7,
+      });
+    }
+  });
+  esp.rotation.order = "XYZ";
+  /* π/2, +π/2 → USB −Y (arka); 18×22.5 taban yatay */
+  esp.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+  esp.updateMatrixWorld(true);
+  {
+    let pcb = null;
+    esp.traverse((o) => {
+      if (o.isMesh && o.name === "PCB_1") pcb = new THREE.Box3().setFromObject(o);
+    });
+    if (!pcb) {
+      let best = 0;
+      esp.traverse((o) => {
+        if (!o.isMesh || !o.visible) return;
+        const b = new THREE.Box3().setFromObject(o);
+        const s = b.getSize(new THREE.Vector3());
+        const area = s.x * s.y;
+        if (area > best && s.z < 3.5 && s.x > 12 && s.y > 12) {
+          best = area;
+          pcb = b.clone();
+        }
+      });
+    }
+    const seat = pcb || new THREE.Box3().setFromObject(esp);
+    const sc = seat.getCenter(new THREE.Vector3());
+    const target = new THREE.Vector3(0, cradleY0 + boardL / 2, cradleFloorZ + (sc.z - seat.min.z));
+    esp.position.add(target.clone().sub(sc));
+  }
+  G.esp.add(esp);
+  Lbl("ESP32-C3", new THREE.Vector3(-18, cradleY0 + 8, cradleFloorZ + 5), G.esp);
+  Lbl("USB-C → arka", new THREE.Vector3(0, cradleY0 - 2, cradleFloorZ + 5), G.esp);
+
+  /* Cep hacmi (görsel): camın ~3 mm arkası — montaj cepleri */
+  const pocket = new THREE.Mesh(
+    new THREE.BoxGeometry(hole.dx * 0.95, 3.2, Math.max(hole.dz * 1.35, glass.dz * 1.1)),
+    new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.22, depthWrite: false })
+  );
+  pocket.position.set(hole.cx, hole.yFront - 2.0, hole.cz);
+  G.guide.add(pocket);
+  Lbl("OLED cep (arkadan)", new THREE.Vector3(hole.cx + 10, hole.yFront - 4, hole.cz - 8), G.guide);
+
+  /* Cover saydam — cebi göreyim */
+  document.getElementById("coverTransparent").checked = true;
+  setOp(coverMesh, true, 1);
+
+  /* Dış ölçü etiketleri + büyüme özeti */
+  const outer = meta.outer || coverBB.getSize(new THREE.Vector3()).toArray();
+  const grow = meta.grow || {};
+  const raise = meta.pocket?.user_raise?.raise_mm;
+  /* Ray ölçümü dalgalı; window_unchanged ise meta.win (24×10) göster */
+  const winMeta = meta.win || meta.win_measured;
+  const winShow =
+    (grow.window_unchanged || grow.window_size_unchanged) && winMeta?.dx != null
+      ? { dx: Number(winMeta.dx), dz: Number(winMeta.dz), cx: Number(winMeta.cx ?? hole.cx), cz: Number(winMeta.cz ?? hole.cz) }
+      : { dx: hole.dx, dz: hole.dz, cx: hole.cx, cz: hole.cz };
+  Lbl(
+    `dış ${Number(outer[0]).toFixed(1)}×${Number(outer[2]).toFixed(1)} mm`,
+    new THREE.Vector3(coverBB.max.x + 2, (coverBB.min.y + coverBB.max.y) / 2, coverBB.max.z + 1),
+    G.cover
+  );
+  Lbl(
+    `pencere ${winShow.dx.toFixed(1)}×${winShow.dz.toFixed(1)} @Z${Number(winMeta?.z0 ?? 19)}–${Number(winMeta?.z1 ?? 29)}`,
+    new THREE.Vector3(winShow.cx - 14, yMax + 3, winShow.cz + 8),
+    G.guide
+  );
+  if (grow.method === "forehead_stretch_only") {
+    const zs = grow.z_split ?? 34;
+    Lbl(
+      `alın +${grow.height_delta_mm ?? 3} mm (Z≥${zs})`,
+      new THREE.Vector3(coverBB.max.x + 1, yMax + 2, coverBB.max.z - 2),
+      G.cover
+    );
+    Lbl(
+      `çene/taban sabit`,
+      new THREE.Vector3(coverBB.max.x + 1, yMax + 1, coverBB.min.z + 8),
+      G.cover
+    );
+  }
+  if (raise != null) {
+    const ur = meta.pocket.user_raise;
+    Lbl(
+      `destek +${raise} mm`,
+      new THREE.Vector3(ur.cx ?? 0, (ur.cy ?? 32), (ur.z0 ?? 11) + raise + 1),
+      G.cover
+    );
+  }
+
+  const ht = grow.holder_from_window_restore_mm;
+  const holderTxt = ht
+    ? `tutacak ~${ht.t_left}/${ht.t_top}mm`
+    : (grow.holder_thicken_mm != null ? `tutacak +${grow.holder_thicken_mm}mm` : "");
+  statusEl.textContent =
+    `Kasa · ${grow.method === "forehead_stretch_only" ? "boy-alın" : (grow.method || "?")} · dış ${Number(outer[0]).toFixed(1)}×${Number(outer[2]).toFixed(1)} mm` +
+    ` (+${grow.height_delta_mm ?? 0} alın, çene/pencere sabit)` +
+    (grow.forehead_mm != null ? ` · alın ${grow.forehead_mm}` : "") +
+
+    ` · pencere ${winShow.dx.toFixed(1)}×${winShow.dz.toFixed(1)}` +
+    (raise != null ? ` · destek +${raise}mm` : "") +
+    (holderTxt ? ` · ${holderTxt}` : "");
+  console.info("[DESP BÜYÜT]", { outer, grow, hole, winShow, raise, fit, glass, coverBB: coverBB.min.toArray() });
+  window.__desp = { THREE, G, meta, scene, camera, oledMesh: oled, oledRig, hole, winShow, fit, glass, coverMesh, esp };
+  applyAssemble(0);
+  setView("front");
+}
+
+/** Cover önünde ekran deliği: floppy üstü, yan duvarlı, üstü kapalı bezel boşluğu. */
+function measureScreenHole(coverMesh, yMax) {
+  const ray = new THREE.Raycaster();
+  const hitY = (x, z) => {
+    ray.set(new THREE.Vector3(x, 50, z), new THREE.Vector3(0, -1, 0));
+    const hits = ray.intersectObject(coverMesh, true);
+    const front = hits.filter((h) => h.point.y > yMax - 2.5);
+    if (!front.length) return null;
+    return front[0].point.y;
+  };
+  const xs = [];
+  const zs = [];
+  for (let x = -14; x <= 14; x += 0.5) xs.push(x);
+  for (let z = 14; z <= 34; z += 0.5) zs.push(z); // üst kapak / tavan hariç
+  const solid = zs.map(() => xs.map(() => false));
+  const open = zs.map(() => xs.map(() => false));
+  for (let zi = 0; zi < zs.length; zi++) {
+    for (let xi = 0; xi < xs.length; xi++) {
+      const y = hitY(xs[xi], zs[zi]);
+      if (y != null && y >= yMax - 1.15) solid[zi][xi] = true;
+      else if (y != null && y < yMax - 1.6) open[zi][xi] = true; // çukur
+      else if (y == null) {
+        /* tamamen açık — yalnız yanlarda çerçeve varsa ekran say */
+        const left = hitY(-13.5, zs[zi]);
+        const right = hitY(13.5, zs[zi]);
+        const framed =
+          (left != null && left > yMax - 2.2) ||
+          (right != null && right > yMax - 2.2);
+        if (framed) open[zi][xi] = true;
+      }
+    }
+  }
+  let best = null;
+  for (let z0 = 0; z0 < zs.length; z0++) {
+    const height = xs.map(() => 0);
+    for (let z1 = z0; z1 < zs.length; z1++) {
+      for (let xi = 0; xi < xs.length; xi++) {
+        height[xi] = open[z1][xi] ? height[xi] + 1 : 0;
+      }
+      const stack = [];
+      const h = height.concat([0]);
+      for (let i = 0; i < h.length; i++) {
+        while (stack.length && h[stack[stack.length - 1]] > h[i]) {
+          const hi = h[stack.pop()];
+          const left = stack.length ? stack[stack.length - 1] + 1 : 0;
+          const width = i - left;
+          const area = hi * width;
+          /* ekran: en az ~10×8 mm, yanlarda solid çerçeve olsun */
+          if (width >= 10 && hi >= 8 && (!best || area > best.area)) {
+            const ziTop = z1;
+            const ziBot = z1 - hi + 1;
+            const midX = ((left + i - 1) / 2) | 0;
+            const hasSides =
+              solid[ziBot]?.[0] || solid[ziBot]?.[1] ||
+              solid[ziTop]?.[0] || solid[ziTop]?.[xs.length - 1] ||
+              solid[ziBot]?.[xs.length - 1];
+            best = { area, xi0: left, xi1: i - 1, zi0: ziBot, zi1: ziTop, hasSides };
+          }
+        }
+        stack.push(i);
+      }
+    }
+  }
+  if (!best) {
+    return {
+      cx: 0, cz: 24.25, dx: 26.0, dz: 11.5,
+      z0: 18.5, z1: 30.0, yFront: yMax - 1.4,
+      source: "fallback",
+    };
+  }
+  const x0 = xs[best.xi0];
+  const x1 = xs[best.xi1];
+  const z0 = zs[best.zi0];
+  const z1 = zs[best.zi1];
+  return {
+    cx: (x0 + x1) / 2,
+    cz: (z0 + z1) / 2,
+    dx: Math.max(0.5, x1 - x0) * 0.92,
+    dz: Math.max(0.5, z1 - z0) * 0.92,
+    z0, z1,
+    yFront: yMax - 1.4,
+    source: "raycast",
+  };
+}
+
+function setOp(mesh, ghost, base) {
+  if (!mesh) return;
+  mesh.material.transparent = ghost || base < 1;
+  mesh.material.opacity = ghost ? 0.12 : base;
+  mesh.material.depthWrite = !ghost && base >= 1;
+  mesh.material.needsUpdate = true;
+}
+function applyAssemble(t01) {
+  assembleT = Math.max(0, Math.min(1, t01));
+  /* 0: Main içinde arkada (-Y); 1: Cover cebine oturmuş */
+  const back = 16; // mm
+  oledRig.position.set(0, -(1 - assembleT) * back, 0);
+  const el = document.getElementById("assembleVal");
+  if (assembleT < 0.02) el.textContent = "OLED: Main içinde, arkadan geliyor";
+  else if (assembleT < 0.95) el.textContent = `OLED: cebe kayıyor… %${Math.round(assembleT * 100)}`;
+  else el.textContent = "OLED: Cover cebine oturdu · 7 pin aşağıda";
+  applyExplode();
+}
+function applyExplode() {
+  const t = explodeT;
+  G.cover.position.set(0, t * 18, 0);
+  G.oled.position.set(0, t * 18, 0);
+  G.disp.position.set(0, t * 18, 0);
+  G.guide.position.set(0, t * 18, 0);
+  G.fill.position.set(0, t * 18, 0); // seçim kutusu Cover ile birlikte
+  document.getElementById("explodeVal").textContent =
+    t < 0.05 ? "Birleşik" : `Cover +${(t * 18).toFixed(0)} mm`;
+}
+function setExplode(v) {
+  explodeT = v / 50;
+  applyExplode();
+}
+function setView(name) {
+  if (!meta) return;
+  const cz = window.__desp?.hole?.cz ?? meta.face?.cz ?? 24;
+  const map = {
+    front: [[0, -55, cz], [0, 20, cz]],
+    side: [[55, 18, cz], [0, 18, cz]],
+    top: [[0, 18, 70], [0, 18, 15]],
+    iso: [[40, -35, 45], [0, 18, cz]],
+  };
+  const [p, t] = map[name] || map.iso;
+  camera.position.set(...p);
+  controls.target.set(...t);
+}
+
+document.getElementById("showCover").onchange = (e) => { G.cover.visible = e.target.checked; };
+document.getElementById("showMain").onchange = (e) => { G.main.visible = e.target.checked; };
+document.getElementById("coverTransparent").onchange = (e) => setOp(coverMesh, e.target.checked, 1);
+document.getElementById("mainTransparent").onchange = (e) => setOp(mainMesh, e.target.checked, 0.32);
+document.getElementById("elOled").onchange = (e) => { G.oled.visible = e.target.checked; };
+document.getElementById("elDisp").onchange = (e) => { G.disp.visible = e.target.checked; };
+document.getElementById("elEsp").onchange = (e) => { G.esp.visible = e.target.checked; };
+document.getElementById("elGuide").onchange = (e) => { G.guide.visible = e.target.checked; };
+document.getElementById("explode").oninput = (e) => setExplode(Number(e.target.value));
+document.getElementById("assemble").oninput = (e) => applyAssemble(Number(e.target.value) / 100);
+document.querySelectorAll("[data-view]").forEach((b) => {
+  b.onclick = () => setView(b.getAttribute("data-view"));
+});
+
+/* —— Bölge seçici: Cover’a tıkla —— */
+let pickPoint = null;
+let pickMarker = null;
+let pickBox = null;
+const pickRay = new THREE.Raycaster();
+const pickMouse = new THREE.Vector2();
+
+function pickSizes() {
+  return {
+    dx: Number(document.getElementById("pickDx").value),
+    dy: Number(document.getElementById("pickDy").value),
+    dz: Number(document.getElementById("pickDz").value),
+  };
+}
+
+function updatePickLabels() {
+  const s = pickSizes();
+  document.getElementById("pickDxVal").textContent = `dx=${s.dx}`;
+  document.getElementById("pickDyVal").textContent = `dy=${s.dy}`;
+  document.getElementById("pickDzVal").textContent = `dz=${s.dz}`;
+}
+
+function selectionPayload() {
+  if (!pickPoint) return null;
+  const s = pickSizes();
+  // Kutu: tıklanan nokta = alt yüz merkezi (Z); yükseltme +Z
+  return {
+    hit: [round3(pickPoint.x), round3(pickPoint.y), round3(pickPoint.z)],
+    box: {
+      cx: round3(pickPoint.x),
+      cy: round3(pickPoint.y),
+      z0: round3(pickPoint.z),
+      dx: s.dx,
+      dy: s.dy,
+      raise_mm: s.dz,
+    },
+    note: "hit=tıklanan nokta; box z0 üstüne raise_mm dolgu (Cover cebi)",
+  };
+}
+
+function round3(n) {
+  return Math.round(n * 1000) / 1000;
+}
+
+function redrawPick() {
+  G.fill.clear();
+  if (!pickPoint) {
+    document.getElementById("pickInfo").textContent = "Henüz nokta yok";
+    return;
+  }
+  const s = pickSizes();
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xff2d9b,
+    emissive: 0xff1493,
+    emissiveIntensity: 0.95,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  // pickPoint = Cover yerel koordinat (patlat ile kaymaz)
+  pickMarker = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), mat.clone());
+  pickMarker.position.copy(pickPoint);
+  pickMarker.renderOrder = 10;
+  G.fill.add(pickMarker);
+
+  pickBox = new THREE.Mesh(new THREE.BoxGeometry(s.dx, s.dy, s.dz), mat);
+  pickBox.position.set(pickPoint.x, pickPoint.y, pickPoint.z + s.dz / 2);
+  pickBox.renderOrder = 9;
+  G.fill.add(pickBox);
+  Lbl("SEÇİM", new THREE.Vector3(pickPoint.x + s.dx / 2 + 2, pickPoint.y, pickPoint.z + s.dz + 1), G.fill);
+
+  const payload = selectionPayload();
+  document.getElementById("pickInfo").textContent = JSON.stringify(payload, null, 2);
+  window.__despPick = payload;
+}
+
+function onPickClick(ev) {
+  if (!document.getElementById("pickMode").checked || !coverMesh) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  pickMouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+  pickMouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+  pickRay.setFromCamera(pickMouse, camera);
+  const hits = pickRay.intersectObject(coverMesh, true);
+  if (!hits.length) {
+    statusEl.textContent = "Seçici: Cover’a isabet yok — Cover görünür/saydam dene";
+    return;
+  }
+  // World → Cover local (G.cover / G.fill aynı explode offset)
+  const world = hits[0].point.clone();
+  pickPoint = G.cover.worldToLocal(world.clone());
+  redrawPick();
+  statusEl.textContent =
+    `Seçildi X${pickPoint.x.toFixed(2)} Y${pickPoint.y.toFixed(2)} Z${pickPoint.z.toFixed(2)}`;
+}
+
+document.getElementById("pickMode").onchange = (e) => {
+  const on = e.target.checked;
+  renderer.domElement.style.cursor = on ? "crosshair" : "";
+  // Seçicide orbit bozulmasın diye: tıklamada controls disable kısa
+  statusEl.textContent = on
+    ? "Seçici açık — Cover yüzeyine tıkla"
+    : statusEl.textContent;
+};
+document.getElementById("pickDx").oninput = () => { updatePickLabels(); redrawPick(); };
+document.getElementById("pickDy").oninput = () => { updatePickLabels(); redrawPick(); };
+document.getElementById("pickDz").oninput = () => { updatePickLabels(); redrawPick(); };
+document.getElementById("pickClear").onclick = () => {
+  pickPoint = null;
+  G.fill.clear();
+  document.getElementById("pickInfo").textContent = "Henüz nokta yok";
+  window.__despPick = null;
+};
+document.getElementById("pickCopy").onclick = async () => {
+  const payload = selectionPayload();
+  if (!payload) return;
+  const text = JSON.stringify(payload, null, 2);
+  try {
+    await navigator.clipboard.writeText(text);
+    statusEl.textContent = "Seçim JSON panoya kopyalandı — sohbete yapıştır";
+  } catch {
+    document.getElementById("pickInfo").focus?.();
+    statusEl.textContent = "Kopyalanamadı — alttaki JSON’u elle seç";
+  }
+};
+
+let pickDown = null;
+renderer.domElement.addEventListener("pointerdown", (ev) => {
+  if (!document.getElementById("pickMode").checked) return;
+  pickDown = { x: ev.clientX, y: ev.clientY };
+});
+renderer.domElement.addEventListener("pointerup", (ev) => {
+  if (!document.getElementById("pickMode").checked || !pickDown) return;
+  const moved = Math.hypot(ev.clientX - pickDown.x, ev.clientY - pickDown.y);
+  pickDown = null;
+  if (moved > 5) return; // sürükleme = orbit, tık değil
+  onPickClick(ev);
+});
+
+updatePickLabels();
+
+window.addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  labelRenderer.setSize(innerWidth, innerHeight);
+});
+labelRenderer.setSize(innerWidth, innerHeight);
+
+build().catch((e) => { console.error(e); statusEl.textContent = "Hata: " + e.message; });
+(function tick() {
+  controls.update();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+  requestAnimationFrame(tick);
+})();
+  </script>
+</body>
+</html>

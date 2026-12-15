@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 520" font-family="ui-sans-serif, system-ui, sans-serif">
+  <title>DESP Device 1 - Breadboard layout v1</title>
+  <desc>USB-C down. Left board VIN side, right board 3V3 side. ESP rows 8-22.</desc>
+  <rect width="920" height="520" fill="#f4f4f0"/>
+  <text x="20" y="28" font-size="18" font-weight="700" fill="#1a1a1a">DESP Device 1 - layout v1</text>
+  <text x="20" y="48" font-size="12" fill="#444">USB-C down | L.i + R.b | short U jumpers | no KY-009</text>
+
+  <g transform="translate(40,70)">
+    <rect width="360" height="400" rx="6" fill="#dce8dc" stroke="#2f5d2f" stroke-width="2"/>
+    <text x="12" y="22" font-size="14" font-weight="700" fill="#1e3d1e">L - left board (VIN / D13)</text>
+    <text x="12" y="40" font-size="11" fill="#355">row 1 (top) to 30 (bottom / USB)</text>
+
+    <rect x="20" y="55" width="150" height="70" rx="4" fill="#fff3bf" stroke="#a67c00" stroke-width="1.5"/>
+    <text x="28" y="75" font-size="12" font-weight="700" fill="#5c4500">BUTTONS</text>
+    <text x="28" y="92" font-size="11" fill="#5c4500">B D13 | C D14 | A D32</text>
+    <text x="28" y="108" font-size="10" fill="#7a5a00">a-e / rows 2-5</text>
+
+    <rect x="250" y="120" width="90" height="180" rx="3" fill="#2b2b2b" stroke="#000"/>
+    <text x="258" y="140" font-size="10" fill="#eee">ESP L.i</text>
+    <text x="258" y="156" font-size="9" fill="#bbb">8 VIN</text>
+    <text x="258" y="170" font-size="9" fill="#8f8">9 GND</text>
+    <text x="258" y="184" font-size="9" fill="#9cf">10 D13</text>
+    <text x="258" y="198" font-size="9" fill="#ccc">11 D12</text>
+    <text x="258" y="212" font-size="9" fill="#9cf">12 D14</text>
+    <text x="258" y="226" font-size="9" fill="#f96">13-15 RGB</text>
+    <text x="258" y="240" font-size="9" fill="#fc6">16 D33</text>
+    <text x="258" y="254" font-size="9" fill="#9cf">17 D32</text>
+    <text x="258" y="275" font-size="9" fill="#888">... VP</text>
+    <text x="258" y="290" font-size="9" fill="#888">row 22</text>
+
+    <path d="M170 90 H240 V160 H250" fill="none" stroke="#a67c00" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <text x="175" y="84" font-size="9" fill="#a67c00">U to col h</text>
+
+    <rect x="20" y="320" width="140" height="60" rx="4" fill="#ffd6d6" stroke="#a33" stroke-width="1.5"/>
+    <text x="28" y="340" font-size="12" font-weight="700" fill="#6b1010">KY-016</text>
+    <text x="28" y="356" font-size="11" fill="#6b1010">- R G B</text>
+    <text x="28" y="372" font-size="10" fill="#843">a-d / 24-27 to D25/26/27</text>
+
+    <rect x="180" y="320" width="150" height="60" rx="4" fill="#dde8ff" stroke="#345" stroke-width="1.5"/>
+    <text x="188" y="340" font-size="12" font-weight="700" fill="#1e3355">KY-012</text>
+    <text x="188" y="356" font-size="11" fill="#1e3355">S to D33 | - to GND</text>
+    <text x="188" y="372" font-size="10" fill="#456">f-j / 24-26 | + open</text>
+
+    <path d="M90 320 V300 H280 V240" fill="none" stroke="#a33" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <path d="M250 320 V300 H295 V250" fill="none" stroke="#345" stroke-width="1.5" stroke-dasharray="3 2"/>
+  </g>
+
+  <g transform="translate(480,70)">
+    <rect width="360" height="400" rx="6" fill="#dce4f0" stroke="#2f4570" stroke-width="2"/>
+    <text x="12" y="22" font-size="14" font-weight="700" fill="#1e2d4d">R - right board (3V3 / D15)</text>
+    <text x="12" y="40" font-size="11" fill="#345">OLED SPI here</text>
+
+    <rect x="250" y="50" width="90" height="100" rx="4" fill="#1a1a2e" stroke="#6af" stroke-width="2"/>
+    <text x="258" y="70" font-size="11" font-weight="700" fill="#8cf">OLED1</text>
+    <text x="258" y="86" font-size="9" fill="#9ab">j / rows 1-7</text>
+    <text x="258" y="102" font-size="8" fill="#7a8">GND VCC SCK</text>
+    <text x="258" y="114" font-size="8" fill="#7a8">SDA RES DC CS</text>
+    <text x="258" y="132" font-size="9" fill="#6c6">CS to D5</text>
+
+    <rect x="20" y="120" width="90" height="180" rx="3" fill="#2b2b2b" stroke="#000"/>
+    <text x="28" y="140" font-size="10" fill="#eee">ESP R.b</text>
+    <text x="28" y="156" font-size="9" fill="#8f8">8 3V3</text>
+    <text x="28" y="170" font-size="9" fill="#8f8">9 GND</text>
+    <text x="28" y="184" font-size="9" fill="#ccc">10 D15</text>
+    <text x="28" y="198" font-size="9" fill="#ccc">11 D2</text>
+    <text x="28" y="212" font-size="9" fill="#9cf">12 D4 RES</text>
+    <text x="28" y="226" font-size="9" fill="#9cf">13 D16 DC</text>
+    <text x="28" y="240" font-size="9" fill="#9cf">14 D17 CS2</text>
+    <text x="28" y="254" font-size="9" fill="#9cf">15 D5 CS1</text>
+    <text x="28" y="268" font-size="9" fill="#9cf">16 D18 SCK</text>
+    <text x="28" y="282" font-size="9" fill="#fc6">20 D23? SDA</text>
+
+    <rect x="250" y="300" width="90" height="80" rx="4" fill="#1a1a2e" stroke="#6af" stroke-width="2"/>
+    <text x="258" y="320" font-size="11" font-weight="700" fill="#8cf">OLED2</text>
+    <text x="258" y="336" font-size="9" fill="#9ab">j / rows 23-29</text>
+    <text x="258" y="352" font-size="9" fill="#6c6">CS to D17</text>
+    <text x="258" y="368" font-size="8" fill="#7a8">shared SCK/SDA/DC/RES</text>
+
+    <path d="M110 160 H250 V100" fill="none" stroke="#6af" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <path d="M110 250 H230 V340 H250" fill="none" stroke="#6af" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <text x="120" y="154" font-size="9" fill="#456">U to col c</text>
+  </g>
+
+  <text x="410" y="280" font-size="11" font-weight="700" fill="#333">ESP</text>
+  <text x="400" y="296" font-size="10" fill="#555">bridge</text>
+
+  <text x="40" y="500" font-size="11" fill="#444">See breadboard-layout-v1.md | verify D23 silk before placing | no KY-009</text>
+</svg>

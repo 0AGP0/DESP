@@ -1,0 +1,262 @@
+<!DOCTYPE html><html lang="tr"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>DESP — Kariyer</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#e8b84a',
+        'on-primary': '#0c0c0e',
+        'primary-pressed': '#d2a438',
+        'surface': '#0c0c0e',
+        'surface-base': '#141417',
+        'on-surface': '#f3efe8',
+        'surface-warm-glow': '#1a1814',
+        'surface-container-low': '#121216',
+        'surface-container': '#1a1a1f',
+        'surface-panel': '#1a1a1f',
+        'surface-container-high': '#222228',
+        'surface-lift': '#222228',
+        'on-surface-variant': '#a0a0aa',
+        'text-tertiary': '#7a7a86',
+        'outline': '#2c2c34',
+        'line': '#2c2c34',
+        'outline-focus': '#e8b84a',
+        'good': '#3ecf8e',
+        'on-good': '#0c0c0e',
+        'bad': '#ff5a5f',
+        'on-bad': '#0c0c0e',
+        'warn': '#f0a35a',
+        'on-warn': '#0c0c0e',
+        'link': '#4d9fff',
+        'error': '#ef7a6b',
+        'on-error': '#0c0c0e',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'control': '10px',
+        'card': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'desktop-top': '72px',
+      },
+      fontFamily: {
+        'brand': ['"Syne"', 'sans-serif'],
+        'headline': ['"Syne"', 'sans-serif'],
+        'body': ['"DM Sans"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'brand-mark': ['13px', { lineHeight: '16px', letterSpacing: '2.6px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'body-md': ['15px', { lineHeight: '22px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '19px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&amp;family=Syne:wght@700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] min-h-[884px] w-full flex flex-col bg-surface pb-24" data-stitch-vh="min-h-[884px]===min-h-screen|||min-h-[884px]===min-h-[100dvh]">
+    <!-- Mobile Top Bar -->
+    <header class="sticky top-0 z-20 bg-surface-base border-b border-line px-lg py-md pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-sm">
+      <button type="button" class="inline-flex items-center gap-sm min-h-[44px] pr-sm rounded-control text-left">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrD0S8tHYU-rnub8odBGSfdJMV3aGI1ITx1kR65VQBO0uuebBSnOQNlHrmFGW-e-jGWdABSfCNHiNVpHKRNvdsCZTRialVYet27euqjQ742PGvKHXxMIJC64GREVMqbb2gHKeiThoiQ_LpKcSX8P1JyKNX4fCOKkpeY04cSYHxN2PMJG2R1RJ2xgmAPOKYrD4WRKqFf3nGVxL56TKs7HwTzmwwB9Em5N5HlMrBdWNxG1ZoqfklBB" alt="Haldun Fikret" class="w-8 h-8 rounded-full object-cover border border-line">
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Haldun Fikret</span>
+        <span class="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">expand_more</span>
+      </button>
+      <div class="flex items-center gap-md">
+        <span data-design-text-token="label-md" class="font-label text-label-md text-primary tabular-nums">10.214 ₺</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">14:32</span>
+        <span class="inline-flex items-center gap-xs">
+          <span class="w-2 h-2 rounded-full bg-good" aria-hidden="true"></span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Cihaz açık</span>
+        </span>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin py-xl flex flex-col gap-xl">
+      <!-- Job Identity -->
+      <section aria-labelledby="kar-job" class="bg-surface-panel border border-line rounded-card p-xl flex flex-col gap-lg">
+        <div class="flex flex-col gap-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary uppercase">Meslek</span>
+          <h1 id="kar-job" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface text-balance">Bellek Ayıklama Uzmanı</h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Arşiv ve Bilişsel Kayıt Kurumu · Bilişim · 08:30–17:00</p>
+        </div>
+
+        <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface text-pretty">Eski kayıt kümelerindeki gürültüyü temizler, tutarlı anı dizinlerini sınıflandırır.</p>
+
+        <div class="flex flex-wrap gap-sm">
+          <span class="px-md py-xs rounded-full bg-surface-lift border border-line font-label text-label-sm text-on-surface">Kıdemli</span>
+          <span class="px-md py-xs rounded-full bg-surface-lift border border-line font-label text-label-sm text-on-surface-variant">37 yaş</span>
+        </div>
+
+        <div class="flex flex-col gap-md pt-md border-t border-line">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Yaşam doyumu</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-good tabular-nums">%76</span>
+            </div>
+            <div class="h-2 w-full bg-surface-lift rounded-full overflow-hidden">
+              <div class="h-full bg-good rounded-full" style="width: 76%;"></div>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Kademe 4</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary tabular-nums">Deneyim 1.420 / 2.000</span>
+            </div>
+            <div class="h-2 w-full bg-surface-lift rounded-full overflow-hidden">
+              <div class="h-full bg-primary rounded-full" style="width: 71%;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Yaşam amacı -->
+      <section aria-labelledby="kar-goal" class="bg-surface-panel border border-line rounded-card p-xl flex flex-col gap-md">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant uppercase">Yaşam amacı</span>
+        <h2 id="kar-goal" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Zihinsel Sükunet ve Denge</h2>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">Gürültülü kent temposu içinde kendi ritmini ve iç huzurunu korumak.</p>
+        <div class="h-2 w-full bg-surface-lift rounded-full overflow-hidden">
+          <div class="h-full bg-good rounded-full" style="width: 62%;"></div>
+        </div>
+        <ul class="flex flex-col gap-xs pt-xs">
+          <li class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-[18px] text-good" aria-hidden="true">check_circle</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface">Düzenli akşam yürüyüşü alışkanlığı</span>
+          </li>
+          <li class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">radio_button_unchecked</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Sessiz çalışma odasını tamamlama</span>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Kültür ve hobi -->
+      <section aria-labelledby="kar-culture" class="bg-surface-panel border border-line rounded-card p-xl flex flex-col gap-md">
+        <h2 id="kar-culture" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Kültür ve hobi</h2>
+        <div class="flex flex-col gap-md">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Kitap: Saatleri Ayarlama Enstitüsü</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary tabular-nums">%64</span>
+            </div>
+            <div class="h-1.5 w-full bg-surface-lift rounded-full overflow-hidden">
+              <div class="h-full bg-primary rounded-full" style="width: 64%;"></div>
+            </div>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Dizi: Gece Arşivi (2. Sezon)</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-good tabular-nums">%90</span>
+            </div>
+            <div class="h-1.5 w-full bg-surface-lift rounded-full overflow-hidden">
+              <div class="h-full bg-good rounded-full" style="width: 90%;"></div>
+            </div>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Müzik: Anadolu Caz Seçkisi</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">12 saat</span>
+            </div>
+            <div class="h-1.5 w-full bg-surface-lift rounded-full overflow-hidden">
+              <div class="h-full bg-link rounded-full" style="width: 48%;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Kişilik -->
+      <section aria-labelledby="kar-personality" class="bg-surface-panel border border-line rounded-card p-xl flex flex-col gap-md">
+        <h2 id="kar-personality" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Kişilik</h2>
+        <div class="flex flex-col gap-md">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Analitik</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Ayrıntıları sessizce tartar</span>
+            </div>
+            <div class="h-1.5 w-full bg-surface-lift rounded-full overflow-hidden">
+              <div class="h-full bg-good rounded-full" style="width: 84%;"></div>
+            </div>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">İçe dönük</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Az ama derin bağlar kurar</span>
+            </div>
+            <div class="h-1.5 w-full bg-surface-lift rounded-full overflow-hidden">
+              <div class="h-full bg-primary rounded-full" style="width: 72%;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav aria-label="Ana gezinme" class="fixed bottom-0 inset-x-0 z-30 bg-surface-base border-t border-line px-xs pt-xs pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-7 items-center">
+      <a href="#" title="Ana" aria-label="Ana" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">home</span>
+      </a>
+      <a href="#" title="Günlük" aria-label="Günlük" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">event_note</span>
+      </a>
+      <a href="#" title="DESP" aria-label="DESP" class="relative min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">forum</span>
+        <span class="absolute top-2 right-3 w-2 h-2 rounded-full bg-primary" aria-hidden="true"></span>
+      </a>
+      <a href="#" title="Ekonomi" aria-label="Ekonomi" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">account_balance_wallet</span>
+      </a>
+      <a href="#" title="Kariyer" aria-label="Kariyer" aria-current="page" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-primary">
+        <span class="material-symbols-outlined text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;">work</span>
+        <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+      </a>
+      <a href="#" title="İlişkiler" aria-label="İlişkiler" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">group</span>
+      </a>
+      <a href="#" title="Dünya" aria-label="Dünya" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">public</span>
+      </a>
+    </nav>
+  </div>
+
+
+</body></html>

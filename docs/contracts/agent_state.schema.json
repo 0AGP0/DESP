@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://desp.local/contracts/agent_state.schema.json",
+  "title": "AgentState",
+  "type": "object",
+  "required": [
+    "agent_id",
+    "name",
+    "alive",
+    "money",
+    "needs",
+    "action",
+    "pose",
+    "personality",
+    "updated_at_ms"
+  ],
+  "properties": {
+    "agent_id": { "type": "string", "minLength": 4, "maxLength": 64 },
+    "device_id": { "type": "string", "maxLength": 64 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 32 },
+    "profile_blurb": { "type": "string", "maxLength": 280 },
+    "alive": { "type": "boolean" },
+    "money": { "type": "integer" },
+    "rent_due_at_ms": { "type": "integer", "minimum": 0 },
+    "invested": { "type": "integer", "minimum": 0 },
+    "needs": {
+      "type": "object",
+      "required": ["hunger", "energy", "social", "stimulation", "mood"],
+      "properties": {
+        "hunger": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "energy": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "social": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "stimulation": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "mood": { "type": "integer", "minimum": 0, "maximum": 100 }
+      },
+      "additionalProperties": false
+    },
+    "personality": {
+      "type": "object",
+      "required": ["lazy", "social", "spender", "risk"],
+      "properties": {
+        "lazy": { "type": "number", "minimum": 0, "maximum": 1 },
+        "social": { "type": "number", "minimum": 0, "maximum": 1 },
+        "spender": { "type": "number", "minimum": 0, "maximum": 1 },
+        "risk": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "action": { "type": "string" },
+    "action_label": { "type": "string", "maxLength": 48 },
+    "pose": { "type": "string" },
+    "commitment_action": { "type": ["string", "null"] },
+    "commitment_ends_ms": { "type": "integer", "minimum": 0 },
+    "goal_item": {
+      "type": ["object", "null"],
+      "properties": {
+        "name": { "type": "string" },
+        "price": { "type": "integer", "minimum": 0 },
+        "category": { "type": "string" }
+      },
+      "required": ["name", "price"]
+    },
+    "surf_line": { "type": ["string", "null"], "maxLength": 64 },
+    "chat_with": { "type": ["string", "null"], "maxLength": 64 },
+    "pet": {
+      "type": ["object", "null"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["cat", "dog", "fish", "rabbit"] },
+        "name": { "type": "string" },
+        "fed_today": { "type": "boolean" }
+      },
+      "required": ["kind", "name"]
+    },
+    "room_seed": { "type": "integer" },
+    "inventory_count": { "type": "integer", "minimum": 0 },
+    "updated_at_ms": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": false
+}

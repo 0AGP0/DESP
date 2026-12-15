@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Blok gerçekleşmesi: yan etkiler (yemek/medya) + journal projeksiyonu.
+
+Idempotent anahtar: (agent, day, block_id). Journal side-effect üretmez;
+executor world mutasyonunu yapar, ardından episode yazar.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import agenda_model as agm
+import media_model as medm
+import out_places as outp
+import world_sim as ws
+
+INTENT_TR = {
+    "uyanma": "Uyandı", "kahvalti": "Kahvaltı yaptı", "meal": "Yemek yedi",
+    "is": "Çalışmaya oturdu", "work": "Çalışmaya oturdu", "calisma": "Çalışmaya oturdu",
+    "ders": "Ders çalıştı", "sosyal": "Sosyal zaman ayırdı", "social": "Sosyal zaman ayırdı",
+    "oglen_yemegi": "Öğle yemeği yedi", "aksam_yemegi": "Akşam yemeği yedi",
+    "dinlenme": "Dinlendi", "rest": "Dinlendi", "eglence": "Eğlence molası verdi",
+    "fun": "Eğlence molası verdi", "hobi": "Hobisiyle ilgilendi", "hobby": "Hobisiyle ilgilendi",
+    "gece_sohbeti": "Gece sohbetine oturdu", "sleep": "Uykuya geçti",
+    "uyku": "Uykuya geçti", "uyku_hazirlik": "Uykuya hazırlandı", "uyku_hazırlık": "Uykuya hazırlandı",
+    "dus": "Duş aldı", "banyo": "Banyoya uğradı", "bakim": "Bakım yaptı", "temizlik": "Toparlandı",
+    "out": "Dışarı çıktı", "spor": "Spor yaptı", "egzersiz": "Egzersiz yaptı",
+    "nap": "Şekerleme yaptı", "kestir": "Şekerleme yaptı", "sekerleme": "Şekerleme yaptı",
+}
+
+# Atom → kısa Türkçe (parantez/özet için; ham id asla sızmaz)
+ATOM_TR = {
+    "komodin": "komodin", "lamba": "lamba", "kahve": "kahve",
+    "ye_masa": "masada yemek", "atistir": "atıştırmalık", "pc_surf": "bilgisayarda gezinme",
+    "pc_is": "bilgisayarda iş", "mail": "e-posta", "tel_chat": "telefonda yazışma",
+    "scroll": "telefonda gezinme", "sehpa": "sehpa",
+    "muzik": "müzik", "dinlen": "dinlenme", "ders": "ders",
+    "kitap": "kitap", "dizi": "dizi", "uyu": "uyku", "kestir": "şekerleme",
+    "yatakta_tel": "yatakta telefon", "yatakta_oku": "yatakta okuma", "yatakta_muzik": "yatakta müzik",
+    "dus": "duş", "yika": "el-yüz yıkama", "tuvalet": "tuvalet",
+    "cizim": "çizim", "hikaye_yaz": "hikaye", "turnuva": "turnuva",
+    "bilmece": "bilmece", "urun_incele": "ürün bakma", "masa_topla": "masa toplama",
+    "goz_molasi": "göz molası", "sehpa_sil": "sehpa silme", "yatak_topla": "yatak toplama",
+    "gardrop_ayikla": "dolap ayıklama", "sudoku": "sudoku", "gunluk": "günlük",
+    "foto_arsiv": "foto arşiv", "ortak_oyku": "ortak öykü", "nefes": "nefes",
+    "dis_fircala": "diş fırçalama", "cilt_bakim": "cilt bakımı",
+    "tirnak_kes": "tırnak", "lavabo_temizle": "lavabo silme",
+    "out_market": "market", "out_yuruyus": "yürüyüş", "out_kafe": "kafe",
+    "out_park": "park", "out_eczane": "eczane",
+}
+
+ACTIVITY_KIND = {
+    "work": "is", "meal": "yemek", "bath": "bakim", "social": "sosyal",
+    "out": "out", "sleep": "sleep", "nap": "sleep", "leisure": "fun",
+}
+
+
+def _bid(day: str, aid: str, block: dict) -> str:
+    if block.get("block_id"):
+        return str(block["block_id"])
+    return agm.block_id_for(day, aid, int(block.get("start_min") or 0))
+
+
+def _episode_ref(block_id: str) -> str:
+    # Geriye dönük: blk_{start} ile uyum — block_id son segmenti start
+    parts = block_id.rsplit(":", 1)
+    if len(parts) == 2 and parts[1].isdigit():
+        return f"blk_{parts[1]}"
+    return f"blk_{block_id}"
+
+
+def execute_due_blocks(
+    *,
+    day: str,
+    minute: int,
+    agendas: dict[str, dict],
+    by_id: dict[str, dict],
+    world: Any,
+    social: Any,
+    catalog: dict[str, dict],
+    out_root: Path,
+) -> bool:
+    """Gerçekleşen bloklar için mutasyon + episode. True = bir şey yazıldı."""
+    changed = False
+    for aid, agenda in agendas.items():
+        if aid not in by_id or not world.get_agent(aid).get("alive"):
+            continue
+        ag_soc = social.get_agent(aid)
+        seen = {
+            e.get("ref")
+            for e in (ag_soc.get("episodes") or [])
+            if e.get("day") == day and e.get("ref")
+        }
+        # Ayrıca block_id ile görülmüş mü
+        seen_bids = {
+            e.get("block_id")
+            for e in (ag_soc.get("episodes") or [])
+            if e.get("day") == day and e.get("block_id")
+        }
+        blocks = (agenda or {}).get("blocks") or []
+        work_bids = [
+            _bid(day, aid, b)
+            for b in blocks
+            if agm.activity_of(b, catalog) == "work"
+        ]
+        last_work_bid = work_bids[-1] if work_bids else None
+
+        for b in blocks:
+            try:
+                s = int(b.get("start_min", -1))
+            except (TypeError, ValueError):
+                continue
+            if s < 0 or s > minute:
+                continue
+            bid = _bid(day, aid, b)
+            ref = _episode_ref(bid)
+            if ref in seen or bid in seen_bids:
+                continue
+
+            activity = agm.activity_of(b, catalog)
+            intent = str(b.get("intent") or "").lower()
+            raw_atoms = [str(a).lower() for a in (b.get("atoms") or []) if a]
+            # Bilinen atomlar; sözlükte yoksa id'yi hiç gösterme
+            atoms_tr = [ATOM_TR[a] for a in raw_atoms if a in ATOM_TR]
+            dur_min = int(b.get("dur_min", 30) or 30)
+            ag_w = world.get_agent(aid)
+
+            # --- mutasyonlar (executor) ---
+            m_res = medm.advance_for_block(ag_w, day, raw_atoms, dur_min)
+            ep_lines: list[str] = []
+            blk_note = str(b.get("note") or "").strip()[:140]
+            daily = (ag_w.get("media") or {}).get("daily_details") or {}
+            meal_changed = False
+            if activity == "meal":
+                slot = (
+                    "kahvalti" if intent == "kahvalti" or s < 660
+                    else ("oglen_yemegi" if intent == "oglen_yemegi" or s < 960 else "aksam_yemegi")
+                )
+                m_name = ""
+                rest_name = ""
+                if daily.get("day") == day:
+                    m_name = daily.get(
+                        "breakfast" if slot == "kahvalti"
+                        else ("lunch" if slot == "oglen_yemegi" else "dinner")
+                    ) or ""
+                    rest_name = daily.get("restaurant") or ""
+                ag_w["_meal_order_minute"] = int(s)
+                meal_res = world.consume_or_order_meal(
+                    aid, day, slot, meal_name=m_name, restaurant=rest_name,
+                    traits=by_id[aid].get("traits"),
+                )
+                ag_w.pop("_meal_order_minute", None)
+                ep_lines.extend(meal_res.get("lines") or [])
+                meal_changed = True
+
+            if daily.get("day") == day and activity == "work" and daily.get("work_focus"):
+                focus = medm._collapse_repeat_words(str(daily["work_focus"]))
+                if focus:
+                    ep_lines.append(f"Odak: {focus}")
+
+            # Surf child: work+surf → satırlar iş episode'una; ayrı surf episode yok
+            surf_child = False
+            if b.get("ai") == "surf" and activity == "work":
+                surf_child = True
+                sp = out_root / day / aid / f"session_{s:04d}.json"
+                if sp.is_file():
+                    try:
+                        pack = json.loads(sp.read_text(encoding="utf-8"))
+                        for line in (pack.get("surf_lines") or [])[:6]:
+                            t = str(line or "").strip()
+                            if t:
+                                ep_lines.append(t)
+                    except (OSError, json.JSONDecodeError):
+                        pass
+            elif b.get("ai") == "surf" and activity == "leisure":
+                # Ayrı gezinme episode içeriği
+                sp = out_root / day / aid / f"session_{s:04d}.json"
+                if sp.is_file():
+                    try:
+                        pack = json.loads(sp.read_text(encoding="utf-8"))
+                        for line in (pack.get("surf_lines") or [])[:6]:
+                            t = str(line or "").strip()
+                            if t:
+                                ep_lines.append(t)
+                    except (OSError, json.JSONDecodeError):
+                        pass
+
+            # Günlük performans: day_summary ayrı episode (son work bloğunda bir kez tetik)
+            if activity == "work" and last_work_bid == bid:
+                ws_sum = ag_w.get("last_work_summary") or {}
+                if ws_sum.get("day") == day:
+                    day_ref = f"day_work:{day}"
+                    if day_ref not in seen:
+                        social.add_episode(
+                            aid, day, minute, "is",
+                            f"Günlük performans: %{ws_sum.get('perf_pct', 100)} · "
+                            f"{ws_sum.get('hours', 0)} sa · +{ws_sum.get('earned_net', 0)} ₺",
+                            room=ws.room_for_block(b, catalog),
+                            ref=day_ref,
+                            block_id=day_ref,
+                        )
+                        seen.add(day_ref)
+
+            if activity == "out":
+                place = str(b.get("place") or "").strip()
+                place_tr = {
+                    "market": "market", "yuruyus": "yürüyüş", "kafe": "kafe",
+                    "park": "park", "eczane": "eczane",
+                }.get(place, place or "dışarı")
+                base = f"Dışarı çıktı ({place_tr})"
+            else:
+                base = INTENT_TR.get(intent) or ""
+
+            detail = (m_res.get("detail") or "").strip()
+            if detail:
+                ep_lines.append(detail)
+
+            # Başlık: varsa ajanda notu (insan cümlesi); yoksa niyet + medya/atom
+            if blk_note:
+                text = blk_note
+            elif detail and base:
+                text = f"{base}: {detail}"
+                # detail zaten satırda; başlıkta tekrar etmesin diye satırdan çıkar
+                if ep_lines and ep_lines[-1] == detail:
+                    ep_lines.pop()
+            elif detail:
+                text = detail
+                if ep_lines and ep_lines[-1] == detail:
+                    ep_lines.pop()
+            elif base and atoms_tr:
+                text = f"{base} ({', '.join(atoms_tr)})"
+            elif base:
+                text = base
+            elif atoms_tr:
+                text = ", ".join(atoms_tr)
+            else:
+                text = "Etkinlik"
+
+            # Tekrarlayan / başlıkla aynı satırları at
+            cleaned: list[str] = []
+            title_l = text.casefold()
+            for ln in ep_lines:
+                s_ln = str(ln or "").strip()
+                if not s_ln:
+                    continue
+                if s_ln.casefold() == title_l:
+                    continue
+                if s_ln.casefold() in title_l or title_l in s_ln.casefold():
+                    # Başlık zaten aynı bilgiyi taşıyorsa kısa host özetini düşür
+                    if len(s_ln) <= len(text) and "(" in s_ln:
+                        continue
+                cleaned.append(s_ln)
+            ep_lines = cleaned
+
+            room = ws.room_for_block(b, catalog) or ws.room_for_minute(agenda, s, catalog)
+            kind = ACTIVITY_KIND.get(activity, "agenda")
+            social.add_episode(
+                aid, day, s, kind, text, room=room, ref=ref, lines=ep_lines or None,
+                block_id=bid,
+                parent_block_id=bid if surf_child else None,
+            )
+            for fin in m_res.get("finished") or []:
+                if fin.get("kind") == "book":
+                    world.add_thought(ag_w, "book_done", f"{fin['title']} kitabını bitirdi", +6, days=3)
+                    # Host şablon duvar yok — episode yeterli (Faz 5 wall temizliği)
+                elif fin.get("kind") == "series":
+                    world.add_thought(ag_w, "series_done", f"{fin['title']} dizisini bitirdi", +5, days=2)
+            if m_res.get("detail") or m_res.get("finished") or meal_changed:
+                world.save()
+            seen.add(ref)
+            seen_bids.add(bid)
+            changed = True
+    return changed

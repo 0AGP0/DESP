@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""Hub sunucusu, canlı 1× zamanlayıcı (K11), cihaz sync/heartbeat (K12, T15, T16) ve Web UI (K2, K9) testleri."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+HUB_DIR = Path(__file__).resolve().parent
+ROOT = HUB_DIR.parent
+sys.path.insert(0, str(HUB_DIR))
+sys.path.insert(0, str(ROOT / "tools" / "director"))
+
+import live_scheduler as ls  # noqa: E402
+import server as srv_mod  # noqa: E402
+
+
+class HubIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.sched = ls.LiveScheduler(
+            cast_path=ROOT / "data" / "fixtures" / "cast_v1.json",
+            out_root=base / "out",
+            threads_root=base / "threads",
+            social_path=base / "social.json",
+            world_path=base / "world.json",
+            budget_path=base / "budget.json",
+            feed_path=base / "feed_posts.json",
+            media_cache_path=base / "media_query_cache.json",
+            budget_limit=400,
+            offline=True,
+        )
+        self.sched.tick_now(datetime(2026, 11, 29, 9, 15))
+        self.httpd = srv_mod.create_server(self.sched, host="127.0.0.1", port=0)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.tmp.cleanup()
+
+    def _get(self, path: str) -> tuple[int, bytes]:
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as r:
+            return r.status, r.read()
+
+    def _post(self, path: str, body: dict) -> tuple[int, dict]:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read().decode("utf-8"))
+
+    def test_health_agents_threads_memorials_budget(self):
+        st, raw = self._get("/api/health")
+        self.assertEqual(st, 200)
+        h = json.loads(raw)
+        self.assertTrue(h["ok"])
+        self.assertEqual(h["agents"], 7)
+        self.assertEqual(h["alive_count"], 7)
+        self.assertEqual(h["game_day"], "2026-11-29")
+        self.assertEqual(h["game_minute"], 9 * 60 + 15)
+        self.assertIn("data_root", h)
+        self.assertIn("offline", h)
+        self.assertTrue(h["offline"])
+        self.assertIn("uptime_started_at", h)
+        self.assertIn("last_tick_iso", h)
+        self.assertIn("last_tick_error", h)
+
+        _, raw = self._get("/api/agents")
+        agents = json.loads(raw)["agents"]
+        self.assertEqual(len(agents), 7)
+
+        _, raw = self._get("/api/agents/desp-cast-01")
+        detail = json.loads(raw)
+        self.assertEqual(detail["agent_id"], "desp-cast-01")
+        self.assertEqual(len(detail["bonds"]), 6)
+        self.assertIn("health", detail)
+        self.assertIn("mood", detail)
+        self.assertIn("depression", detail)
+        self.assertIn("invested", detail)
+        self.assertIn("gambling_stats", detail)
+        self.assertIn("pet", detail)
+        self.assertIn("wall_posts", detail)
+        self.assertIn("feed_posts", detail)
+        import personality as pers
+        self.assertEqual(len(detail["traits"]), len(pers.TRAIT_KEYS))
+
+        _, raw = self._get("/api/threads")
+        self.assertIn("threads", json.loads(raw))
+
+        _, raw = self._get("/api/feed")
+        self.assertIn("posts", json.loads(raw))
+
+        st, raw = self._get("/api/home?agent=desp-cast-01")
+        self.assertEqual(st, 200)
+        home = json.loads(raw)
+        self.assertEqual(home["agent"]["agent_id"], "desp-cast-01")
+        self.assertIn("life_log", home)
+
+        _, raw = self._get("/api/threads?agent=desp-cast-01")
+        self.assertIn("threads", json.loads(raw))
+
+        _, raw = self._get("/api/memorials")
+        self.assertEqual(json.loads(raw)["memorials"], [])
+
+        _, raw = self._get("/api/budget")
+        self.assertEqual(json.loads(raw)["limit"], 400)
+
+    def test_web_ui_primary_nav_and_no_game_forms_k9(self):
+        st, raw = self._get("/")
+        self.assertEqual(st, 200)
+        html = raw.decode("utf-8")
+        self.assertIn("DESP", html)
+        self.assertIn("/web/app.html", html)
+        self.assertIn("/web/lab/", html)
+        # K9: sipariş/ilişki formu yok
+        self.assertNotIn("<form", html.lower())
+        self.assertNotIn('type="submit"', html.lower())
+        st, live = self._get("/web/app.html")
+        self.assertEqual(st, 200)
+        live_html = live.decode("utf-8")
+        self.assertIn("api-map.js", live_html)
+        self.assertIn("sade-ray.js", live_html)
+        self.assertIn("ray.css", live_html)
+        st, cmap = self._get("/web/api-map.js")
+        self.assertEqual(st, 200)
+        self.assertIn("DESP_API", cmap.decode("utf-8"))
+        st, css = self._get("/web/ray.css")
+        self.assertEqual(st, 200)
+        self.assertIn("#0c0c0e", css.decode("utf-8").lower())
+        st, lab = self._get("/web/lab/index.html")
+        self.assertEqual(st, 200)
+        self.assertIn("sol ray", lab.decode("utf-8").lower())
+        st, ray = self._get("/web/lab/sade-ray.html")
+        self.assertEqual(st, 200)
+        rh = ray.decode("utf-8")
+        self.assertIn("sade-ray.js", rh)
+        self.assertIn("#0c0c0e", rh.lower())
+        self.assertIn("#e8b84a", rh.lower())
+        self.assertNotIn("Gün planı", rh)
+        st, app = self._get("/web/lab/sade-ray.js")
+        self.assertEqual(st, 200)
+        js = app.decode("utf-8")
+        self.assertIn("Ana", js)
+        self.assertIn("Günlük", js)
+        self.assertIn("journal", js)
+        self.assertIn("data-jfilter", js)
+        self.assertIn("j-filters", js)
+        self.assertIn("DESP", js)
+        self.assertIn("Ekonomi", js)
+        self.assertIn("Dünya", js)
+        self.assertIn("opts.live", js)
+        # Yazışma/Sosyal ayrı sekme değil — tek DESP paneli (NAV’da yok)
+        self.assertIn('["desp"', js)
+        self.assertNotIn('["yazisma"', js)
+        nav_block = js.split("const NAV = [")[1].split("];")[0]
+        self.assertNotIn('"sosyal"', nav_block)
+        self.assertNotIn('"yazisma"', nav_block)
+        # Menü sekmesi yok — tüm sayfalar NAV’da
+        self.assertNotRegex(js, r'\["menu"')
+        self.assertNotIn('"Menü"', js)
+        self.assertNotIn("agendaStrip", js)
+        # Yatay şerit yok; Ana’da sabit yükseklik aktivite listesi
+        self.assertNotIn('class="strip"', js)
+        self.assertIn("act-panel", js)
+        self.assertIn("act-scroll", js)
+        # Instagram dikey akış — tek post pager yok
+        self.assertIn("desp-scroll", js)
+        self.assertIn("dm-inbox", js)
+        self.assertNotIn("feedPage", js)
+        # home API mekanik alanları
+        st, home = self._get("/api/home?agent=desp-cast-01")
+        self.assertEqual(st, 200)
+        body = json.loads(home)
+        for key in (
+            "needs",
+            "agenda_blocks",
+            "bonds",
+            "career",
+            "life_goal",
+            "memory_timeline",
+            "digest",
+            "sleep",
+        ):
+            self.assertIn(key, body)
+        self.assertTrue(body["bonds"])
+        self.assertIn("open_loops", body["bonds"][0])
+        st, cmap = self._get("/web/api-map.js")
+        self.assertEqual(st, 200)
+        amap = cmap.decode("utf-8")
+        self.assertIn("mapSleep", amap)
+        self.assertIn("open_loops", amap)
+        self.assertIn("career: \"is\"", amap)
+        self.assertIn("mapStoriesFromFeed", amap)
+        self.assertIn("mapCompletedGoals", amap)
+        self.assertIn("mapPastPets", amap)
+        self.assertIn("completed_goals", body)
+        self.assertIn("past_pets", body)
+        st, rayjs = self._get("/web/lab/sade-ray.js")
+        self.assertEqual(st, 200)
+        ray_src = rayjs.decode("utf-8")
+        self.assertIn("j-digest", ray_src)
+        self.assertIn("Birikim hedefi", ray_src)
+        self.assertIn("thoughtsHtml", ray_src)
+        self.assertIn("Tamamlananlar", ray_src)
+        self.assertIn("Geçmiş", ray_src)
+        self.assertIn("eco-past-pet", ray_src)
+        self.assertIn('class="weather is-pending"', ray_src)
+        self.assertIn("[-300:]", (HUB_DIR / "server.py").read_text(encoding="utf-8"))
+
+    def test_api_world_l6(self):
+        _, raw = self._get("/api/world")
+        body = json.loads(raw)
+        self.assertIn("calendar", body)
+        self.assertIn("news", body)
+        self.assertIn("market", body)
+        self.assertIn("season", body["calendar"])
+        self.assertIn("weather", body)
+        self.assertIn("label", body["weather"])
+        self.assertIn("weather", body["calendar"])
+
+    def test_device_sync_contains_no_chat_text_k2_k12(self):
+        st, raw = self._get("/api/device/desp-cast-01/sync")
+        self.assertEqual(st, 200)
+        sync = json.loads(raw)
+        self.assertEqual(sync["agent_id"], "desp-cast-01")
+        self.assertTrue(sync["alive"])
+        self.assertNotIn("messages", sync)
+        self.assertNotIn("threads", sync)
+        self.assertIn("timeline", sync)
+        self.assertIn("sleep", sync)
+        self.assertIn("hint_pose", sync)
+        self.assertIn("hint_room", sync)
+
+    def test_device_sync_sleep_hint_from_agenda(self):
+        import sleep_model as slm
+        aid = "desp-cast-01"
+        agenda = {
+            "day": "2026-11-29",
+            "agent_id": aid,
+            "blocks": [
+                {"start_min": 480, "dur_min": 30, "intent": "uyanma", "ai": "none", "atoms": ["kahve"]},
+                {"start_min": 600, "dur_min": 60, "intent": "meal", "ai": "none", "atoms": ["ye_masa"]},
+                {"start_min": 720, "dur_min": 60, "intent": "meal", "ai": "none", "atoms": ["ye_masa"]},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+            ],
+        }
+        self.sched.agendas[aid] = agenda
+        day_dir = self.sched._day_dir("2026-11-29") / aid
+        day_dir.mkdir(parents=True, exist_ok=True)
+        (day_dir / "agenda.json").write_text(json.dumps(agenda), encoding="utf-8")
+        # Gece: 23:00 → uyu / Yatak
+        sync = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 23, 0))
+        self.assertEqual(sync["sleep"]["bedtime_min"], 1320)
+        self.assertEqual(sync["sleep"]["wake_min"], 480)
+        self.assertEqual(sync["hint_pose"], "uyu")
+        self.assertEqual(sync["hint_room"], "Yatak")
+        self.assertTrue(slm.in_night_window(23 * 60, {"bedtime": 1320, "wake": 480}))
+        # Gündüz: hint yok
+        sync2 = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 12, 0))
+        self.assertIsNone(sync2["hint_pose"])
+        self.assertIsNone(sync2["hint_room"])
+
+    def test_device_sync_away_presence(self):
+        aid = "desp-cast-01"
+        ag = self.sched.world.get_agent(aid)
+        ag["presence"] = "away"
+        ag["away_place"] = "park"
+        sync = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 14, 0))
+        self.assertEqual(sync["presence"], "away")
+        self.assertEqual(sync["away_place"], "park")
+        self.assertEqual(sync["hint_pose"], "away")
+        self.assertEqual(sync["hint_room"], "Hol")
+        ag["presence"] = "home"
+        ag["away_place"] = None
+        sync_home = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 14, 0))
+        self.assertEqual(sync_home["presence"], "home")
+        self.assertIsNone(sync_home["away_place"])
+
+    def test_device_sync_sends_window_but_server_keeps_full_day(self):
+        aid = "desp-cast-01"
+        blocks = [
+            {"start_min": 480 + 30 * i, "dur_min": 30, "intent": "dinlenme", "ai": "none", "atoms": ["dizi"]}
+            for i in range(32)
+        ]
+        agenda = {"day": "2026-11-29", "agent_id": aid, "blocks": blocks}
+        self.sched.agendas[aid] = agenda
+        # 10:00 = 600. 600'den önce biten bloklar (480–599) cihaza gitmez; süren blok 570–600 bitmiş sayılır.
+        sync = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 10, 0))
+        got = sync["agenda"]["blocks"]
+        self.assertEqual(len(got), ls.DEVICE_AGENDA_WINDOW)
+        self.assertEqual(got[0]["start_min"], 600)
+        self.assertTrue(all(b["start_min"] + b["dur_min"] > 600 for b in got))
+        self.assertEqual(sorted(b["start_min"] for b in got), [b["start_min"] for b in got])
+        # Sunucudaki tam plan değişmez
+        self.assertEqual(len(self.sched.agendas[aid]["blocks"]), 32)
+        # Gün sonu (23:55 = 1435, tüm bloklar bitmiş): boş liste yerine son blok döner
+        end_sync = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 23, 55))
+        self.assertEqual(len(end_sync["agenda"]["blocks"]), 1)
+        self.assertEqual(end_sync["agenda"]["blocks"][0]["start_min"], blocks[-1]["start_min"])
+
+    def test_resolve_data_root_layout(self):
+        base = Path(self.tmp.name) / "prod"
+        paths = ls.resolve_data_paths(base)
+        self.assertEqual(paths["data_root"], base)
+        self.assertTrue(paths["threads_root"].is_dir())
+        self.assertTrue(paths["out_root"].is_dir())
+        self.assertEqual(paths["world_path"].name, "world.json")
+        self.assertEqual(paths["budget_path"].name, "budget.json")
+        self.assertEqual(paths["feed_path"].name, "feed_posts.json")
+        # Eski ad uyumu
+        legacy = Path(self.tmp.name) / "legacy"
+        legacy.mkdir()
+        (legacy / "world_state.json").write_text("{}", encoding="utf-8")
+        (legacy / "social_state.json").write_text("{}", encoding="utf-8")
+        p2 = ls.resolve_data_paths(legacy)
+        self.assertEqual(p2["world_path"].name, "world_state.json")
+        self.assertEqual(p2["social_path"].name, "social_state.json")
+
+    def test_hub_token_rejects_unauthorized(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.httpd = srv_mod.create_server(self.sched, host="127.0.0.1", port=0, hub_token="secret")
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        # HTML açık
+        st, _ = self._get("/")
+        self.assertEqual(st, 200)
+        # API 401
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/health", timeout=5)
+        self.assertEqual(ctx.exception.code, 401)
+        # Bearer OK
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/health",
+            headers={"Authorization": "Bearer secret"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+        # query token OK
+        st, raw = self._get("/api/health?token=secret")
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(raw)["ok"])
+
+    def test_t15_t16_device_offline_life_and_death_sync(self):
+        # Heartbeat cihaz odasını günceller
+        st, resp = self._post("/api/device/desp-cast-02/heartbeat", {"room": "Hol", "pose": "dinlen", "needs": {"hunger": 42}})
+        self.assertEqual(st, 200)
+        self.assertEqual(resp["heartbeat"]["room"], "Hol")
+
+        # T15/T16: Cihaz kapalıyken hub'da fiziksel ihmal ölümü gerçekleşir
+        ag = self.sched.world.get_agent("desp-cast-02")
+        ag["health"] = 5
+        ag["low_health_hours"] = 72
+        ag["money"] = 0
+        self.sched.world.step_day("desp-cast-02", "2026-11-30", avg_needs=10, current_room="Hol")
+        self.sched.world.save()
+
+        # Web memorial hemen görür
+        _, raw = self._get("/api/memorials")
+        mems = json.loads(raw)["memorials"]
+        self.assertEqual(len(mems), 1)
+        self.assertEqual(mems[0]["death_room"], "Hol")
+
+        # Cihaz açıldığında sync'te alive=false ve death_room=Hol (DeadFloor) alır
+        _, raw = self._get("/api/device/desp-cast-02/sync")
+        sync = json.loads(raw)
+        self.assertFalse(sync["alive"])
+        self.assertEqual(sync["death_room"], "Hol")
+        self.assertIsNone(sync["agenda"])
+
+        # 3 gün sonra canlı zamanlayıcı yeni RNG karakter doğurur (T6)
+        self.sched.tick_now(datetime(2026, 12, 3, 10, 0))
+        self.assertEqual(len(self.sched.cast), 8)
+        new_char = self.sched.cast[-1]
+        self.assertNotEqual(new_char["agent_id"], "desp-cast-02")
+        import personality as pers
+        self.assertEqual(len(new_char["traits"]), len(pers.TRAIT_KEYS))
+
+    def test_tick_now_k10_retry_uses_default_max_cycles(self):
+        """Canlı hub probe (2026-12-03): pq.MAX_CYCLES AttributeError → K10 retry kırılıyordu."""
+        import pending as pq
+        import retry_pending as rp
+
+        calls: list = []
+
+        def fake_retry(*args, **kwargs):
+            calls.append({"args": args, "kwargs": kwargs})
+            return {"director": [], "surf": []}
+
+        old = rp.retry_day
+        rp.retry_day = fake_retry  # type: ignore[assignment]
+        try:
+            self.sched.client = object()  # truthy → retry yolu açılır
+            self.sched._last_retry_minute = -100
+            # Aynı gün, ≥10 dk sonra: start_day yeniden çağrılmaz, yalnız retry
+            out = self.sched.tick_now(datetime(2026, 11, 29, 9, 30))
+            self.assertEqual(out["day"], "2026-11-29")
+            self.assertEqual(len(calls), 1)
+            # 7. konumsal argüman max_cycles (retry_day imzası)
+            self.assertEqual(calls[0]["args"][6], pq.DEFAULT_MAX_CYCLES)
+        finally:
+            rp.retry_day = old
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

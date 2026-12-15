@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sade · Kağıt — DESP</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="sade-base.css">
+<style>
+  /* YERLEŞİM: dar okuma sütunu — mobilde yığın, masaüstünde ortalanmış dergi */
+  :root {
+    --font: "Manrope", system-ui, sans-serif;
+    --font-display: "Fraunces", Georgia, serif;
+    --page-bg: #e4e8ee;
+    --bg: #eef1f4;
+    --phone-bg: #f6f7f9;
+    --fg: #1c2430;
+    --mute: #6a7380;
+    --line: #d8dee6;
+    --card: #fff;
+    --track: #e4e8ee;
+    --ok: #3a7d65; --warn: #c47a28; --bad: #c04848; --live: #3a7d65;
+    --money: #1c2430; --me-bg: #1c2430; --me-fg: #f6f7f9;
+    --nav: rgba(246,247,249,.94);
+    --nav-blur: blur(10px);
+    --shell-max: 440px;
+    --atmosphere: radial-gradient(900px 420px at 80% -10%, #d9e4f2, transparent 60%);
+    --atmosphere-op: 1;
+  }
+  .now {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 1.25rem 1.2rem;
+    box-shadow: 0 12px 32px rgba(28,36,48,.06);
+    margin-bottom: 0.25rem;
+  }
+  .needs { margin-top: 1.1rem; }
+  .doing { font-weight: 500; }
+
+  @media (min-width: 860px) {
+    :root { --shell-max: 720px; }
+    .phone {
+      margin: 1.5rem auto 2rem;
+      min-height: calc(100vh - 4rem);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      box-shadow: 0 24px 60px rgba(28,36,48,.08);
+    }
+    .view { padding: 0 2rem 2rem; max-width: 520px; margin: 0 auto; width: 100%; }
+    .top { padding: 1.5rem 2rem 1rem; max-width: 520px; margin: 0 auto; width: 100%; }
+    .nav-bottom {
+      max-width: 520px; margin: 0 auto; width: 100%;
+      border: 0; background: transparent;
+      position: static; padding: 0 2rem 1.5rem;
+    }
+    .nav-bottom button {
+      border: 1px solid var(--line);
+      background: var(--card);
+      margin: 0 0.2rem;
+      border-radius: 999px;
+      padding: 0.65rem 0;
+    }
+    .nav-bottom button.on { background: var(--fg); color: #fff; border-color: var(--fg); }
+    .feed { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="lab-back">
+  <a href="index.html">← Lab</a>
+  <span>Kağıt</span>
+  <span class="hint">dar okuma sütunu · mobilde yığın / masaüstünde ortalı kart</span>
+</div>
+<div class="phone" id="app"></div>
+<script src="sample.js"></script>
+<script src="sade-app.js"></script>
+<script>mountSade(document.getElementById("app"), { layout: "kagit" });</script>
+</body>
+</html>

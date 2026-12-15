@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Üç sütun · Terminal — DESP</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="components.css">
+<style>
+  :root {
+    --g-bg: #0a0c0f; --g-panel: #10141a; --g-chrome: #080a0d;
+    --g-line: #243041; --g-fg: #d6dde8; --g-mute: #6d7a8d;
+    --g-accent: #ff7a18; --g-ok: #3dd68c; --g-warn: #e6b84d; --g-bad: #ff5c5c;
+    --g-track: #1a222e;
+  }
+  body { margin: 0; background: var(--g-bg); color: var(--g-fg); font: 12.5px/1.35 "IBM Plex Mono", ui-monospace, monospace; }
+  .shell {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1.2fr) 280px;
+    grid-template-rows: auto 1fr;
+    max-width: 1120px; margin: 0 auto;
+    min-height: calc(100vh - 34px);
+    border: 1px solid var(--g-line);
+  }
+  .shell > .g-chrome { grid-column: 1 / -1; }
+  .g-tabs button { font-family: inherit; font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .g-tabs button.on { color: var(--g-accent); box-shadow: inset 0 -2px 0 var(--g-accent); background: #151b24; }
+  .g-sec h3 { color: var(--g-mute); }
+  .g-feed { background: #0d1117; }
+  .sol-foot { border-top: 1px solid var(--g-line); padding: 0.4rem; }
+  .sol-foot .g-tabs button { flex: 1; }
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; }
+    .g-col { border-right: 0; border-bottom: 1px solid var(--g-line); max-height: 50vh; }
+  }
+</style>
+</head>
+<body>
+<div class="lab-back">
+  <a href="index.html">← Lab</a>
+  <span>Üç sütun · Terminal</span>
+  <span class="hint">şimdi · hikâye · insanlar/dünya — plan yok</span>
+</div>
+<div class="shell" id="app"></div>
+<script src="sample.js"></script>
+<script src="ui.js"></script>
+<script src="panels.js"></script>
+<script>
+const S = DESP_SAMPLE, U = DESP_UI, P = DESP_PANELS;
+const more = { ekonomi: P.ekonomi, kariyer: P.kariyer, iliski: P.iliski, anilar: P.anilar };
+const right = { sosyal: P.sosyal, yazisma: P.yazisma, dunya: P.dunya };
+
+document.getElementById("app").innerHTML = `
+  ${U.chrome(S)}
+  <aside class="g-col" id="sol">
+    <div class="g-scroll" data-host="sol">${P.simdi(S, U)}</div>
+    <div class="sol-foot">
+      <div class="g-tabs">
+        <button type="button" class="on" data-t="simdi">Şimdi</button>
+        <button type="button" data-t="ekonomi">Ekonomi</button>
+        <button type="button" data-t="kariyer">Kariyer</button>
+        <button type="button" data-t="iliski">İlişkiler</button>
+        <button type="button" data-t="anilar">Anılar</button>
+      </div>
+    </div>
+  </aside>
+  <main class="g-col" id="orta">
+    <div class="g-tabs"><button type="button" class="on">Hikâye</button></div>
+    <div class="g-scroll">${P.hikaye(S, U)}</div>
+  </main>
+  <aside class="g-col" id="sag">
+    <div class="g-tabs">
+      <button type="button" class="on" data-t="sosyal">Sosyal</button>
+      <button type="button" data-t="yazisma">Yazışmalar</button>
+      <button type="button" data-t="dunya">Dünya</button>
+    </div>
+    <div class="g-scroll" data-host="sag">${P.sosyal(S, U)}</div>
+  </aside>
+`;
+
+document.querySelectorAll("#sol [data-t]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#sol [data-t]").forEach((b) => b.classList.remove("on"));
+    btn.classList.add("on");
+    const k = btn.dataset.t;
+    const host = document.querySelector('#sol [data-host]');
+    host.innerHTML = k === "simdi" ? P.simdi(S, U) : more[k](S, U);
+  });
+});
+document.querySelectorAll("#sag [data-t]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#sag [data-t]").forEach((b) => b.classList.remove("on"));
+    btn.classList.add("on");
+    const k = btn.dataset.t;
+    document.querySelector('#sag [data-host]').innerHTML = right[k](S, U);
+    if (k === "yazisma") wireDm(S);
+  });
+});
+</script>
+</body>
+</html>

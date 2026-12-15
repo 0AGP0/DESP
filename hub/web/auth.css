@@ -1,0 +1,160 @@
+/* DESP auth — Stitch “Warm Nocturnal Hardware” */
+:root {
+  --primary: #e8b84a;
+  --on-primary: #0c0c0e;
+  --primary-pressed: #d2a438;
+  --surface: #0c0c0e;
+  --surface-base: #141417;
+  --on-surface: #faf8f4;
+  --surface-warm-glow: #1a1814;
+  --surface-container-low: #121216;
+  --surface-container: #1a1a1f;
+  --surface-panel: #1a1a1f;
+  --surface-lift: #222228;
+  --on-surface-variant: #d0d0d8;
+  --text-tertiary: #b0b0ba;
+  --outline: #3a3a44;
+  --line: #3a3a44;
+  --error: #ef7a6b;
+  --font-brand: "Syne", system-ui, sans-serif;
+  --font-body: "DM Sans", system-ui, sans-serif;
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --page-margin: 20px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body.auth {
+  min-height: 100dvh;
+  font-family: var(--font-body);
+  color: var(--on-surface);
+  background: var(--surface);
+  -webkit-font-smoothing: antialiased;
+}
+.auth-shell {
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: max(2rem, var(--safe-top)) var(--page-margin) max(1.5rem, var(--safe-bottom));
+  background-color: var(--surface);
+  background-image: radial-gradient(115% 65% at 0% 0%, var(--surface-warm-glow) 0%, var(--surface) 60%);
+}
+@media (min-width: 768px) {
+  .auth-shell { padding-top: max(4.5rem, var(--safe-top)); }
+}
+.auth-main {
+  width: 100%;
+  max-width: 22rem;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.auth-brand span {
+  display: inline-block;
+  font-family: var(--font-brand);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 2.6px;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+.auth-card {
+  width: 100%;
+  background: var(--surface-panel);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-card);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.auth-intro { display: flex; flex-direction: column; gap: 4px; }
+.auth-intro h1 {
+  margin: 0;
+  font-family: var(--font-brand);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 34px;
+  letter-spacing: -0.5px;
+  color: var(--on-surface);
+}
+.auth-intro p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--on-surface-variant);
+}
+.auth-form { display: flex; flex-direction: column; gap: 16px; }
+.auth-field { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.auth-field > span {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--on-surface);
+}
+.auth-field small {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+.auth-field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border-radius: var(--radius-control);
+  background: var(--surface-container-low);
+  border: 1px solid var(--outline);
+  color: var(--on-surface);
+  font: 400 15px/22px var(--font-body);
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+.auth-field input::placeholder { color: var(--on-surface-variant); }
+.auth-field input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.auth-pin { letter-spacing: 0.2em; font-variant-numeric: tabular-nums; }
+.auth-err { min-height: 16px; display: flex; align-items: center; }
+.auth-err span {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--error);
+}
+.auth-cta {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--on-primary);
+  font: 600 15px/20px var(--font-body);
+  cursor: pointer;
+  transition: background 120ms ease-out;
+}
+.auth-cta:hover,
+.auth-cta:active { background: var(--primary-pressed); }
+.auth-cta:disabled {
+  background: #3a3a42;
+  color: #8e8e98;
+  cursor: default;
+}
+.auth-cta:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.auth-hint {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--on-surface-variant);
+}

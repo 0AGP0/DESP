@@ -1,0 +1,248 @@
+<!DOCTYPE html><html lang="tr"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>DESP — Yazışmalar</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#e8b84a',
+        'on-primary': '#0c0c0e',
+        'primary-pressed': '#d2a438',
+        'surface': '#0c0c0e',
+        'surface-base': '#141417',
+        'on-surface': '#f3efe8',
+        'surface-warm-glow': '#1a1814',
+        'surface-container-low': '#121216',
+        'surface-container': '#1a1a1f',
+        'surface-panel': '#1a1a1f',
+        'surface-container-high': '#222228',
+        'surface-lift': '#222228',
+        'on-surface-variant': '#a0a0aa',
+        'text-tertiary': '#7a7a86',
+        'outline': '#2c2c34',
+        'line': '#2c2c34',
+        'outline-focus': '#e8b84a',
+        'good': '#3ecf8e',
+        'on-good': '#0c0c0e',
+        'bad': '#ff5a5f',
+        'on-bad': '#0c0c0e',
+        'warn': '#f0a35a',
+        'on-warn': '#0c0c0e',
+        'link': '#4d9fff',
+        'error': '#ef7a6b',
+        'on-error': '#0c0c0e',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'control': '10px',
+        'card': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'desktop-top': '72px',
+      },
+      fontFamily: {
+        'brand': ['"Syne"', 'sans-serif'],
+        'headline': ['"Syne"', 'sans-serif'],
+        'body': ['"DM Sans"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'brand-mark': ['13px', { lineHeight: '16px', letterSpacing: '2.6px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'body-md': ['15px', { lineHeight: '22px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '19px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&amp;family=Syne:wght@700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] min-h-[884px] w-full flex flex-col bg-surface pb-24" data-stitch-vh="min-h-[884px]===min-h-screen|||min-h-[884px]===min-h-[100dvh]">
+    <!-- Mobile Top Bar -->
+    <header class="sticky top-0 z-30 bg-surface-base border-b border-line px-lg py-md pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-sm">
+      <button type="button" class="inline-flex items-center gap-sm min-h-[44px] pr-sm rounded-control text-left">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrD0S8tHYU-rnub8odBGSfdJMV3aGI1ITx1kR65VQBO0uuebBSnOQNlHrmFGW-e-jGWdABSfCNHiNVpHKRNvdsCZTRialVYet27euqjQ742PGvKHXxMIJC64GREVMqbb2gHKeiThoiQ_LpKcSX8P1JyKNX4fCOKkpeY04cSYHxN2PMJG2R1RJ2xgmAPOKYrD4WRKqFf3nGVxL56TKs7HwTzmwwB9Em5N5HlMrBdWNxG1ZoqfklBB" alt="Haldun Fikret" class="w-8 h-8 rounded-full object-cover border border-line">
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Haldun Fikret</span>
+        <span class="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">expand_more</span>
+      </button>
+      <div class="flex items-center gap-md">
+        <span data-design-text-token="label-md" class="font-label text-label-md text-primary tabular-nums">10.214 ₺</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">14:32</span>
+        <span class="inline-flex items-center gap-xs">
+          <span class="w-2 h-2 rounded-full bg-good" aria-hidden="true"></span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Cihaz açık</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Mode Switch: Akış | Mesajlar -->
+    <div class="sticky top-[68px] z-20 bg-surface border-b border-line px-page-margin py-sm">
+      <div class="grid grid-cols-2 gap-xs p-xs bg-surface-panel border border-line rounded-control">
+        <button type="button" class="min-h-[44px] rounded-sm text-on-surface-variant font-label text-label-md">Akış</button>
+        <button type="button" class="min-h-[44px] rounded-sm bg-primary text-on-primary font-label text-label-md">Mesajlar</button>
+      </div>
+    </div>
+
+    <!-- Thread View (Mobile shows either inbox or thread, with Geri toggle) -->
+    <main id="thread-view" class="flex-1 px-page-margin py-lg flex flex-col gap-lg">
+      <!-- Thread Header -->
+      <div class="flex items-center justify-between gap-sm pb-md border-b border-line">
+        <div class="flex items-center gap-sm">
+          <button id="back-to-inbox" type="button" class="inline-flex items-center gap-xs min-h-[44px] px-sm rounded-control bg-surface-panel border border-line text-on-surface font-label text-label-md">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+            <span>Geri</span>
+          </button>
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrCdIfXaX8yqGwC8G-5q3biAyonMYCcBw0905F3HR5hJ163JibIp4372khgl48ghAI5-8C7Lqle8uG0zas93FgMWEKz5Fn2-hdZolRrTbT8-B_2IbiF11N-ytxC-TAm87pPsoMMX_izfAyKapYd722BE3HtlAHPj1tygctrTqvbMSKXYqLmr4e3H8JkeayKWVXMdfXyYPyyht42PuvSRY0Jd-ZEaM-jw392Q1U8ioMmdW6l-xBEI" alt="Selin Aksoy" class="w-9 h-9 rounded-full object-cover border border-line">
+          <div class="flex flex-col">
+            <h1 data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Selin Aksoy</h1>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Yakın arkadaş</span>
+          </div>
+        </div>
+        <span class="px-sm py-xs rounded-full bg-surface-panel border border-line font-label text-label-sm text-on-surface-variant">Telefondan</span>
+      </div>
+
+      <!-- Watch-Only Message History (No composer) -->
+      <div class="flex flex-col gap-md">
+        <div class="flex flex-col items-start gap-xs max-w-[82%]">
+          <div data-component-id="dm-bubble-peer" class="bg-surface-panel border border-line rounded-card px-lg py-md">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Yarın akşamki kitap kulübü notlarını toparladın mı?</p>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums px-xs">00:18 · Telefondan</span>
+        </div>
+
+        <div class="flex flex-col items-end gap-xs self-end max-w-[82%]">
+          <div data-component-id="dm-bubble-self" class="bg-surface-lift border border-line rounded-card px-lg py-md">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">İlk üç bölümü ayırdım, sabah kahvesinden sonra son kısmı da eklerim.</p>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums px-xs">00:24 · Bilgisayardan</span>
+        </div>
+
+        <div class="flex flex-col items-start gap-xs max-w-[82%]">
+          <div data-component-id="dm-bubble-peer" class="bg-surface-panel border border-line rounded-card px-lg py-md">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Harika, o zaman öğleden sonra haberleşiriz.</p>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums px-xs">00:30 · Telefondan</span>
+        </div>
+      </div>
+
+      <div class="mt-auto pt-md border-t border-line flex items-center justify-center gap-xs text-on-surface-variant">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">visibility</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Salt okunur yazışma geçmişi</span>
+      </div>
+    </main>
+
+    <!-- Inbox View (hidden by default; toggled via Geri button) -->
+    <main id="inbox-view" hidden class="flex-1 px-page-margin py-lg flex flex-col gap-md">
+      <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Yazışmalar</h2>
+      <ul class="flex flex-col gap-sm">
+        <li>
+          <button id="open-thread-selin" type="button" class="w-full text-left bg-surface-panel border border-line rounded-card p-lg flex items-center justify-between gap-md min-h-[64px]">
+            <div class="flex items-center gap-md">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCdIfXaX8yqGwC8G-5q3biAyonMYCcBw0905F3HR5hJ163JibIp4372khgl48ghAI5-8C7Lqle8uG0zas93FgMWEKz5Fn2-hdZolRrTbT8-B_2IbiF11N-ytxC-TAm87pPsoMMX_izfAyKapYd722BE3HtlAHPj1tygctrTqvbMSKXYqLmr4e3H8JkeayKWVXMdfXyYPyyht42PuvSRY0Jd-ZEaM-jw392Q1U8ioMmdW6l-xBEI" alt="Selin Aksoy" class="w-11 h-11 rounded-full object-cover">
+              <div class="flex flex-col">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Selin Aksoy</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Harika, o zaman öğleden sonra haberleşiriz.</span>
+              </div>
+            </div>
+            <span class="w-2.5 h-2.5 rounded-full bg-primary shrink-0" aria-hidden="true"></span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="w-full text-left bg-surface-panel border border-line rounded-card p-lg flex items-center justify-between gap-md min-h-[64px]">
+            <div class="flex items-center gap-md">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCGRG1MgR9p-IZXDxMCwUJT5vJBa_30yB_e_EL8w8gOiu5wV3AkPCl4f91tQxV8xWQQzJaRJ48OtyKhYyltkjR2bEGmQCAnqLIvIo37WsaDFlx0ZEdQGJl2MFQQOxvycPYEEjtykgCAs8g9EirzHW8zGmq9CO3Qhh7rrQNd5uSt5a9_fEnKkB96N8Cw05GUDG8yn0iBsZRP-iHnd3itDmemVPanAbV5q1M1NF_vQuFS0UdxUCxo" alt="Kemal Demir" class="w-11 h-11 rounded-full object-cover">
+              <div class="flex flex-col">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Kemal Demir</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">İskeledeki kahve için teşekkürler.</span>
+              </div>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">Dün</span>
+          </button>
+        </li>
+      </ul>
+    </main>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav aria-label="Ana gezinme" class="fixed bottom-0 inset-x-0 z-30 bg-surface-base border-t border-line px-xs pt-xs pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-7 items-center">
+      <a href="#" title="Ana" aria-label="Ana" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">home</span>
+      </a>
+      <a href="#" title="Günlük" aria-label="Günlük" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">event_note</span>
+      </a>
+      <a href="#" title="DESP" aria-label="DESP" aria-current="page" class="relative min-h-[44px] flex flex-col items-center justify-center gap-xs text-primary">
+        <span class="material-symbols-outlined text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;">forum</span>
+        <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+      </a>
+      <a href="#" title="Ekonomi" aria-label="Ekonomi" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">account_balance_wallet</span>
+      </a>
+      <a href="#" title="Kariyer" aria-label="Kariyer" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">work</span>
+      </a>
+      <a href="#" title="İlişkiler" aria-label="İlişkiler" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">group</span>
+      </a>
+      <a href="#" title="Dünya" aria-label="Dünya" class="min-h-[44px] flex flex-col items-center justify-center gap-xs text-on-surface-variant hover:text-on-surface">
+        <span class="material-symbols-outlined text-[22px]">public</span>
+      </a>
+    </nav>
+  </div>
+
+  <script>
+    (function () {
+      var threadView = document.getElementById('thread-view');
+      var inboxView = document.getElementById('inbox-view');
+      var backBtn = document.getElementById('back-to-inbox');
+      var openBtn = document.getElementById('open-thread-selin');
+      if (!threadView || !inboxView || !backBtn || !openBtn) return;
+      backBtn.addEventListener('click', function () {
+        threadView.hidden = true;
+        inboxView.hidden = false;
+      });
+      openBtn.addEventListener('click', function () {
+        inboxView.hidden = true;
+        threadView.hidden = false;
+      });
+    })();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>DESP</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/web/auth.css?v=20261214d">
+<link rel="stylesheet" href="/web/canli.css?v=20261214d">
+<style>
+  .boot {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: transparent;
+  }
+  .boot[hidden] { display: none; }
+  .boot-msg {
+    margin: auto;
+    text-align: center;
+    max-width: 18rem;
+    color: var(--on-surface-variant, #a0a0aa);
+    font: 15px/22px "DM Sans", system-ui, sans-serif;
+  }
+  .boot-msg strong {
+    display: block;
+    margin-bottom: 0.35rem;
+    color: var(--on-surface, #f3efe8);
+    font: 700 22px/28px Syne, system-ui, sans-serif;
+  }
+  .lab-back { display: none; }
+  .canli-root[aria-busy="true"] #app-phone { opacity: 0.72; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="boot auth" id="boot"><div class="auth-shell"><div class="boot-msg">Yaşam açılıyor…</div></div></div>
+<div id="app" hidden></div>
+<script src="/web/api-map.js?v=20261214d"></script>
+<script src="/web/lab/canli.js?v=20261214d"></script>
+<script>
+(async function () {
+  const boot = document.getElementById("boot");
+  const app = document.getElementById("app");
+  const POLL_MS = 30000;
+  const esc = window.escapeHtml || function (v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  };
+  let ray = null;
+  let busy = false;
+  let timer = null;
+
+  async function tick() {
+    if (!ray || busy || document.hidden) return;
+    busy = true;
+    try {
+      const bundle = await DESP_API.loadBundle(ray.getCastId());
+      window.DESP_CAST = bundle.cast;
+      await ray.update(bundle);
+    } catch (err) {
+      ray.setHubError(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function startPoll() {
+    if (timer == null) timer = setInterval(tick, POLL_MS);
+  }
+  function stopPoll() {
+    if (timer != null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  function setGateMode(on) {
+    document.documentElement.classList.toggle("is-gate", !!on);
+    document.body.classList.toggle("is-gate", !!on);
+    document.body.classList.toggle("auth", !!on);
+  }
+
+  function gate(html) {
+    setGateMode(true);
+    boot.innerHTML =
+      '<div class="auth-shell"><main class="auth-main">' +
+      '<header class="auth-brand"><span>DESP</span></header>' +
+      html +
+      "</main></div>";
+  }
+
+  function needLink(reason) {
+    gate(
+      '<section class="auth-card">' +
+      '<div class="auth-intro"><h1>Giriş gerekli</h1>' +
+      "<p>" + esc(reason || "Bu sayfa yalnız kendi Desp’ini gösterir.") + "</p></div>" +
+      '<a class="auth-cta" href="/" style="display:inline-flex;text-decoration:none;align-items:center">Giriş yap</a>' +
+      "</section>"
+    );
+  }
+
+  function openViewer(viewerToken) {
+    window.location.replace("/web/app.html?view=" + encodeURIComponent(viewerToken));
+  }
+
+  async function runClaim(token) {
+    const st = await DESP_API.claimRequest(token);
+    const s = st.body.status;
+    if (st.status === 0) {
+      gate('<section class="auth-card"><div class="auth-intro"><h1>Şu an sessiz</h1><p>Biraz sonra sayfayı yenile.</p></div></section>');
+      return;
+    }
+    if (s === "unknown") {
+      gate('<section class="auth-card"><div class="auth-intro"><h1>Bağlantı geçersiz</h1><p>Bu sahiplenme bağlantısı tanınmıyor.</p></div></section>');
+      return;
+    }
+    if (s === "active") {
+      const mine = DESP_API.viewerToken();
+      gate(
+        '<section class="auth-card"><div class="auth-intro"><h1>' + esc(st.body.name || "Desp") + "</h1>" +
+        "<p>Bu Desp’in hayatı başladı; isim bir kez verilir.</p></div>" +
+        (mine ? '<a class="auth-cta" href="/web/app.html?view=' + encodeURIComponent(mine) + '" style="display:inline-flex;text-decoration:none;align-items:center">Desp’ini aç</a>' : "") +
+        "</section>"
+      );
+      return;
+    }
+    gate(
+      '<section class="auth-card" aria-labelledby="claim-title">' +
+      '<div class="auth-intro"><h1 id="claim-title">Desp’ine isim ver</h1>' +
+      "<p>İsmi verdiğin an hayatı başlar. Sonrasında yalnız izlersin.</p></div>" +
+      '<form id="claim-form" class="auth-form" autocomplete="off" novalidate>' +
+      '<label class="auth-field"><span>İsim</span>' +
+      '<input id="claim-name" name="name" type="text" required minlength="2" maxlength="16" placeholder="ör. Haldun Fikret" enterkeyhint="go" autocapitalize="words" spellcheck="false">' +
+      "<small>2–16 karakter arası.</small></label>" +
+      '<div class="auth-err" role="alert"><span id="claim-err"></span></div>' +
+      '<button type="submit" class="auth-cta">Hayatı başlat</button>' +
+      "</form></section>" +
+      '<p class="auth-hint">İsim sonradan değiştirilemez.</p>'
+    );
+    const form = document.getElementById("claim-form");
+    const input = document.getElementById("claim-name");
+    const errEl = document.getElementById("claim-err");
+    const btn = form.querySelector("button");
+    input.focus();
+    form.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      btn.disabled = true;
+      errEl.textContent = "";
+      const res = await DESP_API.claimRequest(token, input.value);
+      if (res.status === 200 && res.body.viewer_token) {
+        try {
+          window.localStorage.setItem("desp_viewer_token", res.body.viewer_token);
+        } catch (_) {}
+        openViewer(res.body.viewer_token);
+        return;
+      }
+      btn.disabled = false;
+      const e = res.body.error;
+      if (e === "already_claimed") {
+        runClaim(token);
+        return;
+      }
+      errEl.textContent =
+        res.body.message ||
+        (res.status === 0 ? "Şu an sessiz; biraz sonra dene." : "İsim kaydedilemedi, tekrar dene.");
+    });
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const claimToken = params.get("claim");
+  if (claimToken) {
+    await runClaim(claimToken);
+    return;
+  }
+  if (!DESP_API.hubToken() && !DESP_API.viewerToken()) {
+    needLink();
+    return;
+  }
+
+  try {
+    const bundle = await DESP_API.loadBundle();
+    window.DESP_CAST = bundle.cast;
+    window.DESP_SAMPLE = bundle.primary;
+    setGateMode(false);
+    boot.hidden = true;
+    app.hidden = false;
+    ray = mountRay(app, {
+      live: true,
+      cast: bundle.cast,
+      sample: bundle.primary,
+      shared: bundle,
+      reloadAgent: DESP_API.reloadAgent,
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        stopPoll();
+      } else {
+        startPoll();
+        tick();
+      }
+    });
+    if (!document.hidden) startPoll();
+  } catch (err) {
+    console.error(err);
+    if (err && err.badView) {
+      DESP_API.forgetViewer();
+      needLink(err.message);
+      return;
+    }
+    setGateMode(true);
+    boot.innerHTML =
+      '<div class="auth-shell"><div class="boot-msg"><strong>Şu an sessiz</strong>' +
+      "<span>Yaşam bir süre görünmüyor. Biraz sonra sayfayı yenile.</span></div></div>";
+  }
+})();
+</script>
+</body>
+</html>

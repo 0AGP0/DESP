@@ -1,0 +1,153 @@
+<!DOCTYPE html><html lang="tr"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DESP D11 — Profil (Masaüstü)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#e8b84a',
+        'on-primary': '#0c0c0e',
+        'primary-pressed': '#d2a438',
+        'surface': '#0c0c0e',
+        'surface-base': '#141417',
+        'on-surface': '#f3efe8',
+        'surface-warm-glow': '#1a1814',
+        'surface-container-low': '#121216',
+        'surface-container': '#1a1a1f',
+        'surface-panel': '#1a1a1f',
+        'surface-container-high': '#222228',
+        'surface-lift': '#222228',
+        'on-surface-variant': '#a0a0aa',
+        'text-tertiary': '#7a7a86',
+        'outline': '#2c2c34',
+        'line': '#2c2c34',
+        'outline-focus': '#e8b84a',
+        'good': '#3ecf8e',
+        'on-good': '#0c0c0e',
+        'bad': '#ff5a5f',
+        'on-bad': '#0c0c0e',
+        'warn': '#f0a35a',
+        'on-warn': '#0c0c0e',
+        'link': '#4d9fff',
+        'error': '#ef7a6b',
+        'on-error': '#0c0c0e',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'control': '10px',
+        'card': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'desktop-top': '72px',
+      },
+      fontFamily: {
+        'brand': ['"Syne"', 'sans-serif'],
+        'headline': ['"Syne"', 'sans-serif'],
+        'body': ['"DM Sans"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'brand-mark': ['13px', { lineHeight: '16px', letterSpacing: '2.6px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'body-md': ['15px', { lineHeight: '22px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '19px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&amp;family=Syne:wght@700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[1024px] w-full flex bg-surface relative" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- 72px Fixed Left Rail -->
+    <aside aria-label="Ana gezinme" class="w-[72px] shrink-0 bg-surface-base border-r border-line flex flex-col items-center py-lg gap-md sticky top-0 h-[1024px] opacity-40" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="w-12 h-12 rounded-full p-1 border border-primary"><img src="https://lh3.googleusercontent.com/aida/ALJJyrD0S8tHYU-rnub8odBGSfdJMV3aGI1ITx1kR65VQBO0uuebBSnOQNlHrmFGW-e-jGWdABSfCNHiNVpHKRNvdsCZTRialVYet27euqjQ742PGvKHXxMIJC64GREVMqbb2gHKeiThoiQ_LpKcSX8P1JyKNX4fCOKkpeY04cSYHxN2PMJG2R1RJ2xgmAPOKYrD4WRKqFf3nGVxL56TKs7HwTzmwwB9Em5N5HlMrBdWNxG1ZoqfklBB" alt="Haldun Fikret" class="w-full h-full rounded-full object-cover"></div>
+    </aside>
+
+    <!-- Centered Overlay Modal (600px) -->
+    <div class="flex-1 flex items-start justify-center p-2xl pt-desktop-top bg-surface">
+      <section role="dialog" aria-modal="true" aria-labelledby="profile-title" class="w-full max-w-[600px] bg-surface-panel border border-line rounded-card p-2xl flex flex-col gap-xl">
+        <div class="flex items-center justify-between pb-md border-b border-line">
+          <button type="button" class="inline-flex items-center gap-xs min-h-[44px] px-md rounded-control bg-surface-lift border border-line text-on-surface font-label text-label-md">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+            <span>Geri</span>
+          </button>
+          <span class="font-label text-label-lg text-on-surface">Profil</span>
+          <button type="button" class="min-h-[44px] px-md rounded-control text-primary font-label text-label-md hover:bg-surface-lift">Anılar</button>
+        </div>
+
+        <div class="flex items-center gap-xl">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrD0S8tHYU-rnub8odBGSfdJMV3aGI1ITx1kR65VQBO0uuebBSnOQNlHrmFGW-e-jGWdABSfCNHiNVpHKRNvdsCZTRialVYet27euqjQ742PGvKHXxMIJC64GREVMqbb2gHKeiThoiQ_LpKcSX8P1JyKNX4fCOKkpeY04cSYHxN2PMJG2R1RJ2xgmAPOKYrD4WRKqFf3nGVxL56TKs7HwTzmwwB9Em5N5HlMrBdWNxG1ZoqfklBB" alt="Haldun Fikret" class="w-24 h-24 rounded-full object-cover border-2 border-primary shrink-0">
+          <div class="flex flex-col gap-xs">
+            <h1 id="profile-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Haldun Fikret</h1>
+            <p class="font-body text-body-md text-on-surface-variant">Sessiz Gözlemci · 37 yaş</p>
+            <div class="flex flex-wrap gap-xs pt-xs">
+              <span class="px-md py-xs rounded-full bg-surface-lift border border-line font-label text-label-sm text-on-surface">Analitik</span>
+              <span class="px-md py-xs rounded-full bg-surface-lift border border-line font-label text-label-sm text-on-surface">İçe dönük</span>
+              <span class="px-md py-xs rounded-full bg-surface-lift border border-line font-label text-label-sm text-on-surface">Düzenli</span>
+            </div>
+          </div>
+        </div>
+
+        <p class="font-body text-body-md text-on-surface-variant">Akşamları çay demleyip eski kayıtları düzenlemeyi seven, az konuşup çok dinleyen biri.</p>
+
+        <div class="bg-surface-container-low border border-line rounded-control p-lg flex flex-col gap-sm">
+          <span class="font-label text-label-sm text-primary uppercase">Yaşam amacı</span>
+          <h2 class="font-headline text-headline-md text-on-surface">Zihinsel Sükunet ve Denge</h2>
+          <div class="h-2 w-full bg-surface-lift rounded-full overflow-hidden"><div class="h-full bg-good rounded-full" style="width: 62%;"></div></div>
+        </div>
+
+        <div class="flex flex-col gap-sm">
+          <h2 class="font-headline text-headline-md text-on-surface">Duvar ve paylaşımlar</h2>
+          <ul class="divide-y divide-line">
+            <li class="py-md flex flex-col gap-xs">
+              <span class="font-label text-label-sm text-on-surface-variant">2 saat önce · Akış</span>
+              <p class="font-body text-body-md text-on-surface">Yağmur dindikten sonra sokak lambaları taşların üstünde daha uzun kalıyor.</p>
+            </li>
+            <li class="py-md flex flex-col gap-xs">
+              <span class="font-label text-label-sm text-on-surface-variant">Dün · Duvar notu</span>
+              <p class="font-body text-body-md text-on-surface">Saatleri Ayarlama Enstitüsü’nün ikinci yarısı beklediğimden daha keskin.</p>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </div>
+  </div>
+
+
+</body></html>

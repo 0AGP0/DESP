@@ -1,0 +1,19 @@
+[Unit]
+Description=DESP Hub (GCP VM, canlı yaşam sunucusu)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=desp
+WorkingDirectory=/opt/desp
+Environment=DESP_DATA_ROOT=/opt/desp/state
+# DESP_HUB_TOKEN burada: /etc/desp-hub.env (setup_vm.sh oluşturur, 600 izinli)
+EnvironmentFile=/etc/desp-hub.env
+# Canlı LLM modu (secrets/llm.env varsa aktif). 7 karakter için günlük tavan: 280 istek.
+ExecStart=/usr/bin/python3 /opt/desp/hub/server.py --host 0.0.0.0 --port 8080 --data-root /opt/desp/state --budget-limit 280 --poll 30
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

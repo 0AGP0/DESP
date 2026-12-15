@@ -1,0 +1,1083 @@
+{
+  "version": 6,
+  "atoms": [
+    {
+      "id": "uyu",
+      "label": "uyu",
+      "verb": "Sleep",
+      "spot": "Bed",
+      "prop": "None",
+      "wait_ms": 12000,
+      "family": 0,
+      "tod": "Sleep",
+      "ai": "none",
+      "traits_boost": [
+        "chronotype"
+      ],
+      "relief": {
+        "energy": 70,
+        "fun": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "kestir",
+      "label": "kestir",
+      "verb": "Sleep",
+      "spot": "Sofa",
+      "prop": "None",
+      "wait_ms": 9000,
+      "family": 3,
+      "tod": "Sleep",
+      "ai": "none",
+      "traits_boost": [
+        "chronotype"
+      ],
+      "relief": {
+        "energy": 45,
+        "fun": 10
+      },
+      "role": "primary"
+    },
+    {
+      "id": "dinlen",
+      "label": "dinlen",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "None",
+      "wait_ms": 12000,
+      "family": 3,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "resilience"
+      ],
+      "relief": {
+        "energy": 15,
+        "fun": 35,
+        "social": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "dizi",
+      "label": "dizi",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "None",
+      "wait_ms": 18000,
+      "family": 3,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "impulsivity"
+      ],
+      "relief": {
+        "energy": 5,
+        "fun": 55,
+        "social": 10
+      },
+      "role": "primary"
+    },
+    {
+      "id": "muzik",
+      "label": "muzik",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "None",
+      "wait_ms": 14000,
+      "family": 3,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "resilience"
+      ],
+      "relief": {
+        "energy": 5,
+        "fun": 45,
+        "social": 8
+      },
+      "role": "primary"
+    },
+    {
+      "id": "tel_chat",
+      "label": "tel*",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "Phone",
+      "wait_ms": 9000,
+      "family": 3,
+      "tod": "Social",
+      "ai": "chat",
+      "traits_boost": [
+        "sociability"
+      ],
+      "relief": {
+        "fun": 20,
+        "social": 40
+      },
+      "role": "primary"
+    },
+    {
+      "id": "scroll",
+      "label": "scroll",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "Phone",
+      "wait_ms": 8000,
+      "family": 3,
+      "tod": "Social",
+      "ai": "none",
+      "traits_boost": [
+        "sociability",
+        "impulsivity"
+      ],
+      "relief": {
+        "fun": 28,
+        "social": 18
+      },
+      "role": "primary"
+    },
+    {
+      "id": "kitap",
+      "label": "kitap",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "Book",
+      "wait_ms": 14000,
+      "family": 1,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "energy": 5,
+        "fun": 40,
+        "social": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "yatakta_oku",
+      "label": "yatakta oku",
+      "verb": "SitUse",
+      "spot": "Bed",
+      "prop": "Book",
+      "wait_ms": 12000,
+      "family": 1,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness",
+        "chronotype"
+      ],
+      "relief": {
+        "energy": 10,
+        "fun": 35
+      },
+      "role": "primary"
+    },
+    {
+      "id": "yatakta_tel",
+      "label": "yatakta tel",
+      "verb": "SitUse",
+      "spot": "Bed",
+      "prop": "Phone",
+      "wait_ms": 9000,
+      "family": 3,
+      "tod": "Social",
+      "ai": "chat",
+      "traits_boost": [
+        "sociability",
+        "chronotype"
+      ],
+      "relief": {
+        "energy": 5,
+        "fun": 22,
+        "social": 38
+      },
+      "role": "primary"
+    },
+    {
+      "id": "yatakta_muzik",
+      "label": "yatakta muzik",
+      "verb": "SitUse",
+      "spot": "Bed",
+      "prop": "None",
+      "wait_ms": 14000,
+      "family": 3,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "resilience",
+        "chronotype"
+      ],
+      "relief": {
+        "energy": 10,
+        "fun": 42
+      },
+      "role": "primary"
+    },
+    {
+      "id": "giyin",
+      "label": "giyin",
+      "verb": "StandUse",
+      "spot": "Closet",
+      "prop": "None",
+      "wait_ms": 4000,
+      "family": 0,
+      "tod": "Hygiene",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "hygiene": 15,
+        "fun": 10
+      },
+      "role": "primary"
+    },
+    {
+      "id": "pc_surf",
+      "label": "pc*",
+      "verb": "SitUse",
+      "spot": "Desk",
+      "prop": "None",
+      "wait_ms": 14000,
+      "family": 4,
+      "tod": "Work",
+      "ai": "surf",
+      "traits_boost": [
+        "risk_tolerance",
+        "spending_drive"
+      ],
+      "relief": {
+        "energy": 5,
+        "fun": 22,
+        "social": 12
+      },
+      "role": "primary"
+    },
+    {
+      "id": "mail",
+      "label": "mail",
+      "verb": "SitUse",
+      "spot": "Desk",
+      "prop": "None",
+      "wait_ms": 12000,
+      "family": 4,
+      "tod": "Work",
+      "ai": "none",
+      "traits_boost": [
+        "work_drive",
+        "orderliness"
+      ],
+      "relief": {
+        "energy": 5,
+        "fun": 18,
+        "social": 15
+      },
+      "role": "primary"
+    },
+    {
+      "id": "ders",
+      "label": "ders",
+      "verb": "SitUse",
+      "spot": "Desk",
+      "prop": "Book",
+      "wait_ms": 14000,
+      "family": 1,
+      "tod": "Work",
+      "ai": "none",
+      "traits_boost": [
+        "work_drive",
+        "orderliness"
+      ],
+      "relief": {
+        "energy": 5,
+        "fun": 25,
+        "social": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "ye_masa",
+      "label": "ye masa",
+      "verb": "Eat",
+      "spot": "Desk",
+      "prop": "Food",
+      "wait_ms": 7000,
+      "family": 0,
+      "tod": "Eat",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "hunger": 65,
+        "fun": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "atistir",
+      "label": "atistir",
+      "verb": "Eat",
+      "spot": "Sofa",
+      "prop": "Food",
+      "wait_ms": 5500,
+      "family": 3,
+      "tod": "Eat",
+      "ai": "none",
+      "traits_boost": [
+        "impulsivity"
+      ],
+      "relief": {
+        "hunger": 45,
+        "fun": 10
+      },
+      "role": "primary"
+    },
+    {
+      "id": "yika",
+      "label": "yika",
+      "verb": "StandUse",
+      "spot": "Sink",
+      "prop": "None",
+      "wait_ms": 2800,
+      "family": 7,
+      "tod": "Hygiene",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "hygiene": 40,
+        "bladder": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "dus",
+      "label": "dus",
+      "verb": "StandUse",
+      "spot": "Shower",
+      "prop": "None",
+      "wait_ms": 7000,
+      "family": 7,
+      "tod": "Hygiene",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "energy": 5,
+        "hygiene": 75,
+        "fun": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "tuvalet",
+      "label": "tuvalet",
+      "verb": "SitUse",
+      "spot": "Toilet",
+      "prop": "None",
+      "wait_ms": 4500,
+      "family": 7,
+      "tod": "Hygiene",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "hygiene": 5,
+        "bladder": 80
+      },
+      "role": "primary"
+    },
+    {
+      "id": "pencere",
+      "label": "pencere",
+      "verb": "StandUse",
+      "spot": "Window",
+      "prop": "None",
+      "wait_ms": 4000,
+      "family": 5,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "fun": 30
+      },
+      "role": "primary"
+    },
+    {
+      "id": "cam",
+      "label": "cam",
+      "verb": "StandUse",
+      "spot": "SalonWindow",
+      "prop": "None",
+      "wait_ms": 4000,
+      "family": 5,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "fun": 30
+      },
+      "role": "primary"
+    },
+    {
+      "id": "egzersiz",
+      "label": "egzersiz",
+      "verb": "StandUse",
+      "spot": "SalonWindow",
+      "prop": "None",
+      "wait_ms": 5000,
+      "family": 5,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "resilience",
+        "work_drive"
+      ],
+      "relief": {
+        "energy": 8,
+        "fun": 25
+      },
+      "role": "primary"
+    },
+    {
+      "id": "sehpa",
+      "label": "sehpa",
+      "verb": "StandUse",
+      "spot": "Table",
+      "prop": "None",
+      "wait_ms": 2800,
+      "family": 0,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "hygiene": 15,
+        "fun": 5
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "kahve",
+      "label": "kahve",
+      "verb": "StandUse",
+      "spot": "Table",
+      "prop": "None",
+      "wait_ms": 3500,
+      "family": 0,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "work_drive"
+      ],
+      "relief": {
+        "energy": 8,
+        "fun": 12
+      },
+      "role": "primary"
+    },
+    {
+      "id": "dolap",
+      "label": "dolap",
+      "verb": "StandUse",
+      "spot": "Closet",
+      "prop": "None",
+      "wait_ms": 3200,
+      "family": 0,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "hygiene": 10,
+        "fun": 5
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "komodin",
+      "label": "komodin",
+      "verb": "StandUse",
+      "spot": "Night",
+      "prop": "None",
+      "wait_ms": 2500,
+      "family": 0,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "hygiene": 5,
+        "fun": 8
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "lamba",
+      "label": "lamba",
+      "verb": "StandUse",
+      "spot": "Lamp",
+      "prop": "None",
+      "wait_ms": 2000,
+      "family": 0,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "fun": 5
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "salona",
+      "label": "salona",
+      "verb": "GoRoom",
+      "spot": "HolSalon",
+      "prop": "None",
+      "wait_ms": 400,
+      "family": 2,
+      "tod": "Transit",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {},
+      "role": "primary"
+    },
+    {
+      "id": "banyoya",
+      "label": "banyoya",
+      "verb": "GoRoom",
+      "spot": "HolBanyo",
+      "prop": "None",
+      "wait_ms": 400,
+      "family": 2,
+      "tod": "Transit",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {},
+      "role": "primary"
+    },
+    {
+      "id": "yataga",
+      "label": "yataga",
+      "verb": "GoRoom",
+      "spot": "HolYatak",
+      "prop": "None",
+      "wait_ms": 400,
+      "family": 2,
+      "tod": "Transit",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {},
+      "role": "primary"
+    },
+    {
+      "id": "hol_s",
+      "label": "hol",
+      "verb": "GoRoom",
+      "spot": "SalonDoor",
+      "prop": "None",
+      "wait_ms": 400,
+      "family": 2,
+      "tod": "Transit",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {},
+      "role": "primary"
+    },
+    {
+      "id": "hol_y",
+      "label": "hol",
+      "verb": "GoRoom",
+      "spot": "Door",
+      "prop": "None",
+      "wait_ms": 400,
+      "family": 2,
+      "tod": "Transit",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {},
+      "role": "primary"
+    },
+    {
+      "id": "hol_b",
+      "label": "hol",
+      "verb": "GoRoom",
+      "spot": "BanyoDoor",
+      "prop": "None",
+      "wait_ms": 400,
+      "family": 2,
+      "tod": "Transit",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {},
+      "role": "primary"
+    },
+    {
+      "id": "teslimat",
+      "label": "teslimat",
+      "verb": "Take",
+      "spot": "HolDis",
+      "prop": "None",
+      "wait_ms": 600,
+      "family": 6,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "spending_drive"
+      ],
+      "relief": {
+        "fun": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "cizim",
+      "label": "Cizim",
+      "verb": "SitUse",
+      "spot": "Desk",
+      "prop": "None",
+      "wait_ms": 14000,
+      "family": 0,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "fun": 35
+      },
+      "role": "primary"
+    },
+    {
+      "id": "hikaye_yaz",
+      "label": "Hikaye",
+      "verb": "SitUse",
+      "spot": "Desk",
+      "prop": "None",
+      "wait_ms": 15000,
+      "family": 0,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "fun": 32
+      },
+      "role": "primary"
+    },
+    {
+      "id": "turnuva",
+      "label": "Turnuva",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "Phone",
+      "wait_ms": 16000,
+      "family": 1,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "risk_tolerance"
+      ],
+      "relief": {
+        "fun": 42
+      },
+      "role": "primary"
+    },
+    {
+      "id": "bilmece",
+      "label": "Bilmece",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "Phone",
+      "wait_ms": 13000,
+      "family": 2,
+      "tod": "Social",
+      "ai": "chat",
+      "traits_boost": [
+        "sociability"
+      ],
+      "relief": {
+        "fun": 25,
+        "social": 25
+      },
+      "role": "primary"
+    },
+    {
+      "id": "urun_incele",
+      "label": "Urun bak",
+      "verb": "SitUse",
+      "spot": "Desk",
+      "prop": "None",
+      "wait_ms": 10000,
+      "family": 3,
+      "tod": "Fun",
+      "ai": "surf",
+      "traits_boost": [
+        "spending_drive"
+      ],
+      "relief": {
+        "fun": 25
+      },
+      "role": "primary"
+    },
+    {
+      "id": "masa_topla",
+      "label": "Masa topla",
+      "verb": "StandUse",
+      "spot": "Desk",
+      "prop": "None",
+      "wait_ms": 6000,
+      "family": 4,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "fun": 3
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "goz_molasi",
+      "label": "Goz molasi",
+      "verb": "SitUse",
+      "spot": "Desk",
+      "prop": "None",
+      "wait_ms": 7000,
+      "family": 5,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "energy": 5
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "sehpa_sil",
+      "label": "Sehpa sil",
+      "verb": "StandUse",
+      "spot": "Table",
+      "prop": "None",
+      "wait_ms": 6000,
+      "family": 4,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "fun": 2
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "yatak_topla",
+      "label": "Yatak topla",
+      "verb": "StandUse",
+      "spot": "Bed",
+      "prop": "None",
+      "wait_ms": 7000,
+      "family": 4,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "chronotype",
+        "orderliness"
+      ],
+      "relief": {
+        "fun": 4
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "gardrop_ayikla",
+      "label": "Dolap ayik",
+      "verb": "StandUse",
+      "spot": "Closet",
+      "prop": "None",
+      "wait_ms": 12000,
+      "family": 4,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "fun": 8
+      },
+      "role": "primary"
+    },
+    {
+      "id": "sudoku",
+      "label": "Sudoku",
+      "verb": "SitUse",
+      "spot": "Bed",
+      "prop": "Phone",
+      "wait_ms": 15000,
+      "family": 1,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "fun": 35
+      },
+      "role": "primary"
+    },
+    {
+      "id": "gunluk",
+      "label": "Gunluk",
+      "verb": "SitUse",
+      "spot": "Bed",
+      "prop": "Phone",
+      "wait_ms": 11000,
+      "family": 6,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "fun": 25
+      },
+      "role": "primary"
+    },
+    {
+      "id": "foto_arsiv",
+      "label": "Foto arsiv",
+      "verb": "SitUse",
+      "spot": "Bed",
+      "prop": "Phone",
+      "wait_ms": 12000,
+      "family": 6,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "fun": 25
+      },
+      "role": "primary"
+    },
+    {
+      "id": "ortak_oyku",
+      "label": "Ortak oyku",
+      "verb": "SitUse",
+      "spot": "Bed",
+      "prop": "Phone",
+      "wait_ms": 14000,
+      "family": 2,
+      "tod": "Social",
+      "ai": "chat",
+      "traits_boost": [
+        "sociability"
+      ],
+      "relief": {
+        "fun": 30,
+        "social": 28
+      },
+      "role": "primary"
+    },
+    {
+      "id": "nefes",
+      "label": "Nefes",
+      "verb": "SitUse",
+      "spot": "Bed",
+      "prop": "None",
+      "wait_ms": 7000,
+      "family": 5,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "resilience"
+      ],
+      "relief": {
+        "energy": 5,
+        "fun": 6
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "dis_fircala",
+      "label": "Dis fircala",
+      "verb": "StandUse",
+      "spot": "Sink",
+      "prop": "None",
+      "wait_ms": 5000,
+      "family": 7,
+      "tod": "Hygiene",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "hygiene": 10
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "cilt_bakim",
+      "label": "Cilt bakim",
+      "verb": "StandUse",
+      "spot": "Sink",
+      "prop": "None",
+      "wait_ms": 7000,
+      "family": 7,
+      "tod": "Hygiene",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "hygiene": 5,
+        "fun": 4
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "tirnak_kes",
+      "label": "Tirnak kes",
+      "verb": "StandUse",
+      "spot": "Sink",
+      "prop": "None",
+      "wait_ms": 7000,
+      "family": 7,
+      "tod": "Hygiene",
+      "ai": "none",
+      "traits_boost": [],
+      "relief": {
+        "hygiene": 6
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "lavabo_temizle",
+      "label": "Lavabo sil",
+      "verb": "StandUse",
+      "spot": "Sink",
+      "prop": "None",
+      "wait_ms": 7000,
+      "family": 4,
+      "tod": "None",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "fun": 3
+      },
+      "role": "accent",
+      "max_block_min": 30
+    },
+    {
+      "id": "out_market",
+      "label": "Market",
+      "verb": "StandUse",
+      "spot": "HolDis",
+      "prop": "None",
+      "wait_ms": 8000,
+      "family": 8,
+      "tod": "Transit",
+      "ai": "none",
+      "traits_boost": [
+        "spending_drive"
+      ],
+      "relief": {
+        "fun": 12
+      },
+      "role": "primary"
+    },
+    {
+      "id": "out_yuruyus",
+      "label": "Yuruyus",
+      "verb": "StandUse",
+      "spot": "HolDis",
+      "prop": "None",
+      "wait_ms": 8000,
+      "family": 8,
+      "tod": "Transit",
+      "ai": "none",
+      "traits_boost": [
+        "resilience"
+      ],
+      "relief": {
+        "fun": 22,
+        "energy": 5
+      },
+      "role": "primary"
+    },
+    {
+      "id": "out_kafe",
+      "label": "Kafe",
+      "verb": "StandUse",
+      "spot": "HolDis",
+      "prop": "None",
+      "wait_ms": 10000,
+      "family": 8,
+      "tod": "Social",
+      "ai": "none",
+      "traits_boost": [
+        "sociability",
+        "spending_drive"
+      ],
+      "relief": {
+        "fun": 28,
+        "social": 20
+      },
+      "role": "primary"
+    },
+    {
+      "id": "out_park",
+      "label": "Park",
+      "verb": "StandUse",
+      "spot": "HolDis",
+      "prop": "None",
+      "wait_ms": 9000,
+      "family": 8,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "resilience"
+      ],
+      "relief": {
+        "fun": 30,
+        "energy": 6
+      },
+      "role": "primary"
+    },
+    {
+      "id": "out_eczane",
+      "label": "Eczane",
+      "verb": "StandUse",
+      "spot": "HolDis",
+      "prop": "None",
+      "wait_ms": 7000,
+      "family": 8,
+      "tod": "Hygiene",
+      "ai": "none",
+      "traits_boost": [
+        "orderliness"
+      ],
+      "relief": {
+        "hygiene": 5
+      },
+      "role": "primary"
+    }
+  ]
+}

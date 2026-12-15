@@ -1,0 +1,128 @@
+[
+  {
+    "name": "lamp",
+    "w": 13,
+    "h": 32,
+    "file": "lamp.png"
+  },
+  {
+    "name": "bed",
+    "w": 29,
+    "h": 28,
+    "file": "bed.png"
+  },
+  {
+    "name": "window",
+    "w": 33,
+    "h": 20,
+    "file": "window.png"
+  },
+  {
+    "name": "desk",
+    "w": 32,
+    "h": 32,
+    "file": "desk.png"
+  },
+  {
+    "name": "wardrobe",
+    "w": 21,
+    "h": 36,
+    "file": "wardrobe.png"
+  },
+  {
+    "name": "dresser",
+    "w": 18,
+    "h": 28,
+    "file": "dresser.png"
+  },
+  {
+    "name": "door",
+    "w": 13,
+    "h": 36,
+    "file": "door.png"
+  },
+  {
+    "name": "bookshelf",
+    "w": 14,
+    "h": 36,
+    "file": "bookshelf.png"
+  },
+  {
+    "name": "armchair",
+    "w": 20,
+    "h": 28,
+    "file": "armchair.png"
+  },
+  {
+    "name": "floorlamp",
+    "w": 10,
+    "h": 36,
+    "file": "floorlamp.png"
+  },
+  {
+    "name": "sofa",
+    "w": 38,
+    "h": 28,
+    "file": "sofa.png"
+  },
+  {
+    "name": "plant",
+    "w": 12,
+    "h": 20,
+    "file": "plant.png"
+  },
+  {
+    "name": "tv",
+    "w": 25,
+    "h": 32,
+    "file": "tv.png"
+  },
+  {
+    "name": "stove",
+    "w": 13,
+    "h": 40,
+    "file": "stove.png"
+  },
+  {
+    "name": "picture",
+    "w": 22,
+    "h": 18,
+    "file": "picture.png"
+  },
+  {
+    "name": "clock",
+    "w": 19,
+    "h": 14,
+    "file": "clock.png"
+  },
+  {
+    "name": "towels",
+    "w": 32,
+    "h": 28,
+    "file": "towels.png"
+  },
+  {
+    "name": "sink",
+    "w": 21,
+    "h": 32,
+    "file": "sink.png"
+  },
+  {
+    "name": "toilet",
+    "w": 23,
+    "h": 32,
+    "file": "toilet.png"
+  },
+  {
+    "name": "vanity",
+    "w": 19,
+    "h": 32,
+    "file": "vanity.png"
+  },
+  {
+    "name": "bathtub",
+    "w": 41,
+    "h": 32,
+    "file": "bathtub.png"
+  }
+]

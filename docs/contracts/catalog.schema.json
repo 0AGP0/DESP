@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://desp.local/contracts/catalog.schema.json",
+  "title": "DespAtomCatalog",
+  "type": "object",
+  "required": ["version", "atoms"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 1 },
+    "atoms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "verb", "spot", "wait_ms"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "verb": {
+            "type": "string",
+            "enum": ["Sleep", "SitUse", "StandUse", "Eat", "Take", "GoRoom"]
+          },
+          "spot": { "type": "string" },
+          "prop": {
+            "type": "string",
+            "enum": ["None", "Phone", "Book", "Food"],
+            "default": "None"
+          },
+          "wait_ms": { "type": "integer", "minimum": 0 },
+          "family": { "type": "integer", "minimum": 0 },
+          "tod": {
+            "type": "string",
+            "enum": ["None", "Sleep", "Eat", "Fun", "Work", "Hygiene", "Social", "Transit"]
+          },
+          "ai": {
+            "type": "string",
+            "enum": ["none", "surf", "chat"],
+            "default": "none"
+          },
+          "traits_boost": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "orderliness", "sociability", "impulsivity", "risk_tolerance",
+                "spending_drive", "work_drive", "resilience", "chronotype"
+              ]
+            }
+          },
+          "relief": {
+            "type": "object",
+            "properties": {
+              "hunger": { "type": "integer" },
+              "energy": { "type": "integer" },
+              "hygiene": { "type": "integer" },
+              "fun": { "type": "integer" },
+              "social": { "type": "integer" },
+              "bladder": { "type": "integer" }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

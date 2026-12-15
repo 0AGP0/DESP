@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://desp.local/contracts/session.schema.json",
+  "title": "DespSessionPack",
+  "description": "M7 Session Writer çıktısı. Yalnız WEB için (K2). hud_line = web listesindeki özet satırı; cihaz bu alanı göstermez. Fiziki buluşma içeriği yasak (K4, validator denylist).",
+  "type": "object",
+  "required": ["kind", "hud_line", "agent_id"],
+  "properties": {
+    "agent_id": { "type": "string" },
+    "day": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "intent": { "type": "string", "maxLength": 32 },
+    "kind": { "type": "string", "enum": ["surf", "chat"] },
+    "hud_line": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "chat_with": { "type": ["string", "null"], "maxLength": 20 },
+    "surf_lines": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 8,
+      "items": { "type": "string", "maxLength": 80 }
+    },
+    "chat_turns": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["role", "text"],
+        "properties": {
+          "role": { "type": "string", "enum": ["self", "other"] },
+          "text": { "type": "string", "maxLength": 120 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

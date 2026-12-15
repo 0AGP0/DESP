@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+"""L6 — Takvim + yaşayan dünya (§13.8).
+
+Ürün:
+- Gerçek takvim (Europe/Istanbul): mevsim, hafta sonu, tatil, hava.
+- Dünyada ne olduğuna LLM karar verir (filtresiz konu; dördüncü duvar yok).
+- Host yalnız ritim (günlük gazete / Pazartesi büyük olay) ve sayısal etki tavanı (clamp).
+- Sabit EVENT_TAGS / arketip olay listesi yok.
+"""
+from __future__ import annotations
+
+import hashlib
+import random
+from datetime import date, timedelta
+from typing import Any
+
+# Yaşam dokunuş eksenleri (hikâye değil — denge sözlüğü)
+AXIS_KEYS = (
+    "mood",
+    "social",
+    "rest",
+    "spend",
+    "work",
+    "outdoor",
+    "prices",
+    "market",
+    "net",
+)
+
+DAILY_BIAS_DAYS = 1
+WEEKLY_BIAS_DAYS = 6
+
+# Sabit ay-gün tatilleri (her yıl)
+FIXED_HOLIDAYS = {
+    (1, 1): "Yılbaşı",
+    (4, 23): "Ulusal Egemenlik ve Çocuk Bayramı",
+    (5, 1): "Emek ve Dayanışma Günü",
+    (5, 19): "Atatürk'ü Anma, Gençlik ve Spor Bayramı",
+    (8, 30): "Zafer Bayramı",
+    (10, 29): "Cumhuriyet Bayramı",
+}
+
+BAYRAM_WINDOWS: tuple[tuple[int, int, int, int, str], ...] = (
+    (2026, 3, 20, 3, "Ramazan Bayramı"),
+    (2026, 5, 27, 4, "Kurban Bayramı"),
+    (2027, 3, 9, 3, "Ramazan Bayramı"),
+    (2027, 5, 16, 4, "Kurban Bayramı"),
+    (2028, 2, 26, 3, "Ramazan Bayramı"),
+    (2028, 5, 5, 4, "Kurban Bayramı"),
+    (2029, 2, 14, 3, "Ramazan Bayramı"),
+    (2029, 4, 24, 4, "Kurban Bayramı"),
+    (2030, 2, 4, 3, "Ramazan Bayramı"),
+    (2030, 4, 13, 4, "Kurban Bayramı"),
+)
+
+SEASON_BY_MONTH = {
+    12: "kış", 1: "kış", 2: "kış",
+    3: "ilkbahar", 4: "ilkbahar", 5: "ilkbahar",
+    6: "yaz", 7: "yaz", 8: "yaz",
+    9: "sonbahar", 10: "sonbahar", 11: "sonbahar",
+}
+
+SEASON_CATALOG_TAG = {
+    "kış": "kış / sıcak içecek / yün",
+    "ilkbahar": "bahar / hafif açık hava / çiçek",
+    "yaz": "yaz / serinletici / açık hava",
+    "sonbahar": "sonbahar / sıcak içecek / kitap",
+}
+
+NEWS_SYSTEM = """Yaşayan bir şehir için gündem/mahalle haberi yaz. Konu serbest — sansür yok.
+
+Kurallar:
+- Metinde asla "kurgusal", "hayali", "simülasyon", "oyun" kelimeleri geçmesin (dördüncü duvar).
+- tier=daily → küçük günlük gazete (yerel/şehir/dijital gündem).
+- tier=weekly → daha büyük haftalık olay; şehirde herkes hisseder.
+- headline ≤80 karakter, body ≤220 karakter, Türkçe.
+- axes: habere uygun yaşam dokunuşu öner (yoksa boş {} gönder).
+  Anahtarlar: mood (-8..8 tam sayı), social/rest/spend/work/outdoor (0..0.2 float),
+  prices (bool), market ("bull"|"bear"|null), net (bool).
+- Yalnızca JSON döndür.
+
+Çıktı:
+{"headline":str,"body":str,"axes":object}
+"""
+
+# Eski tag → eksen (migrate / test köprüsü)
+_LEGACY_TAG_AXES: dict[str, dict[str, Any]] = {
+    "piyasa_yukselis": {"mood": 4, "market": "bull"},
+    "piyasa_dusus": {"mood": -5, "market": "bear"},
+    "enflasyon_sicrama": {"mood": -6, "prices": True},
+    "cevrimici_kesinti": {"mood": -4, "net": True},
+    "festival": {"mood": 8, "social": 0.1},
+    "hava_uyarisi": {"mood": -3, "rest": 0.08, "outdoor": -0.05},
+    "dijital_moda": {"mood": 3, "spend": 0.05},
+}
+
+
+def _rng(seed: str) -> random.Random:
+    h = int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16], 16)
+    return random.Random(h)
+
+
+def parse_day(day: str) -> date:
+    return date.fromisoformat(day)
+
+
+def season_of(d: date) -> str:
+    return SEASON_BY_MONTH[d.month]
+
+
+def is_weekend(d: date) -> bool:
+    return d.weekday() >= 5
+
+
+def iso_week_key(day: str) -> str:
+    d = parse_day(day)
+    y, w, _ = d.isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def holiday_name(d: date) -> str | None:
+    fixed = FIXED_HOLIDAYS.get((d.month, d.day))
+    if fixed:
+        return fixed
+    for y, m, day0, length, name in BAYRAM_WINDOWS:
+        if d.year != y:
+            continue
+        start = date(y, m, day0)
+        if start <= d < start + timedelta(days=length):
+            return name
+    return None
+
+
+WEATHER_BY_SEASON: dict[str, tuple[tuple[str, int], ...]] = {
+    "kış": (("kar", -1), ("bulutlu", 4), ("yağmur", 6), ("açık", 8)),
+    "ilkbahar": (("yağmur", 12), ("bulutlu", 15), ("açık", 18), ("rüzgarlı", 14)),
+    "yaz": (("açık", 28), ("sıcak", 32), ("bulutlu", 26), ("yağmur", 23)),
+    "sonbahar": (("yağmur", 14), ("bulutlu", 16), ("açık", 18), ("rüzgarlı", 13)),
+}
+
+
+def weather_for_day(day: str, season: str | None = None) -> dict[str, Any]:
+    d = parse_day(day)
+    seas = season or season_of(d)
+    opts = WEATHER_BY_SEASON.get(seas) or WEATHER_BY_SEASON["ilkbahar"]
+    rng = _rng(f"weather|{day}")
+    cond, base = rng.choice(opts)
+    temp = int(base) + rng.randint(-3, 3)
+    label = f"{cond[0].upper()}{cond[1:]} · {temp}°C"
+    return {
+        "condition": cond,
+        "temp_c": temp,
+        "season": seas,
+        "label": label,
+    }
+
+
+def day_context(day: str) -> dict[str, Any]:
+    d = parse_day(day)
+    season = season_of(d)
+    hol = holiday_name(d)
+    weekend = is_weekend(d)
+    weather = weather_for_day(day, season)
+    return {
+        "day": day,
+        "weekday": d.weekday(),
+        "weekday_name": ("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")[d.weekday()],
+        "season": season,
+        "weekend": weekend,
+        "holiday": hol,
+        "is_off": weekend or hol is not None,
+        "catalog_tag": SEASON_CATALOG_TAG.get(season, ""),
+        "weather": weather,
+    }
+
+
+def weight_bias_for_day(ctx: dict, night_shift: bool = False) -> dict[str, float]:
+    bias = {"work": 0.0, "social": 0.0, "rest": 0.0}
+    if ctx.get("is_off") and not night_shift:
+        bias["work"] = -0.18
+        bias["social"] = 0.16
+        bias["rest"] = 0.08
+    if ctx.get("holiday"):
+        bias["social"] += 0.05
+        bias["rest"] += 0.05
+    if ctx.get("season") == "kış":
+        bias["rest"] += 0.04
+    return bias
+
+
+def winter_mood_penalty(ctx: dict, resilience: float) -> float:
+    if ctx.get("season") != "kış":
+        return 0.0
+    frag = 1.0 - max(0.0, min(1.0, resilience))
+    return round(6.0 * frag, 2)
+
+
+def empty_calendar_state() -> dict[str, Any]:
+    return {
+        "daily_bulletin": None,
+        "weekly_event": None,
+        "active_event": None,  # weekly alias (eski okuyucular)
+        "last_weekly_week": None,
+        "news": [],
+        "inflation_shock": 0.0,
+        "inflation_shock_days": 0,
+        "outage": False,
+        "outage_days": 0,
+        "sim_day": None,
+        "today": None,
+        # legacy alanlar (okunur, yazılmaz)
+        "last_event_day": None,
+        "next_event_due": None,
+    }
+
+
+def ensure_calendar(raw: dict | None) -> dict[str, Any]:
+    c = empty_calendar_state()
+    if isinstance(raw, dict):
+        c.update({k: raw[k] for k in c.keys() if k in raw})
+        if not isinstance(c.get("news"), list):
+            c["news"] = []
+        # Eski active_event → weekly
+        if c.get("weekly_event") is None and isinstance(raw.get("active_event"), dict):
+            c["weekly_event"] = dict(raw["active_event"])
+            if not c["weekly_event"].get("tier"):
+                c["weekly_event"]["tier"] = "weekly"
+        if c.get("weekly_event") and not c.get("last_weekly_week"):
+            d0 = (c["weekly_event"] or {}).get("day")
+            if d0:
+                try:
+                    c["last_weekly_week"] = iso_week_key(str(d0))
+                except Exception:
+                    pass
+    c["active_event"] = c.get("weekly_event")
+    return c
+
+
+def open_bulletin_slot(day: str, tier: str) -> dict[str, Any]:
+    """Host boş slot — hikâye ve eksen LLM'den (K10)."""
+    return {
+        "day": day,
+        "tier": tier,
+        "headline": "",
+        "body": "",
+        "effects": {},
+        "axes": {},
+        "news_pending": True,
+    }
+
+
+def should_spawn_weekly(cal: dict, day: str) -> bool:
+    """Pazartesi ve bu ISO hafta için henüz weekly yok."""
+    try:
+        d = parse_day(day)
+    except Exception:
+        return False
+    if d.weekday() != 0:
+        return False
+    return cal.get("last_weekly_week") != iso_week_key(day)
+
+
+def _fclamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(v)))
+
+
+def _iclamp(v: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, int(v)))
+
+
+def clamp_axes(tier: str, raw: dict | None) -> dict[str, Any]:
+    """LLM eksen önerisini host tavanına sıkıştır → effects bag."""
+    raw = raw if isinstance(raw, dict) else {}
+    weekly = tier == "weekly"
+    mood_lo, mood_hi = (-8, 8) if weekly else (-4, 4)
+    bias_cap = 0.15 if weekly else 0.06
+
+    effects: dict[str, Any] = {}
+    try:
+        mood = _iclamp(int(float(raw.get("mood", 0) or 0)), mood_lo, mood_hi)
+    except (TypeError, ValueError):
+        mood = 0
+
+    for key in ("social", "rest", "spend", "work"):
+        try:
+            v = _fclamp(float(raw.get(key, 0) or 0), -bias_cap, bias_cap)
+        except (TypeError, ValueError):
+            v = 0.0
+        if abs(v) >= 0.01:
+            effects[f"{key}_bias"] = round(v, 4)
+
+    try:
+        outdoor = _fclamp(float(raw.get("outdoor", 0) or 0), -bias_cap, bias_cap)
+    except (TypeError, ValueError):
+        outdoor = 0.0
+    if outdoor <= -0.02:
+        effects["rest_bias"] = round(
+            max(effects.get("rest_bias", 0.0), abs(outdoor) * 0.8), 4
+        )
+    elif outdoor >= 0.02:
+        effects["social_bias"] = round(
+            max(effects.get("social_bias", 0.0), outdoor * 0.6), 4
+        )
+
+    if weekly and raw.get("prices") in (True, 1, "1", "true", "True"):
+        effects["inflation_shock"] = 0.022
+        effects["shock_days"] = 10
+
+    if weekly:
+        m = raw.get("market")
+        if m in ("bull", "bear"):
+            effects["market_force"] = m
+            effects["market_boost"] = 0.012 if m == "bull" else -0.012
+
+    if weekly and raw.get("net") in (True, 1, "1", "true", "True"):
+        effects["outage_days"] = 2
+
+    if mood != 0:
+        label = "dünya gündemi" if mood >= 0 else "dünya baskısı"
+        effects["thought"] = ("world_news", label, mood)
+    elif not effects:
+        effects["thought"] = ("world_news", "dünyada bir şeyler oluyor", 0)
+
+    return effects
+
+
+def legacy_tag_to_axes(tag: str) -> dict[str, Any]:
+    return dict(_LEGACY_TAG_AXES.get(tag) or {})
+
+
+def event_effects(tag: str) -> dict[str, Any]:
+    """Eski API köprüsü — tag → clamp(weekly)."""
+    return clamp_axes("weekly", legacy_tag_to_axes(tag))
+
+
+# Geriye dönük isim
+EVENT_BIAS_DAYS = WEEKLY_BIAS_DAYS
+EVENT_TAGS = tuple(_LEGACY_TAG_AXES.keys())
+
+
+def _bias_from_effects(effects: dict | None) -> dict[str, float]:
+    out = {"social": 0.0, "rest": 0.0, "spend": 0.0}
+    if not isinstance(effects, dict):
+        return out
+    src = effects.get("bias") if isinstance(effects.get("bias"), dict) else effects
+    for key in out:
+        try:
+            out[key] = float(src.get(f"{key}_bias", src.get(key, 0.0)) or 0.0)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def _age_ok(event_day: str, day: str, window: int) -> bool:
+    try:
+        age = (parse_day(day) - parse_day(str(event_day))).days
+    except Exception:
+        return False
+    return 0 <= age < window
+
+
+def active_event_bias(cal: dict | None, day: str = "") -> dict[str, float]:
+    """Weekly + daily bias birleşimi (social/rest/spend)."""
+    out = {"social": 0.0, "rest": 0.0, "spend": 0.0}
+    if not isinstance(cal, dict):
+        return out
+
+    def _add(ev: dict | None, window: int) -> None:
+        if not isinstance(ev, dict):
+            return
+        # summary_for_prompt sadeleştirilmiş biçim: bias doğrudan
+        if isinstance(ev.get("bias"), dict) and not ev.get("effects"):
+            src = ev["bias"]
+            if day and ev.get("day") and not _age_ok(str(ev["day"]), day, window):
+                return
+            for k in out:
+                out[k] += float(src.get(k, 0.0) or 0.0)
+            return
+        if day and ev.get("day") and not _age_ok(str(ev["day"]), day, window):
+            return
+        b = _bias_from_effects(ev.get("effects") if isinstance(ev.get("effects"), dict) else ev)
+        for k in out:
+            out[k] += b[k]
+
+    # summary şekli: active_event = weekly özeti
+    weekly = cal.get("weekly_event")
+    if weekly is None and isinstance(cal.get("active_event"), dict):
+        weekly = cal["active_event"]
+    _add(weekly if isinstance(weekly, dict) else None, WEEKLY_BIAS_DAYS)
+    daily = cal.get("daily_bulletin")
+    _add(daily if isinstance(daily, dict) else None, DAILY_BIAS_DAYS)
+    return {k: round(v, 4) for k, v in out.items()}
+
+
+def touch_chips(effects: dict | None) -> list[str]:
+    """UI için kısa Türkçe dokunuş etiketleri."""
+    if not isinstance(effects, dict):
+        return []
+    chips: list[str] = []
+    th = effects.get("thought")
+    if isinstance(th, (list, tuple)) and len(th) >= 3 and int(th[2]) != 0:
+        chips.append("Moral +" if int(th[2]) > 0 else "Moral −")
+    if float(effects.get("social_bias") or 0) >= 0.02:
+        chips.append("Sosyal hava")
+    if float(effects.get("rest_bias") or 0) >= 0.02:
+        chips.append("Evde kalma")
+    if float(effects.get("spend_bias") or 0) >= 0.02:
+        chips.append("Harcama isteği")
+    if float(effects.get("work_bias") or 0) <= -0.02:
+        chips.append("İş yavaş")
+    elif float(effects.get("work_bias") or 0) >= 0.02:
+        chips.append("İş temposu")
+    if effects.get("inflation_shock"):
+        chips.append("Fiyatlar sert")
+    if effects.get("market_force") == "bull":
+        chips.append("Piyasa yükseliş")
+    elif effects.get("market_force") == "bear":
+        chips.append("Piyasa düşüş")
+    if effects.get("outage_days"):
+        chips.append("Bağlantı zor")
+    return chips[:4]
+
+
+def parse_llm_news(obj: dict) -> dict[str, Any] | None:
+    """headline/body zorunlu; axes isteğe bağlı."""
+    if not isinstance(obj, dict):
+        return None
+    headline = str(obj.get("headline", "")).strip()[:80]
+    body = str(obj.get("body", "")).strip()[:220]
+    if not headline or not body:
+        return None
+    axes = obj.get("axes") if isinstance(obj.get("axes"), dict) else {}
+    return {"headline": headline, "body": body, "axes": axes}
+
+
+def summary_for_prompt(cal: dict | None, day: str = "") -> dict[str, Any]:
+    c = ensure_calendar(cal)
+    ctx = day_context(day) if day else {}
+    weekly = c.get("weekly_event") if isinstance(c.get("weekly_event"), dict) else None
+    daily = c.get("daily_bulletin") if isinstance(c.get("daily_bulletin"), dict) else None
+    latest = (c.get("news") or [])[-1] if c.get("news") else None
+
+    def _brief(ev: dict | None, window: int) -> dict | None:
+        if not isinstance(ev, dict):
+            return None
+        bias = active_event_bias(
+            {"weekly_event": ev if ev.get("tier") == "weekly" else None,
+             "daily_bulletin": ev if ev.get("tier") == "daily" else None,
+             "active_event": ev if ev.get("tier") != "daily" else None},
+            day,
+        ) if day else _bias_from_effects(ev.get("effects"))
+        # Yeniden hesap: tek olay
+        if day and ev.get("day"):
+            if not _age_ok(str(ev["day"]), day, window):
+                bias = {"social": 0.0, "rest": 0.0, "spend": 0.0}
+            else:
+                bias = _bias_from_effects(ev.get("effects"))
+        return {
+            "tier": ev.get("tier"),
+            "headline": ev.get("headline"),
+            "day": ev.get("day"),
+            "bias": {k: v for k, v in bias.items() if v},
+            "chips": touch_chips(ev.get("effects")),
+        }
+
+    weekly_brief = _brief(weekly, WEEKLY_BIAS_DAYS)
+    daily_brief = _brief(daily, DAILY_BIAS_DAYS)
+    return {
+        "calendar": ctx,
+        "weekly_event": weekly_brief,
+        "daily_bulletin": daily_brief,
+        "active_event": weekly_brief,  # eski alan
+        "latest_news": (
+            {
+                "headline": latest.get("headline"),
+                "body": latest.get("body"),
+                "tier": latest.get("tier"),
+            }
+            if isinstance(latest, dict)
+            else None
+        ),
+        "outage": bool(c.get("outage")),
+        "inflation_shock": float(c.get("inflation_shock") or 0.0),
+    }
+
+
+# --- Eski isimler (import kırılmasın; davranış emekli) ---
+
+def schedule_next_event(cal: dict, day: str) -> None:
+    """Emekli no-op (weekly Pazartesi)."""
+    cal["next_event_due"] = None
+
+
+def should_spawn_event(cal: dict, day: str) -> bool:
+    return should_spawn_weekly(cal, day)
+
+
+def pick_event_tag(day: str, season: str, market_regime: str) -> str:
+    """Emekli — LLM karar verir; test köprüsü rastgele legacy tag."""
+    rng = _rng(f"{day}|legacy_tag")
+    return rng.choice(list(EVENT_TAGS))

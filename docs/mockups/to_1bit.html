@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>DESP — GPT → 1-bit 128×64</title>
+<style>
+  :root { --bg:#111; --fg:#eee; --acc:#6ec8f0; --muted:#888; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg);
+    font-family: system-ui, sans-serif; padding: 24px; max-width: 900px; margin-inline: auto;
+  }
+  h1 { font-size: 1.15rem; margin: 0 0 8px; }
+  p, .hint { color: var(--muted); font-size: .88rem; line-height: 1.45; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 10px 0; }
+  label { font-size: .85rem; display: inline-flex; align-items: center; gap: 6px; }
+  input[type="range"] { width: 140px; }
+  input[type="file"] { color: var(--fg); max-width: 100%; }
+  select, button {
+    background: #1a1a1a; color: var(--fg); border: 1px solid #444;
+    border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer;
+  }
+  button.primary { border-color: var(--acc); color: var(--acc); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  #drop {
+    border: 2px dashed #444; border-radius: 10px; padding: 16px;
+    text-align: center; margin: 12px 0; background: #161616;
+  }
+  #drop.over { border-color: var(--acc); }
+  canvas {
+    image-rendering: pixelated; background: #000; border: 1px solid #333; display: block; max-width: 100%;
+  }
+  .stage { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; margin-top: 12px; }
+  @media (max-width: 720px) { .stage { grid-template-columns: 1fr; } }
+  .box h3 { font-size: .78rem; color: var(--muted); font-weight: 500; margin: 0 0 6px; }
+  #stats { color: var(--acc); font-size: .82rem; min-height: 1.2em; }
+  #err { color: #f66; font-size: .85rem; white-space: pre-wrap; }
+  code { color: #bbb; }
+</style>
+</head>
+<body>
+  <h1>GPT → sert 1-bit 128×64</h1>
+  <p>Chrome/Firefox’ta aç. Dosya seç / sürükle / Ctrl+V.</p>
+
+  <div id="drop">
+    <div style="margin-bottom:8px;color:#aaa">PNG buraya bırak</div>
+    <input type="file" id="file" accept="image/*,.png,.jpg,.jpeg,.webp"/>
+    <div id="fname" style="margin-top:8px;color:#6ec8f0;font-size:.85rem"></div>
+  </div>
+
+  <div class="row">
+    <label>Mod
+      <select id="mode">
+        <option value="hysteresis" selected>Histerezis</option>
+        <option value="simple">Tek eşik</option>
+        <option value="otsu">Otsu</option>
+      </select>
+    </label>
+    <button type="button" class="primary" id="dl" disabled>1-bit indir</button>
+  </div>
+
+  <div class="row" id="simpleRow" style="display:none">
+    <label>Eşik <span id="thrVal">100</span>
+      <input type="range" id="thr" min="40" max="200" value="100"/>
+    </label>
+  </div>
+  <div class="row" id="hystRow">
+    <label>Üst <span id="hiVal">120</span>
+      <input type="range" id="hi" min="60" max="220" value="120"/>
+    </label>
+    <label>Alt <span id="loVal">50</span>
+      <input type="range" id="lo" min="15" max="160" value="50"/>
+    </label>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="doContrast" checked/> Kontrast</label>
+    <label><input type="checkbox" id="doClose" checked/> Çizgi birleştir</label>
+    <label><input type="checkbox" id="doSpeckle" checked/> Gürültü sil</label>
+  </div>
+
+  <div id="stats"></div>
+  <div id="err"></div>
+
+  <div class="stage">
+    <div class="box">
+      <h3>Kaynak (sığdırılmış)</h3>
+      <canvas id="srcView" width="512" height="256"></canvas>
+    </div>
+    <div class="box">
+      <h3>1-bit ×4</h3>
+      <canvas id="preview" width="512" height="256"></canvas>
+    </div>
+  </div>
+  <div class="box" style="margin-top:12px">
+    <h3>Gerçek 128×64</h3>
+    <canvas id="native" width="128" height="64"></canvas>
+  </div>
+
+<script>
+(() => {
+  const W = 128, H = 64;
+  const $ = (id) => document.getElementById(id);
+  const file = $('file');
+  const mode = $('mode');
+  const thr = $('thr'), hi = $('hi'), lo = $('lo');
+  const doContrast = $('doContrast');
+  const doClose = $('doClose');
+  const doSpeckle = $('doSpeckle');
+  const dl = $('dl');
+  const stats = $('stats');
+  const err = $('err');
+  const drop = $('drop');
+
+  const srcView = $('srcView');
+  const preview = $('preview');
+  const native = $('native');
+  const sctx = srcView.getContext('2d', { willReadFrequently: true });
+  const pctx = preview.getContext('2d');
+  const nctx = native.getContext('2d', { willReadFrequently: true });
+  sctx.imageSmoothingEnabled = false;
+  pctx.imageSmoothingEnabled = false;
+  nctx.imageSmoothingEnabled = false;
+
+  let srcImg = null;
+
+  function showErr(e) {
+    console.error(e);
+    err.textContent = String(e && e.stack ? e.stack : e);
+  }
+
+  function fitToCanvas(img) {
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    x.imageSmoothingEnabled = false;
+    x.fillStyle = '#000';
+    x.fillRect(0, 0, W, H);
+
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    if (!iw || !ih) throw new Error('görsel boyutu 0');
+
+    if (iw === 128 && ih === 64) {
+      x.drawImage(img, 0, 0);
+    } else if (iw === 128 && ih > 64) {
+      x.drawImage(img, 0, ih - 64, 128, 64, 0, 0, 128, 64);
+    } else if (iw === 128 && ih < 64) {
+      x.drawImage(img, 0, 64 - ih);
+    } else {
+      const sc = 128 / iw;
+      const nh = Math.max(1, Math.round(ih * sc));
+      const tmp = document.createElement('canvas');
+      tmp.width = 128; tmp.height = nh;
+      const t = tmp.getContext('2d');
+      t.imageSmoothingEnabled = false;
+      t.drawImage(img, 0, 0, iw, ih, 0, 0, 128, nh);
+      if (nh >= 64) x.drawImage(tmp, 0, nh - 64, 128, 64, 0, 0, 128, 64);
+      else x.drawImage(tmp, 0, 64 - nh);
+    }
+    return c;
+  }
+
+  function lumaBuf(imgData) {
+    const lum = new Float32Array(W * H);
+    const d = imgData.data;
+    for (let p = 0, i = 0; p < W * H; p++, i += 4) {
+      lum[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    }
+    return lum;
+  }
+
+  function stretch(lum) {
+    let mn = 255, mx = 0;
+    for (let i = 0; i < lum.length; i++) {
+      if (lum[i] < mn) mn = lum[i];
+      if (lum[i] > mx) mx = lum[i];
+    }
+    const span = mx - mn || 1;
+    const out = new Float32Array(lum.length);
+    for (let i = 0; i < lum.length; i++) out[i] = ((lum[i] - mn) / span) * 255;
+    return out;
+  }
+
+  function otsu(lum) {
+    const hist = new Array(256).fill(0);
+    for (let i = 0; i < lum.length; i++) hist[Math.min(255, lum[i] | 0)]++;
+    const total = lum.length;
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let sumB = 0, wB = 0, best = 0, thr0 = 100;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (!wB) continue;
+      const wF = total - wB;
+      if (!wF) break;
+      sumB += t * hist[t];
+      const mB = sumB / wB, mF = (sum - sumB) / wF;
+      const v = wB * wF * (mB - mF) * (mB - mF);
+      if (v > best) { best = v; thr0 = t; }
+    }
+    return thr0;
+  }
+
+  function simpleThr(lum, t) {
+    const out = new Uint8Array(W * H);
+    for (let i = 0; i < lum.length; i++) out[i] = lum[i] > t ? 1 : 0;
+    return out;
+  }
+
+  function hysteresis(lum, hiT, loT) {
+    const n = W * H;
+    const weak = new Uint8Array(n);
+    const out = new Uint8Array(n);
+    const stack = [];
+    for (let i = 0; i < n; i++) {
+      if (lum[i] >= hiT) { out[i] = 1; stack.push(i); }
+      else if (lum[i] >= loT) weak[i] = 1;
+    }
+    // no strong pixels → fall back to low threshold only
+    if (!stack.length) {
+      for (let i = 0; i < n; i++) out[i] = lum[i] >= loT ? 1 : 0;
+      return out;
+    }
+    while (stack.length) {
+      const i = stack.pop();
+      const x = i % W, y = (i / W) | 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const j = ny * W + nx;
+          if (!out[j] && weak[j]) { out[j] = 1; stack.push(j); }
+        }
+      }
+    }
+    return out;
+  }
+
+  function morphClose(bin) {
+    const dil = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let on = 0;
+        for (let dy = -1; dy <= 1 && !on; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx, ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            if (bin[ny * W + nx]) { on = 1; break; }
+          }
+        }
+        dil[y * W + x] = on;
+      }
+    }
+    const out = bin.slice();
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        let on = 1;
+        for (let dy = -1; dy <= 1 && on; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dil[(y + dy) * W + (x + dx)]) { on = 0; break; }
+          }
+        }
+        if (on) out[y * W + x] = 1;
+      }
+    }
+    for (let i = 0; i < bin.length; i++) if (bin[i]) out[i] = 1;
+    return out;
+  }
+
+  function despeckle(bin) {
+    const out = bin.slice();
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        if (!bin[i]) continue;
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            if (bin[(y + dy) * W + x + dx]) n++;
+          }
+        }
+        if (n === 0) out[i] = 0;
+      }
+    }
+    return out;
+  }
+
+  function putBin(bin) {
+    const d = nctx.createImageData(W, H);
+    let white = 0;
+    for (let p = 0, i = 0; p < W * H; p++, i += 4) {
+      const v = bin[p] ? 255 : 0;
+      if (v) white++;
+      d.data[i] = d.data[i + 1] = d.data[i + 2] = v;
+      d.data[i + 3] = 255;
+    }
+    nctx.putImageData(d, 0, 0);
+    pctx.clearRect(0, 0, 512, 256);
+    pctx.imageSmoothingEnabled = false;
+    pctx.drawImage(native, 0, 0, 512, 256);
+    dl.disabled = false;
+    stats.textContent = `beyaz %${(100 * white / (W * H)).toFixed(1)} · ${mode.value} · ${srcImg.naturalWidth}×${srcImg.naturalHeight}`;
+    return white;
+  }
+
+  function render() {
+    err.textContent = '';
+    if (!srcImg) return;
+    try {
+      $('thrVal').textContent = thr.value;
+      $('hiVal').textContent = hi.value;
+      $('loVal').textContent = lo.value;
+      const m = mode.value;
+      $('simpleRow').style.display = (m === 'simple' || m === 'otsu') ? 'flex' : 'none';
+      $('hystRow').style.display = m === 'hysteresis' ? 'flex' : 'none';
+
+      const fitted = fitToCanvas(srcImg);
+      // kaynak önizleme
+      sctx.clearRect(0, 0, 512, 256);
+      sctx.imageSmoothingEnabled = false;
+      sctx.drawImage(fitted, 0, 0, 512, 256);
+
+      const imgData = fitted.getContext('2d').getImageData(0, 0, W, H);
+      let lum = lumaBuf(imgData);
+      if (doContrast.checked) lum = stretch(lum);
+
+      let bin;
+      if (m === 'simple') bin = simpleThr(lum, +thr.value);
+      else if (m === 'otsu') {
+        const t = otsu(lum);
+        thr.value = String(t);
+        $('thrVal').textContent = t;
+        bin = simpleThr(lum, t);
+      } else {
+        let hiT = +hi.value, loT = +lo.value;
+        if (loT >= hiT) loT = Math.max(15, hiT - 40);
+        bin = hysteresis(lum, hiT, loT);
+      }
+
+      if (doClose.checked) bin = morphClose(bin);
+      if (doSpeckle.checked) bin = despeckle(bin);
+
+      const white = putBin(bin);
+      if (white < 10) {
+        // acil kurtarma: düşük tek eşik
+        bin = simpleThr(lum, 40);
+        putBin(bin);
+        stats.textContent += ' · kurtarma: eşik 40';
+      }
+    } catch (e) {
+      showErr(e);
+    }
+  }
+
+  function loadFile(f) {
+    if (!f) return;
+    $('fname').textContent = f.name + ' · ' + Math.round(f.size / 1024) + ' KB';
+    err.textContent = '';
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      srcImg = img;
+      render();
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      // FileReader yedek
+      const fr = new FileReader();
+      fr.onload = () => {
+        const img2 = new Image();
+        img2.onload = () => { srcImg = img2; render(); };
+        img2.onerror = () => { err.textContent = 'görsel okunamadı'; };
+        img2.src = fr.result;
+      };
+      fr.onerror = () => { err.textContent = 'dosya okunamadı'; };
+      fr.readAsDataURL(f);
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  }
+
+  file.addEventListener('change', () => loadFile(file.files && file.files[0]));
+
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    loadFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+  });
+
+  document.addEventListener('paste', (e) => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const it of items) {
+      if (it.type && it.type.indexOf('image/') === 0) {
+        loadFile(it.getAsFile());
+        break;
+      }
+    }
+  });
+
+  [mode, thr, hi, lo, doContrast, doClose, doSpeckle].forEach((el) => {
+    el.addEventListener('input', render);
+    el.addEventListener('change', render);
+  });
+
+  dl.addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.download = 'desp_room_128x64_1bit.png';
+    a.href = native.toDataURL('image/png');
+    a.click();
+  });
+})();
+</script>
+</body>
+</html>

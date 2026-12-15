@@ -1,0 +1,47 @@
+{
+  "source": "IPIP-NEO 30 facets (ipip.ori.org); TR poles DESP GARP",
+  "version": 1,
+  "domains": {
+    "N": "duygusal dalgalanma",
+    "E": "dışa dönüklük",
+    "O": "deneyime açıklık",
+    "A": "uyumluluk",
+    "C": "sorumluluk"
+  },
+  "facets": [
+    {"id": "anxiety", "domain": "N", "label": "Kaygı", "low": "sakin ve endişesiz", "high": "kolay kaygılanan", "ui_low": "Endişe onu az yakalar; sakin kalır.", "ui_high": "Belirsizlik ve kaygı onu çabuk sarar.", "ui_mid": "Kaygıda orta: bazen gerilir, çoğu zaman idare eder."},
+    {"id": "anger", "domain": "N", "label": "Öfke", "low": "öfkesi geç yanan", "high": "çabuk sinirlenen", "ui_low": "Siniri geç gelir; öfkeyi içinde eritir.", "ui_high": "Küçük tahrikler bile öfkeyi tetikleyebilir.", "ui_mid": "Öfkesi duruma göre: bazen sabırlı, bazen sert."},
+    {"id": "depression", "domain": "N", "label": "Karamsarlık", "low": "umutlu bakan", "high": "karamsarlığa yatkın", "ui_low": "Olumlu tarafa bakmaya yatkın; umut çabuk iner.", "ui_high": "Karamsar düşünceler kolay yerleşir; keyfi çabuk düşer.", "ui_mid": "Ruh hali dalgalı ama uçlarda değil."},
+    {"id": "self_consciousness", "domain": "N", "label": "Sıkılganlık", "low": "rahat ve kendinden emin", "high": "sıkılgan ve çekingen", "ui_low": "Başkalarının bakışından az etkilenir.", "ui_high": "Dikkat altında gerilir; çekingenleşir.", "ui_mid": "Sosyal ortamda ne çok rahat ne çok sıkılgan."},
+    {"id": "immoderation", "domain": "N", "label": "Ölçüsüzlük", "low": "isteklerini erteleyebilen", "high": "isteğine gem vurmakta zorlanan", "ui_low": "İsteklerini erteleyebilir; ölçülü kalır.", "ui_high": "Anlık istekler güçlüdür; sınır koymak zor gelir.", "ui_mid": "Bazen ölçülü, bazen kendini şımartır."},
+    {"id": "vulnerability", "domain": "N", "label": "Kırılganlık", "low": "stresse dayanıklı", "high": "stresten çabuk etkilenen", "ui_low": "Sarsıntılardan sonra kendini toparlaması kolaydır.", "ui_high": "Stres çabuk etkiler; toparlanması zaman alır.", "ui_mid": "Strese karşı ne çok kırılgan ne demir gibi."},
+
+    {"id": "friendliness", "domain": "E", "label": "Sıcakkanlılık", "low": "mesafeli ve temkinli", "high": "sıcakkanlı ve samimi", "ui_low": "İnsanlara mesafeli yaklaşır; ısınması zaman alır.", "ui_high": "Sıcak ve samimi; yeni insanlara kolay yaklaşır.", "ui_mid": "Sıcaklıkta dengeli: ne soğuk ne aşırı açık."},
+    {"id": "gregariousness", "domain": "E", "label": "Sosyallik", "low": "içe dönük ve seçici", "high": "sosyal ve konuşkan", "ui_low": "İnsanlarla seçici; az ve derin bağ ister, kalabalık yorar.", "ui_high": "Yazışma ve sohbetle enerjilenir; yalnız kalınca boşluk hisseder.", "ui_mid": "Sosyal ihtiyacı dengeli: hem yalnızlığa hem sohbete yer açar."},
+    {"id": "assertiveness", "domain": "E", "label": "Girişkenlik", "low": "geri planda duran", "high": "öne çıkan ve yön veren", "ui_low": "Söz almak için acele etmez; geri planda kalır.", "ui_high": "Öne çıkar; fikrini ve yönünü net koyar.", "ui_mid": "Girişkenlikte orta: gerektiğinde öne geçer."},
+    {"id": "activity_level", "domain": "E", "label": "Hareketlilik", "low": "yavaş tempolu", "high": "hareketli ve tempolu", "ui_low": "Yavaş tempo ona uyar; acele etmez.", "ui_high": "Hareketli ve tempolu; durunca sıkılır.", "ui_mid": "Tempo orta: hem dinlenir hem hareket eder."},
+    {"id": "excitement_seeking", "domain": "E", "label": "Heyecan", "low": "güvenli alanı seven", "high": "heyecan ve risk arayan", "ui_low": "Güvenli alanı tercih eder; belirsizlikte gerilir.", "ui_high": "Heyecan ve risk onu çeker; kayıp ihtimalini göze alır.", "ui_mid": "Riskte ölçülü: fırsat varsa bakar, aşırıya kaçmaz."},
+    {"id": "cheerfulness", "domain": "E", "label": "Neşelilik", "low": "ciddi ve sakin yüzlü", "high": "neşeli ve hafif", "ui_low": "Ciddi ve sakin; şakayı az arar.", "ui_high": "Neşesi bulaşıcı; hafiflik arar.", "ui_mid": "Neşede orta: bazen şen, bazen ağırbaşlı."},
+
+    {"id": "imagination", "domain": "O", "label": "Hayal", "low": "somut ve pratik düşünen", "high": "hayal gücü zengin", "ui_low": "Somut ve pratik düşünür; hayale az kaçar.", "ui_high": "Hayal gücü zengin; zihninde sahneler kurar.", "ui_mid": "Hayal ile pratik arasında dengede."},
+    {"id": "artistic_interests", "domain": "O", "label": "Sanat", "low": "sanata mesafeli", "high": "sanata düşkün", "ui_low": "Sanat ve estetik onu az çeker.", "ui_high": "Sanat, müzik veya görsel işler onu besler.", "ui_mid": "Sanata ara sıra açılır; saplantı değil."},
+    {"id": "emotionality", "domain": "O", "label": "Duygusallık", "low": "duygularını az gösteren", "high": "duygularını yoğun yaşayan", "ui_low": "Duygularını az dışa vurur; ölçülü kalır.", "ui_high": "Duyguları yoğun yaşar; hisleri belirgindir.", "ui_mid": "Duygusal yoğunlukta orta yol."},
+    {"id": "adventurousness", "domain": "O", "label": "Macera", "low": "bilineni tercih eden", "high": "yeniliğe ve maceraya açık", "ui_low": "Bilinen yolları sever; sürprize soğuk bakar.", "ui_high": "Yenilik ve macera onu çeker; değişime açıktır.", "ui_mid": "Bazen denemek ister, bazen tanıdıkta kalır."},
+    {"id": "intellect", "domain": "O", "label": "Merak", "low": "fikir tartışmasından uzak", "high": "fikir ve merak peşinde", "ui_low": "Soyut tartışmaya az girer; işe yarar olana bakar.", "ui_high": "Fikir, merak ve öğrenme onu canlı tutar.", "ui_mid": "Merakta dengeli: gerektiğinde derinleşir."},
+    {"id": "liberalism", "domain": "O", "label": "Değer açıklığı", "low": "geleneklere bağlı", "high": "yeni değerlere açık", "ui_low": "Alışılmış değerlere bağlı kalmayı tercih eder.", "ui_high": "Yeni fikirlere ve değerlere açıktır.", "ui_mid": "Gelenek ile yenilik arasında orta yol."},
+
+    {"id": "trust", "domain": "A", "label": "Güven", "low": "kuşkucu ve temkinli", "high": "kolay güvenen", "ui_low": "Kuşkucu yaklaşır; güveni zor verir.", "ui_high": "İnsanlara kolay güvenir; niyeti iyi varsayar.", "ui_mid": "Güvende ölçülü: ne saf ne paranoyak."},
+    {"id": "morality", "domain": "A", "label": "Dürüstlük", "low": "stratejik ve dolaylı", "high": "dürüst ve açık sözlü", "ui_low": "Sözlerini seçer; her şeyi açık etmez.", "ui_high": "Dürüst ve açık sözlü olmayı önemser.", "ui_mid": "Dürüstlükte dengeli: gerektiğinde saklar, çoğu zaman açık."},
+    {"id": "altruism", "domain": "A", "label": "Yardım", "low": "önce kendini düşünen", "high": "yardımsever", "ui_low": "Önce kendi yüküne bakar; yardım sınırlıdır.", "ui_high": "Başkasına yardım etmeye yatkındır.", "ui_mid": "Yardımda orta: isteyince verir, tükenmez."},
+    {"id": "cooperation", "domain": "A", "label": "Uzlaşma", "low": "direşken ve tartışmacı", "high": "uzlaşmacı", "ui_low": "Direşken; tartışmada geri adım atmaz.", "ui_high": "Uzlaşmayı sever; çatışmayı yumuşatır.", "ui_mid": "Uzlaşmada orta: gerektiğinde direnir, gerektiğinde yumuşar."},
+    {"id": "modesty", "domain": "A", "label": "Alçakgönüllülük", "low": "kendini öne çıkaran", "high": "alçakgönüllü", "ui_low": "Başarılarını ve yerini göstermekten çekinmez.", "ui_high": "Alçakgönüllü kalır; övünmekten uzak durur.", "ui_mid": "Alçakgönüllülükte dengeli."},
+    {"id": "sympathy", "domain": "A", "label": "Şefkat", "low": "sert ve mesafeli merhamet", "high": "şefkatli ve yumuşak", "ui_low": "Merhameti sert ve mesafeli tutar.", "ui_high": "Şefkatli; başkasının derdini yakın hisseder.", "ui_mid": "Şefkatte orta: empati var, taşmaz."},
+
+    {"id": "self_efficacy", "domain": "C", "label": "Öz yeterlik", "low": "kendinden şüphe eden", "high": "iş bitireceğine güvenen", "ui_low": "İş bitirme konusunda kendinden sıkça şüphe eder.", "ui_high": "Yapabileceğine güvenir; işi üstlenir.", "ui_mid": "Öz güvende orta: bazen emin, bazen tereddütlü."},
+    {"id": "orderliness", "domain": "C", "label": "Düzen", "low": "dağınık ve esnek", "high": "düzenli ve planlı", "ui_low": "Günü esnek bırakır; plan sıkıysa boğulur.", "ui_high": "Liste ve rutin sever; dağınıklık onu rahatsız eder.", "ui_mid": "Düzende orta yol: gerektiğinde plan, gerektiğinde doğaçlama."},
+    {"id": "dutifulness", "domain": "C", "label": "Görev", "low": "kuralı esneten", "high": "görevine bağlı", "ui_low": "Kuralları esnetebilir; yükümlülük gevşek kalır.", "ui_high": "Söz verdiğine ve görevine bağlı kalır.", "ui_mid": "Görev bilincinde dengeli."},
+    {"id": "achievement_striving", "domain": "C", "label": "Başarı", "low": "rahat temposunu koruyan", "high": "başarmaya hırslı", "ui_low": "Rahat temposunu korur; zirve baskısı bunaltır.", "ui_high": "İlerleme ve başarı onu besler; hırslıdır.", "ui_mid": "Başarı azmi orta: gerektiğinde odaklanır."},
+    {"id": "self_discipline", "domain": "C", "label": "Öz disiplin", "low": "ertelemeye yatkın", "high": "öz disiplinli", "ui_low": "Ertelemeye yatkın; başlamak zor gelir.", "ui_high": "Başladığı işi sürdürür; öz disiplini yüksek.", "ui_mid": "Disiplinde orta: bazen erteler, bazen bitirir."},
+    {"id": "cautiousness", "domain": "C", "label": "Tedbir", "low": "hızlı karar veren", "high": "tedbirli ve düşünen", "ui_low": "Hızlı karar verir; uzun tartmaz.", "ui_high": "Tedbirli; kararları tartar, acele etmez.", "ui_mid": "Tedbirde dengeli: ne aceleci ne aşırı yavaş."}
+  ]
+}

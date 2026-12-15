@@ -1,0 +1,25 @@
+#pragma once
+
+#include <Arduino.h>
+
+#include "room_bitmaps.h"
+
+// Tek OLED — oda bitmap + agent (K1). DeadFloor / isim bekler.
+bool roomViewBegin();
+void roomViewUpdate();
+uint32_t roomViewFrames();  // teşhis: çizilen toplam kare sayısı
+
+DespRoom roomViewGet();
+void roomViewSet(DespRoom room);
+void roomViewNext();  // Yatak→Salon→Banyo→Hol→…
+
+void roomViewSetDeadFloor(bool on);
+bool roomViewDeadFloor();
+void roomViewSetPendingName(bool on);
+bool roomViewPendingName();
+/** Dışarıda: agent çizilmez; boş oda + yer etiketi. */
+void roomViewSetAway(bool on, const char *place);
+bool roomViewAway();
+void roomViewSetPortal(const char *ssid, const char *pass);
+void roomViewSetPortalRadio(bool radioOn);  // SoftAP yayın açık/kapalı (OLED satırı)
+void roomViewClearPortal();

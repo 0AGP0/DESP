@@ -1,0 +1,157 @@
+<!DOCTYPE html><html lang="tr"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>DESP — Anılar</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#e8b84a',
+        'on-primary': '#0c0c0e',
+        'primary-pressed': '#d2a438',
+        'surface': '#0c0c0e',
+        'surface-base': '#141417',
+        'on-surface': '#f3efe8',
+        'surface-warm-glow': '#1a1814',
+        'surface-container-low': '#121216',
+        'surface-container': '#1a1a1f',
+        'surface-panel': '#1a1a1f',
+        'surface-container-high': '#222228',
+        'surface-lift': '#222228',
+        'on-surface-variant': '#a0a0aa',
+        'text-tertiary': '#7a7a86',
+        'outline': '#2c2c34',
+        'line': '#2c2c34',
+        'outline-focus': '#e8b84a',
+        'good': '#3ecf8e',
+        'on-good': '#0c0c0e',
+        'bad': '#ff5a5f',
+        'on-bad': '#0c0c0e',
+        'warn': '#f0a35a',
+        'on-warn': '#0c0c0e',
+        'link': '#4d9fff',
+        'error': '#ef7a6b',
+        'on-error': '#0c0c0e',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'control': '10px',
+        'card': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'desktop-top': '72px',
+      },
+      fontFamily: {
+        'brand': ['"Syne"', 'sans-serif'],
+        'headline': ['"Syne"', 'sans-serif'],
+        'body': ['"DM Sans"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'brand-mark': ['13px', { lineHeight: '16px', letterSpacing: '2.6px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'body-md': ['15px', { lineHeight: '22px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '19px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&amp;family=Syne:wght@700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] min-h-[884px] w-full flex flex-col bg-surface pb-24" data-stitch-vh="min-h-[884px]===min-h-screen|||min-h-[884px]===min-h-[100dvh]">
+    <!-- Overlay Top Bar -->
+    <header class="sticky top-0 z-20 bg-surface-base border-b border-line px-lg py-md pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-sm">
+      <button type="button" class="inline-flex items-center gap-xs min-h-[44px] px-sm rounded-control bg-surface-panel border border-line text-on-surface font-label text-label-md">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+        <span>Geri</span>
+      </button>
+      <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Anılar</span>
+      <span class="w-16" aria-hidden="true"></span>
+    </header>
+
+    <main class="flex-1 px-page-margin py-xl flex flex-col gap-xl">
+      <!-- Timeline Layer Switch: Gün → Hafta → Yıl -->
+      <div class="grid grid-cols-3 gap-xs p-xs bg-surface-panel border border-line rounded-control">
+        <button type="button" class="min-h-[44px] rounded-sm bg-primary text-on-primary font-label text-label-md">Gün</button>
+        <button type="button" class="min-h-[44px] rounded-sm text-on-surface-variant font-label text-label-md">Hafta</button>
+        <button type="button" class="min-h-[44px] rounded-sm text-on-surface-variant font-label text-label-md">Yıl</button>
+      </div>
+
+      <!-- Gün katmanı -->
+      <section aria-labelledby="mem-day" class="flex flex-col gap-md">
+        <h1 id="mem-day" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Bugün</h1>
+        <article class="bg-surface-panel border border-line rounded-card p-xl flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary uppercase">Bölüm · 12:30</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">İş</span>
+          </div>
+          <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Temizlenen ilk arşiv dizini</h2>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">Sabah vardiyasında bozuk bellek bloklarını tek seferde ayıklayıp günü sakin kapattı.</p>
+        </article>
+      </section>
+
+      <!-- Hafta katmanı -->
+      <section aria-labelledby="mem-week" class="flex flex-col gap-md">
+        <h2 id="mem-week" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Bu hafta</h2>
+        <article class="bg-surface-panel border border-line rounded-card p-xl flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-good uppercase">Haftalık özet</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">3 gün önce</span>
+          </div>
+          <h3 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Yağmurlu akşamda uzun yürüyüş</h3>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">Kulaklık olmadan Moda sokaklarında yürümek ruh halini belirgin biçimde yukarı taşıdı.</p>
+        </article>
+      </section>
+
+      <!-- Yıl katmanı -->
+      <section aria-labelledby="mem-year" class="flex flex-col gap-md">
+        <h2 id="mem-year" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Bu yıl</h2>
+        <article class="bg-surface-panel border border-line rounded-card p-xl flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant uppercase">Dönüm noktası</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">İlkbahar</span>
+          </div>
+          <h3 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Kademe 4’e yükseliş</h3>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">Arşiv ve Bilişsel Kayıt Kurumu’nda kıdemli uzman unvanını aldı.</p>
+        </article>
+      </section>
+    </main>
+  </div>
+
+
+</body></html>

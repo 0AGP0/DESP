@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Desp Evi — oda PNG + agent</title>
+<style>
+  :root { --bg:#090909; --cam:#6ec8f0; --muted:#888; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: #eee;
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 20px 12px 40px;
+  }
+  h1 { font-size: 1.15rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: .85rem; margin: 0 0 16px; text-align: center; max-width: 42rem; }
+  .house {
+    --gap: clamp(8px, 1.5vw, 16px);
+    --rw: min(340px, calc((100vw - 40px - 2 * var(--gap)) / 3));
+    --rh: calc(var(--rw) * 0.5);
+    display: flex; flex-direction: column; align-items: center;
+    width: calc(3 * var(--rw) + 2 * var(--gap));
+  }
+  .row {
+    display: grid;
+    grid-template-columns: var(--rw) var(--rw) var(--rw);
+    gap: var(--gap); width: 100%;
+  }
+  .lbl {
+    font-size: .7rem; color: #999; text-align: center;
+    margin-bottom: 4px; letter-spacing: .06em;
+  }
+  .lbl.hi { color: var(--cam); }
+  .room {
+    width: var(--rw); height: var(--rh);
+    padding: 0; border: 1px solid #333; background: #000;
+    cursor: pointer; line-height: 0;
+  }
+  .room canvas {
+    width: 100%; height: 100%;
+    image-rendering: pixelated; display: block;
+  }
+  .room.active { border-color: var(--cam); box-shadow: 0 0 0 1px var(--cam); }
+  .stem { width: 2px; height: 14px; background: #3a6080; margin: 4px 0; }
+  .bath-col { display: flex; flex-direction: column; align-items: center; width: var(--rw); }
+  .path { color: var(--cam); font-size: .85rem; margin: 14px 0 8px; min-height: 1.2em; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  button.nav {
+    background: #1a1a1a; color: #eee; border: 1px solid #444;
+    border-radius: 6px; padding: 8px 14px; font: inherit; font-size: .85rem; cursor: pointer;
+  }
+  button.nav.active { border-color: var(--cam); color: var(--cam); background: #152838; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .hint { color: #666; font-size: .75rem; margin-top: 8px; text-align: center; }
+  footer { margin-top: 20px; color: #777; font-size: .8rem; text-align: center; max-width: 36rem; }
+  code { color: #bbb; font-size: .78rem; }
+</style>
+</head>
+<body>
+  <h1>Desp Evi</h1>
+  <p class="sub">
+    Oda = sabit <strong style="color:#ccc;font-weight:600">128×64 PNG</strong> arka plan ·
+    Desp = ayrı sprite üstte · OLED blit modeli.
+  </p>
+
+  <div class="house">
+    <div class="row">
+      <div class="lbl">Yatak</div>
+      <div class="lbl hi">Hol</div>
+      <div class="lbl">Salon</div>
+    </div>
+    <div class="row">
+      <button type="button" class="room" data-room="yatak" aria-label="Yatak"><canvas width="128" height="64"></canvas></button>
+      <button type="button" class="room active" data-room="hol" aria-label="Hol"><canvas width="128" height="64"></canvas></button>
+      <button type="button" class="room" data-room="salon" aria-label="Salon"><canvas width="128" height="64"></canvas></button>
+    </div>
+    <div class="stem"></div>
+    <div class="bath-col">
+      <div class="lbl">Banyo</div>
+      <button type="button" class="room" data-room="banyo" aria-label="Banyo"><canvas width="128" height="64"></canvas></button>
+    </div>
+  </div>
+
+  <p class="path" id="path">şu an: Hol</p>
+  <div class="bar">
+    <button type="button" class="nav active" data-nav="hol">Hol</button>
+    <button type="button" class="nav" data-nav="yatak">Yatak</button>
+    <button type="button" class="nav" data-nav="salon">Salon</button>
+    <button type="button" class="nav" data-nav="banyo">Banyo</button>
+  </div>
+  <p class="hint">Hol hub · geçiş önce Hol · agent ayakları y=55</p>
+  <footer>
+    <code>rooms_chatgpt/*_128.png</code> + <code>agent.png</code>
+    · firmware: drawBitmap(oda) + drawAgent(x)
+  </footer>
+
+<script>
+const W = 128, H = 64;
+const AGENT_H = 16, AGENT_W = 8;
+const FLOOR_Y = 55; // agent ayak çizgisi
+const rooms = {};
+let agentImg = null;
+let cur = "hol";
+let agentX = 60;
+let busy = false;
+
+const names = { hol: "Hol", yatak: "Yatak", salon: "Salon", banyo: "Banyo" };
+const spawnX = { hol: 60, yatak: 48, salon: 52, banyo: 44 };
+
+function loadImg(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(src));
+    img.src = src;
+  });
+}
+
+async function loadAll() {
+  const ids = ["yatak", "hol", "salon", "banyo"];
+  await Promise.all(ids.map(async (id) => {
+    rooms[id] = await loadImg(`rooms_chatgpt/${id}_128.png`);
+  }));
+  agentImg = await loadImg("rooms_chatgpt/agent.png");
+}
+
+function drawRoom(canvas, id, withAgent) {
+  const c = canvas.getContext("2d");
+  c.imageSmoothingEnabled = false;
+  c.fillStyle = "#000";
+  c.fillRect(0, 0, W, H);
+  const bg = rooms[id];
+  if (bg) c.drawImage(bg, 0, 0);
+  if (withAgent && agentImg) {
+    const ax = Math.round(agentX - AGENT_W / 2);
+    const ay = FLOOR_Y - AGENT_H + 1;
+    c.drawImage(agentImg, ax, ay);
+  }
+}
+
+function paintAll() {
+  document.querySelectorAll(".room").forEach((btn) => {
+    const id = btn.dataset.room;
+    drawRoom(btn.querySelector("canvas"), id, id === cur);
+  });
+}
+
+function hi(id) {
+  document.querySelectorAll(".room").forEach((e) => e.classList.toggle("active", e.dataset.room === id));
+  document.querySelectorAll(".nav").forEach((e) => e.classList.toggle("active", e.dataset.nav === id));
+}
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+async function walkInRoom(toX, ms) {
+  const from = agentX;
+  const t0 = performance.now();
+  return new Promise((resolve) => {
+    function frame(now) {
+      const t = Math.min(1, (now - t0) / ms);
+      agentX = lerp(from, toX, t);
+      paintAll();
+      if (t < 1) requestAnimationFrame(frame);
+      else resolve();
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
+async function go(t) {
+  if (busy || t === cur) return;
+  busy = true;
+  document.querySelectorAll(".nav,.room").forEach((b) => (b.disabled = true));
+  const el = document.getElementById("path");
+  const steps = [];
+  if (cur !== "hol" && t !== "hol") steps.push("hol");
+  steps.push(t);
+
+  for (const s of steps) {
+    el.textContent = `${names[cur]} → ${names[s]}`;
+    // kapıya yürü (kenar)
+    const doorX = s === "yatak" || (cur === "yatak") ? 18
+      : s === "salon" || (cur === "salon") ? 110
+      : s === "banyo" || (cur === "banyo") ? 64
+      : 64;
+    await walkInRoom(doorX, 280);
+    cur = s;
+    agentX = spawnX[s];
+    hi(s);
+    paintAll();
+    await new Promise((r) => setTimeout(r, 120));
+    await walkInRoom(spawnX[s] + (s === "hol" ? 0 : 8), 220);
+  }
+  el.textContent = "şu an: " + names[cur];
+  document.querySelectorAll(".nav,.room").forEach((b) => (b.disabled = false));
+  busy = false;
+  paintAll();
+}
+
+loadAll().then(() => {
+  paintAll();
+  document.querySelectorAll(".room").forEach((e) => e.addEventListener("click", () => go(e.dataset.room)));
+  document.querySelectorAll(".nav").forEach((e) => e.addEventListener("click", () => go(e.dataset.nav)));
+}).catch((e) => {
+  document.getElementById("path").textContent = "PNG yüklenemedi — local server dene";
+  console.error(e);
+});
+</script>
+</body>
+</html>

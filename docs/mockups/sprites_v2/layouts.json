@@ -1,0 +1,168 @@
+{
+  "layouts": {
+    "yatak": [
+      {
+        "sprite": "lamp",
+        "x": 3,
+        "y": 26,
+        "w": 10,
+        "h": 30
+      },
+      {
+        "sprite": "bed",
+        "x": 22,
+        "y": 30,
+        "w": 35,
+        "h": 26
+      },
+      {
+        "sprite": "window",
+        "x": 48,
+        "y": 12,
+        "w": 22,
+        "h": 18
+      },
+      {
+        "sprite": "wardrobe",
+        "x": 85,
+        "y": 22,
+        "w": 17,
+        "h": 34
+      },
+      {
+        "sprite": "door",
+        "x": 110,
+        "y": 22,
+        "w": 11,
+        "h": 34
+      }
+    ],
+    "salon": [
+      {
+        "sprite": "bookshelf",
+        "x": 3,
+        "y": 22,
+        "w": 14,
+        "h": 34
+      },
+      {
+        "sprite": "picture",
+        "x": 28,
+        "y": 12,
+        "w": 17,
+        "h": 16
+      },
+      {
+        "sprite": "armchair",
+        "x": 30,
+        "y": 30,
+        "w": 19,
+        "h": 26
+      },
+      {
+        "sprite": "floorlamp",
+        "x": 52,
+        "y": 22,
+        "w": 8,
+        "h": 34
+      },
+      {
+        "sprite": "sofa",
+        "x": 64,
+        "y": 30,
+        "w": 34,
+        "h": 26
+      },
+      {
+        "sprite": "plant",
+        "x": 102,
+        "y": 38,
+        "w": 11,
+        "h": 18
+      },
+      {
+        "sprite": "tv",
+        "x": 112,
+        "y": 26,
+        "w": 21,
+        "h": 30
+      }
+    ],
+    "banyo": [
+      {
+        "sprite": "towels",
+        "x": 8,
+        "y": 30,
+        "w": 47,
+        "h": 26
+      },
+      {
+        "sprite": "sink",
+        "x": 42,
+        "y": 26,
+        "w": 20,
+        "h": 30
+      },
+      {
+        "sprite": "toilet",
+        "x": 66,
+        "y": 26,
+        "w": 22,
+        "h": 30
+      },
+      {
+        "sprite": "bathtub",
+        "x": 90,
+        "y": 26,
+        "w": 41,
+        "h": 30
+      }
+    ],
+    "hol": [
+      {
+        "sprite": "door",
+        "x": 20,
+        "y": 22,
+        "w": 11,
+        "h": 34
+      },
+      {
+        "sprite": "door",
+        "x": 54,
+        "y": 22,
+        "w": 11,
+        "h": 34
+      },
+      {
+        "sprite": "door",
+        "x": 88,
+        "y": 22,
+        "w": 11,
+        "h": 34
+      }
+    ]
+  },
+  "sprites_b64": {
+    "floorlamp": true,
+    "toilet": true,
+    "stove": true,
+    "bathtub": true,
+    "sink": true,
+    "tv": true,
+    "sofa": true,
+    "dresser": true,
+    "lamp": true,
+    "armchair": true,
+    "bookshelf": true,
+    "desk": true,
+    "door": true,
+    "clock": true,
+    "picture": true,
+    "wardrobe": true,
+    "towels": true,
+    "vanity": true,
+    "window": true,
+    "plant": true,
+    "bed": true
+  }
+}

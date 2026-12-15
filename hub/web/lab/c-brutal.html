@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Üç sütun · Sert — DESP</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="components.css">
+<style>
+  :root {
+    --g-bg: #f0ebe0; --g-panel: #fff; --g-chrome: #111;
+    --g-line: #111; --g-fg: #111; --g-mute: #555;
+    --g-accent: #c8ff00; --g-ok: #111; --g-warn: #ff5a1f; --g-bad: #d00;
+    --g-track: #ddd;
+  }
+  body { margin: 0; background: var(--g-bg); color: var(--g-fg); font: 14px/1.35 "IBM Plex Sans", sans-serif; }
+  .shell {
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr) 290px;
+    grid-template-rows: auto 1fr;
+    gap: 10px; max-width: 1120px; margin: 8px auto;
+    min-height: calc(100vh - 50px); padding: 0 8px 12px;
+  }
+  .shell > .g-chrome { grid-column: 1 / -1; background: #111; color: #fff; border: 3px solid #111; }
+  .g-chrome-money { color: var(--g-accent); }
+  .g-chrome-dev[data-on="true"] { color: var(--g-accent); }
+  .g-col { border: 3px solid #111; }
+  .g-tabs { border-bottom: 3px solid #111; }
+  .g-tabs button {
+    font-weight: 700; font-size: 11px; text-transform: uppercase;
+    background: #eee; color: #333; border-right: 3px solid #111;
+  }
+  .g-tabs button.on { background: var(--g-accent); color: #111; box-shadow: none; }
+  .g-sec h3 { font-family: "Archivo Black", sans-serif; color: #111; }
+  .g-meter { border-width: 2px; height: 14px; }
+  .g-meter[data-t="iyi"] i { background: #111; }
+  .g-ring::after { background: #fff; }
+  .g-feed { border-width: 3px; box-shadow: 4px 4px 0 #111; }
+  .sol-foot { border-top: 3px solid #111; }
+  .lab-back { background: #111; }
+  @media (max-width: 900px) { .shell { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="lab-back">
+  <a href="index.html">← Lab</a>
+  <span>Üç sütun · Sert</span>
+  <span class="hint">şimdi · hikâye · insanlar — plan yok</span>
+</div>
+<div class="shell" id="app"></div>
+<script src="sample.js"></script>
+<script src="ui.js"></script>
+<script src="panels.js"></script>
+<script>
+const S = DESP_SAMPLE, U = DESP_UI, P = DESP_PANELS;
+const more = { ekonomi: P.ekonomi, kariyer: P.kariyer, iliski: P.iliski, anilar: P.anilar };
+const right = { sosyal: P.sosyal, yazisma: P.yazisma, dunya: P.dunya };
+
+document.getElementById("app").innerHTML = `
+  ${U.chrome(S)}
+  <aside class="g-col" id="sol">
+    <div class="g-scroll" data-host="sol">${P.simdi(S, U)}</div>
+    <div class="sol-foot">
+      <div class="g-tabs">
+        <button type="button" class="on" data-t="simdi">Şimdi</button>
+        <button type="button" data-t="ekonomi">Ekonomi</button>
+        <button type="button" data-t="kariyer">Kariyer</button>
+        <button type="button" data-t="iliski">İlişkiler</button>
+        <button type="button" data-t="anilar">Anılar</button>
+      </div>
+    </div>
+  </aside>
+  <main class="g-col" id="orta">
+    <div class="g-tabs"><button type="button" class="on">Hikâye</button></div>
+    <div class="g-scroll">${P.hikaye(S, U)}</div>
+  </main>
+  <aside class="g-col" id="sag">
+    <div class="g-tabs">
+      <button type="button" class="on" data-t="sosyal">Sosyal</button>
+      <button type="button" data-t="yazisma">Yazışmalar</button>
+      <button type="button" data-t="dunya">Dünya</button>
+    </div>
+    <div class="g-scroll" data-host="sag">${P.sosyal(S, U)}</div>
+  </aside>
+`;
+
+document.querySelectorAll("#sol [data-t]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#sol [data-t]").forEach((b) => b.classList.remove("on"));
+    btn.classList.add("on");
+    const k = btn.dataset.t;
+    document.querySelector('#sol [data-host]').innerHTML = k === "simdi" ? P.simdi(S, U) : more[k](S, U);
+  });
+});
+document.querySelectorAll("#sag [data-t]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#sag [data-t]").forEach((b) => b.classList.remove("on"));
+    btn.classList.add("on");
+    const k = btn.dataset.t;
+    document.querySelector('#sag [data-host]').innerHTML = right[k](S, U);
+    if (k === "yazisma") wireDm(S);
+  });
+});
+</script>
+</body>
+</html>

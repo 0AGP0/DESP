@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>DESP — referans → 1-bit pipeline</title>
+<style>
+  body{margin:0;padding:24px;background:#0b0b0b;color:#e8e8e8;font-family:system-ui,sans-serif;line-height:1.45}
+  h1{font-size:1.25rem;margin:0 0 8px}
+  h2{font-size:1rem;margin:28px 0 10px;border-bottom:1px solid #333;padding-bottom:6px}
+  p,li{color:#999;font-size:.9rem;max-width:70ch}
+  a{color:#9cf}
+  .row{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0 8px}
+  figure{margin:0;background:#151515;border:1px solid #2a2a2a;border-radius:8px;padding:8px;max-width:100%}
+  figcaption{font-size:.75rem;color:#777;margin-top:6px}
+  img{image-rendering:pixelated;display:block;max-width:100%;height:auto;background:#000}
+  img.big{width:640px;max-width:100%;height:auto}
+  code{font-size:.8rem;color:#bbb}
+  .ok{color:#8c8}
+</style>
+</head>
+<body>
+  <h1>Referans pack → 1-bit OLED pipeline</h1>
+  <p class="ok">Kendi kafadan çizim yok. Gerçek asset pack’ler indirildi, 1-bit’e çevrildi, 128×64’e sığdırıldı.</p>
+  <p>Kaynak ve lisans: <code>CREDITS_ASSETS.md</code></p>
+
+  <h2>0) Desp Evi — oda PNG + agent</h2>
+  <p>AI: <strong style="color:#ddd">Desp</strong>. ChatGPT odaları 128×64 arka plan; karakter ayrı sprite.</p>
+  <p><a href="house_wide.html">house_wide.html</a> · <code>rooms_chatgpt/</code> · Hol = 3 kapı</p>
+  <figure>
+    <img class="big" src="desp_evi_wide_preview.png" alt="Desp Evi"/>
+    <figcaption>Yatak — Hol — Salon · Banyo</figcaption>
+  </figure>
+
+  <h2>1) pH64 furniture — 1-bit grid (CC-BY)</h2>
+  <p>Side-view mobilya sheet’inin tamamı 1-bit. Buradan yatak/masa/sandalye seçip odaya yerleştiririz.</p>
+  <figure>
+    <img src="ph64_furniture_1bit_grid.png" alt="ph64 1bit grid"/>
+    <figcaption>ph64_furniture_1bit_grid.png — seçim tahtası</figcaption>
+  </figure>
+
+  <h2>2) GB Studio Indoor (Pixel Nook) — oda → 128×64</h2>
+  <p>Hazır side-view oda sahneleri; koyu pikseller beyaz mürekkebe. Sol/orta/sağ kırpma.</p>
+  <div class="row">
+    <figure><img class="big" src="gb_pixelnook_1_L_preview.png"/><figcaption>Kitchen L</figcaption></figure>
+    <figure><img class="big" src="gb_pixelnook_1_M_preview.png"/><figcaption>Kitchen M</figcaption></figure>
+    <figure><img class="big" src="gb_pixelnook_2_L_preview.png"/><figcaption>Room 2 L</figcaption></figure>
+    <figure><img class="big" src="gb_pixelnook_3_L_preview.png"/><figcaption>Room 3 L</figcaption></figure>
+  </div>
+
+  <h2>3) Brysia cartoon rooms — 1-bit</h2>
+  <div class="row">
+    <figure><img class="big" src="room_brysia_brysia_room1_preview.png"/><figcaption>Brysia slice</figcaption></figure>
+    <figure><img class="big" src="room_brysia_brysia_room2_preview.png"/><figcaption>Brysia room2</figcaption></figure>
+  </div>
+
+  <h2>4) Dosyalar</h2>
+  <ul>
+    <li><code>refs/</code> — orijinal pack görselleri</li>
+    <li><code>sprites/</code> — kesilmiş aday sprite’lar</li>
+    <li><code>CREDITS_ASSETS.md</code> — lisans</li>
+  </ul>
+
+  <h2>Sıradaki</h2>
+  <ol>
+    <li>GB Studio sahne dili mi, yoksa pH64 grid’den tek tek mobilya mı?</li>
+    <li>Beğendiğin hücreleri / kırpmayı söyle.</li>
+    <li>Firmware’e PROGMEM bitmap olarak bağlarız.</li>
+  </ol>
+</body>
+</html>

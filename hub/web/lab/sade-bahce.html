@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sade · Bahçe — DESP</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="sade-base.css">
+<style>
+  /* YERLEŞİM: bento kutular — mobilde alt alta; masaüstünde 2 sütun mozaik */
+  :root {
+    --font: "Figtree", system-ui, sans-serif;
+    --font-display: "Libre Baskerville", Georgia, serif;
+    --page-bg: #d8e2d4;
+    --bg: #e7eee4;
+    --phone-bg: #f3f6f0;
+    --fg: #1e2a1c;
+    --mute: #667560;
+    --line: #cfd9c8;
+    --card: #fcfdfb;
+    --track: #dde6d7;
+    --ok: #4a7a4e; --warn: #b7791f; --bad: #b04545; --live: #4a7a4e;
+    --money: #2f4a30; --me-bg: #2f4a30; --me-fg: #f3f6f0;
+    --nav: rgba(243,246,240,0.95);
+    --nav-blur: blur(8px);
+    --shell-max: 100%;
+    --atmosphere: radial-gradient(800px 360px at 100% 0%, #d5e4cf, transparent 55%);
+    --atmosphere-op: 1;
+  }
+
+  .top .name { font-family: var(--font); }
+  .doing { font-weight: 400; font-size: 1.35rem; }
+
+  .bento { display: flex; flex-direction: column; gap: 0.75rem; }
+  .tile {
+    background: var(--card);
+    border: 1px solid var(--line);
+    padding: 1.1rem 1.05rem;
+  }
+  .tile-now {
+    border-left: 4px solid var(--ok);
+    min-height: 8rem;
+  }
+  .tile-now .doing { margin: 0.35rem 0; }
+  .tile .block-title { margin-top: 0; }
+
+  @media (max-width: 859px) {
+    .bento { display: flex; flex-direction: column; }
+  }
+
+  @media (min-width: 860px) {
+    .phone {
+      max-width: 1000px;
+      margin: 1.25rem auto 2rem;
+      min-height: calc(100vh - 3.5rem);
+      border: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+    }
+    .top {
+      border-bottom: 1px solid var(--line);
+      padding: 1.25rem 1.75rem;
+    }
+    .view { padding: 1.25rem 1.75rem 1.5rem; }
+    .nav-bottom {
+      position: static;
+      border-top: 1px solid var(--line);
+      max-width: none;
+    }
+    .nav-bottom button { padding: 1rem 0.5rem; font-size: 0.85rem; }
+    .bento {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      grid-template-rows: auto auto;
+      grid-template-areas:
+        "now needs"
+        "events events";
+      gap: 1rem;
+      align-items: stretch;
+    }
+    .tile-now { grid-area: now; padding: 1.75rem 1.5rem; min-height: 220px; display: flex; flex-direction: column; justify-content: center; }
+    .tile-now .doing { font-size: 1.85rem; }
+    .tile-needs { grid-area: needs; }
+    .tile-events { grid-area: events; }
+    .events {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0 1.5rem;
+    }
+    .event { border-bottom-color: var(--line); }
+    .feed { grid-template-columns: repeat(3, 1fr); }
+    .yazisma-layout { min-height: 480px; }
+  }
+</style>
+</head>
+<body>
+<div class="lab-back">
+  <a href="index.html">← Lab</a>
+  <span>Bahçe</span>
+  <span class="hint">mobil: bento yığını · masaüstü: mozaik ızgara</span>
+</div>
+<div class="phone" id="app"></div>
+<script src="sample.js"></script>
+<script src="sade-app.js"></script>
+<script>mountSade(document.getElementById("app"), { layout: "bahce" });</script>
+</body>
+</html>

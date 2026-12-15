@@ -1,0 +1,18 @@
+[Unit]
+Description=DESP Hub (canlı 1× yaşam sunucusu)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/AGP/Projects/DESP
+# Veri kökü ve bütçe (isteğe göre düzenle)
+Environment=DESP_DATA_ROOT=/home/AGP/Projects/DESP/state
+Environment=DESP_BUDGET_LIMIT=400
+# Ürün: token zorunlu (anon API kapalı; izleme ?view= / admin Bearer)
+Environment=DESP_HUB_TOKEN=degistir-uzun-gizli
+ExecStart=/usr/bin/python3 /home/AGP/Projects/DESP/hub/server.py --host 0.0.0.0 --port 8765 --data-root /home/AGP/Projects/DESP/state --budget-limit 400 --poll 30
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

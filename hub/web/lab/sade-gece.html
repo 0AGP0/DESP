@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sade · Gece — DESP</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="sade-base.css">
+<style>
+  /* YERLEŞİM: mobilde alt nav + hero; masaüstünde SOL RAY + sağda hero/halkalar/olaylar */
+  :root {
+    --font: "Outfit", system-ui, sans-serif;
+    --font-display: "Source Serif 4", Georgia, serif;
+    --page-bg: #07080a;
+    --phone-bg: #12151a;
+    --fg: #e8ecf1;
+    --mute: #8b93a0;
+    --line: #262b34;
+    --card: #181c23;
+    --track: #262b34;
+    --ok: #5ec4a0; --warn: #e0a35a; --bad: #e06b6b; --live: #5ec4a0;
+    --money: #b8f0d8; --me-bg: #5ec4a0; --me-fg: #0b0d10;
+    --nav: rgba(18,21,26,.96);
+    --nav-blur: blur(12px);
+    --shell-max: 100%;
+    --atmosphere: radial-gradient(700px 380px at 10% 0%, #1a2830, transparent 55%);
+    --atmosphere-op: 1;
+  }
+
+  .main-col { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .hero {
+    background: linear-gradient(160deg, #1c2832, #14181f 70%);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1.35rem 1.2rem 1.4rem;
+    margin-bottom: 1rem;
+  }
+  .hero .doing { font-size: clamp(1.5rem, 4vw, 2.1rem); font-weight: 500; margin: 0.2rem 0 0.45rem; }
+  .needs-panel { margin-bottom: 0.5rem; }
+  .ana-gece .block-title { margin-top: 0; }
+
+  .nav-side button {
+    display: block; width: 100%; text-align: left;
+    padding: 0.7rem 0.85rem; border: 0; border-left: 3px solid transparent;
+    background: transparent; color: var(--mute); font: inherit; cursor: pointer;
+  }
+  .nav-side button.on {
+    color: #b8f0d8; border-left-color: #5ec4a0; background: #151a22;
+  }
+
+  @media (max-width: 859px) {
+    .side { display: none; }
+    .top-mobile { display: flex; }
+    .nav-bottom { display: grid; }
+    .ana-gece { display: flex; flex-direction: column; }
+  }
+
+  @media (min-width: 860px) {
+    .phone {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      max-width: 1080px;
+      margin: 1rem auto 2rem;
+      min-height: calc(100vh - 3rem);
+      border: 1px solid var(--line);
+    }
+    .side {
+      display: flex; flex-direction: column;
+      border-right: 1px solid var(--line);
+      background: #0e1116;
+      padding: 1.25rem 0.75rem;
+    }
+    .side-brand { padding: 0 0.85rem 1.25rem; border-bottom: 1px solid var(--line); margin-bottom: 0.75rem; }
+    .side-brand .name { font-size: 1.35rem; font-weight: 700; }
+    .side-brand .meta { margin-top: 0.35rem; color: var(--mute); font-size: 0.85rem; }
+    .side-brand .meta b { display: block; color: var(--money); }
+    .nav-side { display: block; border: 0; background: transparent; grid-template-columns: none; }
+    .top-mobile, .nav-bottom { display: none !important; }
+    .view { padding: 1.5rem 1.75rem 2rem; }
+    .ana-gece {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      grid-template-areas:
+        "hero hero"
+        "needs events";
+      gap: 1rem;
+    }
+    .hero { grid-area: hero; padding: 2rem 1.75rem; }
+    .needs-panel {
+      grid-area: needs;
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 1rem;
+    }
+    .rail-events {
+      grid-area: events;
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 1rem;
+      max-height: 420px;
+      overflow: auto;
+    }
+    .feed { grid-template-columns: repeat(3, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="lab-back">
+  <a href="index.html">← Lab</a>
+  <span>Gece</span>
+  <span class="hint">mobil: hero+halka · masaüstü: sol menü rayı + ızgara</span>
+</div>
+<div class="phone" id="app"></div>
+<script src="sample.js"></script>
+<script src="sade-app.js"></script>
+<script>mountSade(document.getElementById("app"), { layout: "gece" });</script>
+</body>
+</html>

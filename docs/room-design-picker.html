@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>DESP — Oda asset / layout seçici</title>
+<style>
+  :root {
+    --bg: #0c0e12;
+    --card: #151a22;
+    --ink: #eef1f5;
+    --muted: #8b93a7;
+    --accent: #7dd3fc;
+    --oled: #b8f26e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "DM Sans", "Segoe UI", system-ui, sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(900px 500px at 10% -20%, #1a2740, transparent),
+      radial-gradient(700px 400px at 90% 0%, #1c2018, transparent),
+      var(--bg);
+    padding: 1.5rem;
+  }
+  h1 { font-size: 1.45rem; margin: 0 0 .4rem; letter-spacing: -.02em; }
+  .lead { color: var(--muted); max-width: 60rem; margin: 0 0 1.4rem; line-height: 1.5; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    gap: 1.1rem;
+  }
+  .card {
+    background: linear-gradient(180deg, #1b2230, var(--card));
+    border: 1px solid #2a3344;
+    border-radius: 16px;
+    padding: 1rem 1rem 1.1rem;
+    transition: border-color .15s, transform .15s;
+  }
+  .card:hover { border-color: #3d4d66; }
+  .card.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .card h2 { margin: 0 0 .2rem; font-size: 1.05rem; }
+  .card .tag {
+    display: inline-block;
+    font-size: .72rem;
+    color: #0b1220;
+    background: var(--accent);
+    border-radius: 999px;
+    padding: .12rem .5rem;
+    font-weight: 700;
+    margin-bottom: .45rem;
+  }
+  .card p { margin: 0 0 .8rem; color: var(--muted); font-size: .88rem; line-height: 1.4; }
+  .screen {
+    display: inline-block;
+    padding: 12px;
+    border-radius: 12px;
+    background: #030403;
+    border: 3px solid #1c2a18;
+    box-shadow: inset 0 0 24px #010201, 0 8px 24px #0008;
+  }
+  canvas {
+    display: block;
+    width: 384px;
+    height: 192px;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    background: #000;
+  }
+  button {
+    margin-top: .85rem;
+    border: 0;
+    border-radius: 999px;
+    padding: .55rem 1.1rem;
+    background: var(--accent);
+    color: #071018;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  #sel {
+    position: sticky; bottom: 0; margin-top: 1.2rem;
+    padding: .95rem 1.1rem; border-radius: 14px;
+    background: #0d121add; border: 1px solid #2a3344;
+    backdrop-filter: blur(8px);
+  }
+  code { color: var(--accent); }
+</style>
+</head>
+<body>
+  <h1>DESP yan-2D oda — yeni asset’ler</h1>
+  <p class="lead">
+    Önceki dikdörtgen mobilyalar çöpe. Bu sayfada her oda <strong>elle çizilmiş 1-bit sprite</strong> ile kuruldu
+    (yatak başlığı, CRT, dolap kapakları, perde, lamba, karakter). Hepsi <strong>yan görünüm</strong>, 128×64 OLED.
+    Layout’lar da farklı. Beğendiğini seç.
+  </p>
+  <div class="grid" id="grid"></div>
+  <div id="sel">Seçim yok — birine “Bunu seç” de.</div>
+
+<script>
+const ON = '#b8f26e';
+const OFF = '#000';
+
+function C(ctx) {
+  return {
+    p(x,y,on=true){ if(x<0||y<0||x>127||y>63)return; ctx.fillStyle=on?ON:OFF; ctx.fillRect(x|0,y|0,1,1); },
+    h(x0,x1,y,on=true){ for(let x=x0;x<=x1;x++) this.p(x,y,on); },
+    v(x,y0,y1,on=true){ for(let y=y0;y<=y1;y++) this.p(x,y,on); },
+    fill(x,y,w,h,on=true){ for(let yy=y;yy<y+h;yy++) for(let xx=x;xx<x+w;xx++) this.p(xx,yy,on); },
+    box(x,y,w,h){ this.h(x,x+w-1,y); this.h(x,x+w-1,y+h-1); this.v(x,y,y+h-1); this.v(x+w-1,y,y+h-1); },
+    clear(){ ctx.fillStyle=OFF; ctx.fillRect(0,0,128,64); },
+  };
+}
+
+/** blit 1-bit pattern rows: string of ' #' */
+function blit(g, x, y, rows) {
+  for (let j=0;j<rows.length;j++) {
+    const row = rows[j];
+    for (let i=0;i<row.length;i++) if (row[i]==='#') g.p(x+i, y+j);
+  }
+}
+
+// ----- SPRITE LIBRARY (side-view) -----
+const SPR = {
+  // 16x14 bed headboard+mattress+legs
+  bed(g, x, fy) {
+    const y = fy - 14;
+    blit(g, x, y, [
+      '....########....',
+      '...##......##...',
+      '...#........#...',
+      '...############.',
+      '..##############',
+      '..##..........##',
+      '..##..######..##',
+      '..##..#....#..##',
+      '..##..######..##',
+      '..##############',
+      '..##..........##',
+      '..##############',
+      '...#..........#.',
+      '...##........##.',
+    ]);
+  },
+  // compact single bed
+  bedSmall(g, x, fy) {
+    const y = fy - 12;
+    blit(g, x, y, [
+      '...########..',
+      '..##......##.',
+      '..##########.',
+      '.############',
+      '.##..####..##',
+      '.##..#..#..##',
+      '.##..####..##',
+      '.############',
+      '.##........##',
+      '.############',
+      '..#........#.',
+      '..##......##.',
+    ]);
+  },
+  desk(g, x, fy, chairLeft=true) {
+    const y = fy - 18;
+    // monitor CRT
+    blit(g, x+5, y, [
+      '.##########.',
+      '#..........#',
+      '#..######..#',
+      '#..#....#..#',
+      '#..#.##.#..#',
+      '#..#....#..#',
+      '#..######..#',
+      '#..........#',
+      '.####..####.',
+      '...##..##...',
+      '..########..',
+    ]);
+    // desk body
+    blit(g, x, y+11, [
+      '####################',
+      '#..................#',
+      '#..####......####..#',
+      '#..#..#......#..#..#',
+      '#..####......####..#',
+      '#..................#',
+      '####################',
+    ]);
+    // chair
+    const cx = chairLeft ? x - 8 : x + 21;
+    blit(g, cx, fy-12, [
+      '.#####.',
+      '#.....#',
+      '#.###.#',
+      '#.#.#.#',
+      '#.###.#',
+      '#.....#',
+      '.##.##.',
+      '.##.##.',
+      '#.#.#.#',
+      '#.....#',
+      '.##.##.',
+      '##...##',
+    ]);
+  },
+  closet(g, x, fy) {
+    const y = fy - 28;
+    blit(g, x, y, [
+      '##############',
+      '#............#',
+      '#.##########.#',
+      '#.#...##...#.#',
+      '#.#...##...#.#',
+      '#.#...##...#.#',
+      '#.#.##.##.#.#.',
+      '#.#...##...#.#',
+      '#.#...##...#.#',
+      '#.#...##...#.#',
+      '#.##########.#',
+      '#............#',
+      '#.##########.#',
+      '#.#...##...#.#',
+      '#.#...##...#.#',
+      '#.#.##.##.#.#.',
+      '#.#...##...#.#',
+      '#.#...##...#.#',
+      '#.##########.#',
+      '#............#',
+      '##############',
+      '##..........##',
+      '#.#........#.#',
+      '#............#',
+      '##############',
+      '.##........##.',
+      '.##........##.',
+      '##############',
+    ]);
+  },
+  door(g, x, fy) {
+    const y = fy - 32;
+    blit(g, x, y, [
+      '.##########.',
+      '#..........#',
+      '#.########.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.########.#',
+      '#..........#',
+      '#.########.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.#....#.#.#',
+      '#.#......#.#',
+      '#.########.#',
+      '#..........#',
+      '#.########.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.########.#',
+      '#..........#',
+      '#.########.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.#......#.#',
+      '#.########.#',
+      '#..........#',
+      '.##########.',
+      '..##....##..',
+      '..##....##..',
+    ]);
+  },
+  window(g, x, y) {
+    blit(g, x, y, [
+      '########################',
+      '#......................#',
+      '#..######......######..#',
+      '#..#....#......#....#..#',
+      '#..#....#......#....#..#',
+      '#..#....#......#....#..#',
+      '#..######......######..#',
+      '#......................#',
+      '#..######......######..#',
+      '#..#....#......#....#..#',
+      '#..#....#......#....#..#',
+      '#..#....#......#....#..#',
+      '#..######......######..#',
+      '#......................#',
+      '########################',
+      '##....................##',
+    ]);
+  },
+  windowCurtain(g, x, y) {
+    blit(g, x, y, [
+      '############################',
+      '##...##..............##...##',
+      '#.#..#.#............#.#..#.#',
+      '#..####..............####..#',
+      '#..#..#...########...#..#..#',
+      '#..#..#...#......#...#..#..#',
+      '#..#..#...#......#...#..#..#',
+      '#..#..#...#......#...#..#..#',
+      '#..#..#...########...#..#..#',
+      '#..#..#..............#..#..#',
+      '#..#..#...########...#..#..#',
+      '#..#..#...#......#...#..#..#',
+      '#..#..#...#......#...#..#..#',
+      '#..####...########...####..#',
+      '##...##..............##...##',
+      '############################',
+    ]);
+  },
+  lamp(g, x, fy) {
+    blit(g, x, fy-16, [
+      '..####..',
+      '.#....#.',
+      '#......#',
+      '.#....#.',
+      '..####..',
+      '...##...',
+      '...##...',
+      '...##...',
+      '...##...',
+      '...##...',
+      '..####..',
+      '.#....#.',
+      '########',
+    ]);
+  },
+  plant(g, x, fy) {
+    blit(g, x, fy-11, [
+      '..#.#...',
+      '.##.##..',
+      '#..#..#.',
+      '.##.##..',
+      '..###...',
+      '...#....',
+      '...#....',
+      '..###...',
+      '.#...#..',
+      '.#####..',
+      '.##.##..',
+    ]);
+  },
+  shelf(g, x, y) {
+    blit(g, x, y, [
+      '######################',
+      '#....................#',
+      '#.##.##.#.#.####.##..#',
+      '#.##.##.#.#.#..#.##..#',
+      '#.##.##.#.#.####.##..#',
+      '#....................#',
+      '######################',
+      '#....................#',
+      '#.####..##..######...#',
+      '#.#.....#.#.#........#',
+      '#.####..##..######...#',
+      '#....................#',
+      '######################',
+    ]);
+  },
+  poster(g, x, y) {
+    blit(g, x, y, [
+      '############',
+      '#..........#',
+      '#..##..##..#',
+      '#.#..##..#.#',
+      '#.#......#.#',
+      '#..#....#..#',
+      '#...####...#',
+      '#..........#',
+      '############',
+    ]);
+  },
+  rug(g, x, fy) {
+    blit(g, x, fy-4, [
+      '.################.',
+      '#................#',
+      '#.##..##..##..##.#',
+      '#................#',
+      '.################.',
+    ]);
+  },
+  // side-view chibi
+  person(g, x, fy, walk=false) {
+    const bob = walk ? 1 : 0;
+    blit(g, x, fy-17+bob, [
+      '..####..',
+      '.#....#.',
+      '#.#..#.#',
+      '#......#',
+      '.#....#.',
+      '..####..',
+      '...##...',
+      '.######.',
+      '#.####.#',
+      '#.####.#',
+      '#.####.#',
+      '.######.',
+      '..#..#..',
+      '..#..#..',
+      '.##..##.',
+    ]);
+  },
+  personSit(g, x, fy) {
+    blit(g, x, fy-14, [
+      '..####..',
+      '.#....#.',
+      '#.#..#.#',
+      '#......#',
+      '.#....#.',
+      '..####..',
+      '.######.',
+      '#.####.#',
+      '#.####.#',
+      '.######.',
+      '##....##',
+      '##....##',
+    ]);
+  },
+};
+
+function roomShell(g, floorY) {
+  g.clear();
+  g.box(0,0,128,64);
+  // floor plank hints
+  g.h(1,126,floorY);
+  for (let x=6; x<124; x+=10) g.p(x, floorY-1);
+}
+
+// ----- ROOMS: different layout + prop mix -----
+
+function drawA(ctx) {
+  const g=C(ctx), fy=55;
+  roomShell(g, fy);
+  SPR.window(g, 48, 5);
+  SPR.door(g, 2, fy);
+  SPR.bed(g, 18, fy);
+  SPR.lamp(g, 36, fy);
+  SPR.desk(g, 72, fy, true);
+  SPR.closet(g, 108, fy);
+  SPR.rug(g, 52, fy);
+  SPR.person(g, 52, fy);
+}
+
+function drawB(ctx) {
+  const g=C(ctx), fy=56;
+  roomShell(g, fy);
+  SPR.windowCurtain(g, 8, 4);
+  SPR.closet(g, 2, fy);
+  SPR.desk(g, 24, fy, false);
+  SPR.plant(g, 56, fy);
+  SPR.bed(g, 68, fy);
+  SPR.door(g, 112, fy);
+  SPR.personSit(g, 42, fy);
+}
+
+function drawC(ctx) {
+  const g=C(ctx), fy=54;
+  roomShell(g, fy);
+  SPR.door(g, 2, fy);
+  SPR.shelf(g, 18, 4);
+  SPR.bedSmall(g, 20, fy);
+  SPR.poster(g, 48, 20);
+  SPR.desk(g, 62, fy, true);
+  SPR.window(g, 98, 4);
+  SPR.plant(g, 90, fy);
+  SPR.person(g, 50, fy, true);
+}
+
+function drawD(ctx) {
+  const g=C(ctx), fy=55;
+  roomShell(g, fy);
+  SPR.window(g, 4, 6);
+  SPR.bedSmall(g, 4, fy);
+  SPR.plant(g, 30, fy);
+  SPR.desk(g, 48, fy, true); // center focus
+  SPR.lamp(g, 80, fy);
+  SPR.closet(g, 96, fy);
+  SPR.door(g, 112, fy);
+  SPR.rug(g, 46, fy);
+  SPR.personSit(g, 40, fy);
+}
+
+function drawE(ctx) {
+  const g=C(ctx), fy=57;
+  roomShell(g, fy);
+  SPR.door(g, 2, fy);
+  SPR.closet(g, 16, fy);
+  SPR.bedSmall(g, 34, fy);
+  SPR.desk(g, 58, fy, true);
+  SPR.windowCurtain(g, 92, 5);
+  SPR.poster(g, 96, 28);
+  SPR.person(g, 48, fy);
+}
+
+function drawF(ctx) {
+  const g=C(ctx), fy=55;
+  roomShell(g, fy);
+  SPR.door(g, 2, fy);
+  SPR.desk(g, 16, fy, false);
+  SPR.window(g, 50, 3);
+  SPR.bed(g, 46, fy); // under window
+  SPR.lamp(g, 84, fy);
+  SPR.closet(g, 108, fy);
+  SPR.rug(g, 50, fy);
+  SPR.person(g, 72, fy);
+}
+
+function drawG(ctx) {
+  const g=C(ctx), fy=56;
+  roomShell(g, fy);
+  SPR.window(g, 36, 4);
+  SPR.door(g, 2, fy);
+  SPR.bedSmall(g, 16, fy);
+  SPR.shelf(g, 48, 5);
+  // wide desk (second monitor feel via desk + lamp)
+  SPR.desk(g, 58, fy, true);
+  SPR.lamp(g, 90, fy);
+  SPR.closet(g, 110, fy);
+  SPR.personSit(g, 50, fy);
+}
+
+function drawH(ctx) {
+  const g=C(ctx), fy=55;
+  roomShell(g, fy);
+  SPR.closet(g, 2, fy);
+  SPR.plant(g, 20, fy);
+  SPR.desk(g, 28, fy, false);
+  SPR.poster(g, 58, 8);
+  SPR.bed(g, 66, fy);
+  SPR.windowCurtain(g, 88, 4);
+  SPR.door(g, 112, fy);
+  SPR.person(g, 50, fy, true);
+}
+
+const designs = [
+  { id:'A', tag:'klasik cozy', title:'A — Kapı sol / yatak sol', desc:'Tanıdık öğrenci odası: CRT masa sağda, dolap köşede, halı + abajur.', draw: drawA },
+  { id:'B', tag:'ayna layout', title:'B — Yatak sağda / perde', desc:'Kapı sağ. Perdeli pencere sol, masa sol, yatak sağ. Oturan karakter.', draw: drawB },
+  { id:'C', tag:'loft', title:'C — Raf + geniş pencere', desc:'Sol cluster (kapı/raf/yatak), orta poster, sağda loft pencere.', draw: drawC },
+  { id:'D', tag:'masa odak', title:'D — Çalışma merkezi', desc:'Masa tam ortada; yatak sola sıkışık; dolap+kapı sağ blok.', draw: drawD },
+  { id:'E', tag:'nefes payı', title:'E — Sol dolu / sağ boş', desc:'Mobilya sola yığılmış; sağda perde + poster ile ferah duvar.', draw: drawE },
+  { id:'F', tag:'yatak kalbi', title:'F — Yatak pencerede', desc:'Yatak ortada pencerenin altında; masa sol, dolap sağ.', draw: drawF },
+  { id:'G', tag:'ofis yatakhane', title:'G — Raf + geniş masa', desc:'Küçük yatak sol, üstte kitaplık, sağ yarı çalışma alanı.', draw: drawG },
+  { id:'H', tag:'ters + poster', title:'H — Ters klasik', desc:'Dolap sol, kapı sağ, yatak sağ-orta, üstte poster.', draw: drawH },
+];
+
+const grid = document.getElementById('grid');
+const sel = document.getElementById('sel');
+designs.forEach(d => {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<span class="tag">${d.tag}</span><h2>${d.title}</h2><p>${d.desc}</p>`;
+  const wrap = document.createElement('div');
+  wrap.className = 'screen';
+  const canvas = document.createElement('canvas');
+  canvas.width = 128; canvas.height = 64;
+  wrap.appendChild(canvas);
+  card.appendChild(wrap);
+  const btn = document.createElement('button');
+  btn.textContent = 'Bunu seç';
+  btn.onclick = () => {
+    document.querySelectorAll('.card').forEach(c => c.classList.remove('chosen'));
+    card.classList.add('chosen');
+    sel.innerHTML = `Seçimin: <strong>${d.id}</strong> — <code>${d.title}</code>. Chate yaz: “<b>${d.id} olsun</b>”.`;
+  };
+  card.appendChild(btn);
+  grid.appendChild(card);
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  d.draw(ctx);
+});
+</script>
+</body>
+</html>

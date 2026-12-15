@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DESP lab — tek sahne, dört saat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh;
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    background: #050506; color: #fafafa;
+    padding: 1.25rem 1.25rem 2.5rem;
+  }
+  a.back { color: #64d2ff; text-decoration: none; font-size: 0.85rem; }
+  h1 { margin: 0.65rem 0 0.35rem; font-size: 1.35rem; letter-spacing: -0.02em; }
+  .lead { margin: 0 0 1.25rem; color: #a1a1aa; font-size: 0.92rem; max-width: 40rem; line-height: 1.5; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1rem; }
+  .tabs button {
+    font: inherit; border: 1px solid #3f3f46; background: #18181b;
+    color: #a1a1aa; padding: 0.45rem 0.85rem; border-radius: 999px;
+    cursor: pointer; font-weight: 600; font-size: 0.85rem;
+  }
+  .tabs button.on { color: #0b0d12; background: #64d2ff; border-color: transparent; }
+
+  .stage {
+    position: relative;
+    height: min(68vh, 520px); min-height: 340px;
+    border-radius: 20px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.12);
+    max-width: 960px; background: #0a0c10;
+  }
+  .sky-art {
+    position: absolute; inset: -2%;
+    background: url("saat-sahne.jpg") center / cover no-repeat;
+    transition: filter 1s ease;
+  }
+  .sky-grade {
+    position: absolute; inset: 0;
+    transition: background 1s ease, opacity 1s ease;
+  }
+  .caption {
+    position: absolute; z-index: 2; left: 1.1rem; bottom: 1.1rem;
+    padding: 0.8rem 1rem; border-radius: 14px;
+    background: rgba(18,22,30,0.62); backdrop-filter: blur(14px);
+    border: 1px solid rgba(255,255,255,0.14); max-width: 18rem;
+  }
+  .caption strong { display: block; font-size: 1.05rem; margin-bottom: 0.2rem; }
+  .caption span { font-size: 0.82rem; color: #a1a1aa; line-height: 1.35; }
+
+  .stage[data-period="ogle"] .sky-art,
+  .mini[data-period="ogle"] .sky-art { filter: saturate(1.05) brightness(1.02); }
+  .stage[data-period="ogle"] .sky-grade,
+  .mini[data-period="ogle"] .sky-grade { background: transparent; }
+
+  .stage[data-period="sabah"] .sky-art,
+  .mini[data-period="sabah"] .sky-art {
+    filter: saturate(1.15) brightness(1.05) sepia(0.25) hue-rotate(-8deg);
+  }
+  .stage[data-period="sabah"] .sky-grade,
+  .mini[data-period="sabah"] .sky-grade {
+    background:
+      linear-gradient(180deg, rgba(255, 186, 120, 0.35), transparent 45%),
+      linear-gradient(0deg, rgba(240, 160, 90, 0.25), transparent 40%);
+    mix-blend-mode: soft-light;
+  }
+
+  .stage[data-period="aksam"] .sky-art,
+  .mini[data-period="aksam"] .sky-art {
+    filter: saturate(1.2) brightness(0.92) sepia(0.2) hue-rotate(-18deg);
+  }
+  .stage[data-period="aksam"] .sky-grade,
+  .mini[data-period="aksam"] .sky-grade {
+    background:
+      linear-gradient(180deg, rgba(80, 40, 90, 0.45), transparent 50%),
+      linear-gradient(0deg, rgba(255, 120, 80, 0.4), rgba(200, 60, 100, 0.2) 50%, transparent);
+    mix-blend-mode: soft-light;
+  }
+
+  .stage[data-period="gece"] .sky-art,
+  .mini[data-period="gece"] .sky-art {
+    filter: saturate(0.75) brightness(0.45) contrast(1.1) hue-rotate(200deg);
+  }
+  .stage[data-period="gece"] .sky-grade,
+  .mini[data-period="gece"] .sky-grade {
+    background:
+      linear-gradient(180deg, rgba(20, 30, 80, 0.55), transparent 55%),
+      radial-gradient(ellipse 40% 30% at 70% 20%, rgba(180, 200, 255, 0.15), transparent);
+    mix-blend-mode: multiply;
+    opacity: 0.85;
+  }
+
+  .grid4 {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.75rem;
+    max-width: 960px;
+    margin-top: 1.5rem;
+  }
+  @media (min-width: 800px) {
+    .grid4 { grid-template-columns: repeat(4, 1fr); }
+  }
+  .mini {
+    position: relative; aspect-ratio: 4/3; border-radius: 12px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .mini .sky-art, .mini .sky-grade { position: absolute; inset: 0; }
+  .mini .sky-art { background: url("saat-sahne.jpg") center / cover no-repeat; inset: 0; }
+  .mini label {
+    position: absolute; left: 0.5rem; bottom: 0.5rem; z-index: 2;
+    font-size: 0.72rem; font-weight: 700;
+    padding: 0.25rem 0.45rem; border-radius: 6px;
+    background: rgba(0,0,0,0.55);
+  }
+  .note { margin-top: 1.1rem; color: #71717a; font-size: 0.85rem; }
+  .note a { color: #64d2ff; }
+</style>
+</head>
+<body>
+  <a class="back" href="index.html">← lab</a>
+  <h1>Tek sahne · dört saat hali</h1>
+  <p class="lead">
+    Aynı balkon görseli. Sabah / öğle / akşam / gece yalnız renk ve ışıkla değişiyor — dört ayrı çizim değil.
+  </p>
+
+  <div class="tabs" id="tabs">
+    <button type="button" data-period="sabah">Sabah</button>
+    <button type="button" data-period="ogle" class="on">Öğle</button>
+    <button type="button" data-period="aksam">Akşam</button>
+    <button type="button" data-period="gece">Gece</button>
+  </div>
+
+  <div class="stage" id="stage" data-period="ogle">
+    <div class="sky-art"></div>
+    <div class="sky-grade"></div>
+    <div class="caption" id="caption">
+      <strong>Öğle</strong>
+      <span>Görselin kendi hali — nötr gündüz.</span>
+    </div>
+  </div>
+
+  <div class="grid4" aria-label="Dört hali yan yana">
+    <div class="mini" data-period="sabah">
+      <div class="sky-art"></div><div class="sky-grade"></div><label>Sabah</label>
+    </div>
+    <div class="mini" data-period="ogle">
+      <div class="sky-art"></div><div class="sky-grade"></div><label>Öğle</label>
+    </div>
+    <div class="mini" data-period="aksam">
+      <div class="sky-art"></div><div class="sky-grade"></div><label>Akşam</label>
+    </div>
+    <div class="mini" data-period="gece">
+      <div class="sky-art"></div><div class="sky-grade"></div><label>Gece</label>
+    </div>
+  </div>
+
+  <p class="note">Canlıda da bu: <a href="canli.html">canli.html</a> — lab çubuğundan dilim seç.</p>
+
+  <script>
+    const copy = {
+      sabah: ["Sabah", "Sıcak kehribar ışık — aynı sahne."],
+      ogle: ["Öğle", "Görselin kendi hali — nötr gündüz."],
+      aksam: ["Akşam", "Gül / turuncu batış — aynı sahne."],
+      gece: ["Gece", "Koyu mavi — aynı sahne."],
+    };
+    const stage = document.getElementById("stage");
+    const caption = document.getElementById("caption");
+    document.getElementById("tabs").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-period]");
+      if (!btn) return;
+      const p = btn.getAttribute("data-period");
+      stage.setAttribute("data-period", p);
+      document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b === btn));
+      const [t, d] = copy[p];
+      caption.innerHTML = `<strong>${t}</strong><span>${d}</span>`;
+    });
+  </script>
+</body>
+</html>

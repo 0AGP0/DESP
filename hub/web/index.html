@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>DESP · Giriş</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Syne:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/web/auth.css?v=20261213v">
+</head>
+<body class="auth">
+  <div class="auth-shell">
+    <main class="auth-main">
+      <header class="auth-brand"><span>DESP</span></header>
+      <section class="auth-card" aria-labelledby="login-title">
+        <div class="auth-intro">
+          <h1 id="login-title">Giriş</h1>
+          <p>Kartındaki kullanıcı adı ve PIN ile Desp’ini aç.</p>
+        </div>
+        <form id="f" class="auth-form" autocomplete="username" novalidate>
+          <label class="auth-field">
+            <span>Kullanıcı adı</span>
+            <input id="user" name="user" type="text" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ör. u01">
+          </label>
+          <label class="auth-field">
+            <span>PIN</span>
+            <input id="pin" name="pin" type="password" required inputmode="numeric" pattern="[0-9]*" maxlength="4" enterkeyhint="go" autocomplete="current-password" placeholder="4 haneli" class="auth-pin">
+          </label>
+          <div class="auth-err" role="alert" aria-live="polite"><span id="err"></span></div>
+          <button type="submit" id="go" class="auth-cta">Giriş yap</button>
+        </form>
+      </section>
+      <p class="auth-hint">Cihazda önce ev Wi‑Fi’sini ve aynı PIN’i SoftAP’tan kaydet.</p>
+    </main>
+  </div>
+<script>
+(async function () {
+  const f = document.getElementById("f");
+  const err = document.getElementById("err");
+  const go = document.getElementById("go");
+  const u = document.getElementById("user");
+  const p = document.getElementById("pin");
+  try {
+    const mine = localStorage.getItem("desp_viewer_token");
+    if (mine && !new URLSearchParams(location.search).get("relogin")) {
+      location.replace("/web/app.html?view=" + encodeURIComponent(mine));
+      return;
+    }
+  } catch (_) {}
+  u.focus();
+  p.addEventListener("input", function () {
+    this.value = this.value.replace(/[^0-9]/g, "").slice(0, 4);
+    if (err.textContent) err.textContent = "";
+  });
+  u.addEventListener("input", function () {
+    if (err.textContent) err.textContent = "";
+  });
+  f.addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    const user = u.value.trim();
+    const pin = p.value.trim();
+    if (!user || !/^\d{4}$/.test(pin)) {
+      err.textContent = "Kullanıcı veya PIN hatalı.";
+      return;
+    }
+    go.disabled = true;
+    err.textContent = "";
+    try {
+      const res = await fetch("/api/portal/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: user, pin: pin }),
+      });
+      const body = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        err.textContent = body.message || "Kullanıcı veya PIN hatalı.";
+        go.disabled = false;
+        return;
+      }
+      if (body.status === "active" && body.viewer_token) {
+        try { localStorage.setItem("desp_viewer_token", body.viewer_token); } catch (_) {}
+        location.replace(body.view_path || ("/web/app.html?view=" + encodeURIComponent(body.viewer_token)));
+        return;
+      }
+      if (body.status === "pending_name" && body.claim_path) {
+        location.replace(body.claim_path);
+        return;
+      }
+      err.textContent = "Beklenmeyen yanıt.";
+      go.disabled = false;
+    } catch (e) {
+      err.textContent = "Şu an sessiz; biraz sonra dene.";
+      go.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>

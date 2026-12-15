@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Profil · Izgara — DESP</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="components.css">
+<style>
+  :root {
+    --g-bg: #e8e8e4; --g-panel: #fff; --g-chrome: #fff;
+    --g-line: #111; --g-fg: #111; --g-mute: #555;
+    --g-accent: #e10600; --g-ok: #111; --g-warn: #c45c00; --g-bad: #e10600;
+    --g-track: #e5e5e5;
+  }
+  body { margin: 0; background: var(--g-bg); color: var(--g-fg); font: 14px/1.35 Barlow, sans-serif; }
+  .wrap {
+    max-width: 880px; margin: 0 auto;
+    border-left: 1px solid #111; border-right: 1px solid #111;
+    background: #fff; min-height: calc(100vh - 34px);
+    display: flex; flex-direction: column;
+  }
+  .mast {
+    display: grid; grid-template-columns: 1fr auto;
+    padding: 1rem 1.1rem 0.7rem; border-bottom: 4px solid #111;
+  }
+  .mast h1 {
+    margin: 0; font-family: "Barlow Condensed", sans-serif;
+    font-size: 2.2rem; line-height: 0.95; text-transform: uppercase; letter-spacing: -0.02em;
+  }
+  .mast h1 em { font-style: normal; color: var(--g-accent); }
+  .mast .meta {
+    text-align: right; font-family: "Barlow Condensed", sans-serif;
+    font-weight: 600; font-size: 1.1rem; line-height: 1.2;
+  }
+  .strap {
+    display: flex; flex-wrap: wrap; gap: 0.5rem 1.2rem;
+    padding: 0.45rem 1.1rem; border-bottom: 1px solid #111;
+    font-family: "Barlow Condensed", sans-serif; font-weight: 600; font-size: 0.95rem;
+    text-transform: uppercase;
+  }
+  .strap .now { color: var(--g-accent); }
+  .g-tabs { border-bottom: 2px solid #111; flex-shrink: 0; }
+  .g-tabs button {
+    font-family: "Barlow Condensed", sans-serif; font-size: 13px;
+    text-transform: uppercase; letter-spacing: 0.05em; color: #666;
+  }
+  .g-tabs button.on { color: #111; box-shadow: inset 0 -3px 0 var(--g-accent); }
+  .g-tabs button.dim { color: #999; }
+  .g-sec h3 {
+    font-family: "Barlow Condensed", sans-serif; font-size: 1.05rem; color: #111;
+  }
+  .g-sec h3::before {
+    content: ""; display: inline-block; width: 0.5rem; height: 0.5rem;
+    background: var(--g-accent); margin-right: 0.35rem; vertical-align: middle;
+  }
+  .g-meter[data-t="iyi"] i { background: #111; }
+  .g-ring::after { background: #fff; }
+  .g-ring[data-t="iyi"] { background: conic-gradient(#111 var(--deg), #e5e5e5 0); }
+  .body { flex: 1; overflow: auto; padding: 0.9rem 1.1rem 1.5rem; }
+  .g-chrome { display: none; }
+  .lab-back { background: #111; }
+</style>
+</head>
+<body>
+<div class="lab-back">
+  <a href="index.html">← Lab</a>
+  <span>Profil · Izgara</span>
+  <span class="hint">5 birincil + daha fazla — plan yok</span>
+</div>
+<div class="wrap" id="app"></div>
+<script src="sample.js"></script>
+<script src="ui.js"></script>
+<script src="panels.js"></script>
+<script>
+const S = DESP_SAMPLE, U = DESP_UI, P = DESP_PANELS;
+const pages = {
+  simdi: P.simdi, hikaye: P.hikaye, yazisma: P.yazisma, sosyal: P.sosyal, dunya: P.dunya,
+  ekonomi: P.ekonomi, kariyer: P.kariyer, iliski: P.iliski, anilar: P.anilar,
+};
+const primary = [
+  ["simdi", "Şimdi"], ["hikaye", "Hikâye"], ["yazisma", "Yazışmalar"], ["sosyal", "Sosyal"], ["dunya", "Dünya"],
+];
+const secondary = [
+  ["ekonomi", "Ekonomi"], ["kariyer", "Kariyer"], ["iliski", "İlişkiler"], ["anilar", "Anılar"],
+];
+
+document.getElementById("app").innerHTML = `
+  <header class="mast">
+    <h1>${S.name} <em>/ takip</em></h1>
+    <div class="meta">${U.para(S.money)}<br>${S.gameClock}</div>
+  </header>
+  <div class="strap">
+    <span class="now">Şimdi · ${S.room}</span>
+    <span>${S.doing}</span>
+  </div>
+  <nav class="g-tabs" id="tabs">
+    ${primary.map(([id, lab], i) => `<button type="button" class="${i === 0 ? "on" : ""}" data-t="${id}">${lab}</button>`).join("")}
+    ${secondary.map(([id, lab]) => `<button type="button" class="dim" data-t="${id}">${lab}</button>`).join("")}
+  </nav>
+  <div class="body" id="panel">${P.simdi(S, U)}</div>
+`;
+
+document.querySelectorAll("#tabs button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#tabs button").forEach((b) => b.classList.remove("on"));
+    btn.classList.add("on");
+    const key = btn.dataset.t;
+    document.getElementById("panel").innerHTML = pages[key](S, U);
+    if (key === "yazisma") wireDm(S);
+  });
+});
+</script>
+</body>
+</html>

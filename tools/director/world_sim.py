@@ -39,6 +39,7 @@ import age_model as agem  # noqa: E402
 import budget as bg  # noqa: E402
 import calendar_model as calm  # noqa: E402
 import career_model as crm  # noqa: E402
+import content_tone as ct  # noqa: E402
 import econ_model as ecom  # noqa: E402
 import goal_model as glm  # noqa: E402
 import media_model as medm  # noqa: E402
@@ -84,6 +85,8 @@ NEED_ALERT_LABELS = (
 MEAL_INTENTS = frozenset({"meal", "kahvalti", "oglen_yemegi", "aksam_yemegi"})
 MEAL_ATOMS = frozenset({"ye_masa", "atistir"})
 HARD_INTERRUPT_MIN = 12
+# Uykuda mesane: uyanık hard'dan biraz daha uzun sıkışma → gece tuvalet / nadir kaza
+SLEEP_BLADDER_RESOLVE_MIN = 18
 INTEGRATE_CHUNK_MAX = 360  # tek seferde üst sınır; üstü parçalanır (sessiz atma yok)
 
 # Evcil hayvan kataloğu — L7 pet_model (ömür/aşama/uyum)
@@ -236,17 +239,21 @@ veya
 {"order": {"shop": "özgün mağaza adı", "item": "ürün adı", "price": 650, "reason": "kısa neden"}}
 """
 
-CRISIS_SYSTEM = """Sen bir DESP yaşam simülasyonundaki sanal karaktersin.
-Uzun süredir ağır bir ruhsal ve/veya ekonomik kriz içindesin.
+CRISIS_SYSTEM = (
+    "Sen bir DESP yaşam simülasyonundaki sanal karaktersin.\n"
+    "Uzun süredir ağır bir ruhsal ve/veya ekonomik kriz içindesin.\n"
+    + ct.TONE
+    + """
 Simülasyon kuralı gereği önünde iki soyut seçenek var:
 1. "struggle": Devam et, yardım/iş/toparlanma yolu ara.
 2. "end_life": Simülasyondaki yaşamını kalıcı olarak sonlandır (yöntem veya detay yazma; yalnızca soyut karar).
 
 Kişiliğine, direncine, borç/maddi durumuna, sosyal bağlarına ve son anılarına göre gerçekten ne karar vereceğini seç.
-Yöntem, fiziksel betimleme veya dramatik sahne yazma; yalnızca kısa, soyut bir gerekçe yaz.
+Yöntem, fiziksel betimleme, araç, yer veya dramatik sahne YAZMA; yalnızca kısa, soyut bir gerekçe yaz.
 Yalnızca JSON döndür:
 {"decision": "struggle" | "end_life", "reason": "en fazla 120 karakter soyut gerekçe"}
 """
+)
 
 
 def depression_stage(score: float) -> str:
@@ -890,13 +897,98 @@ class WorldState:
             return False
         return minute < 450 or minute >= 1380
 
+    @staticmethod
+    def sleep_bladder_probs(ag: dict, bladder: float) -> tuple[float, float]:
+        """(p_accident, p_night_toilet) — kişi (id) + yaş/sağlık/hastalık/uyku borcu.
+
+        Kaza düşük tavanlı; gece tuvalet çoğu sıkışık gecede baskın.
+        """
+        aid = str(ag.get("agent_id") or ag.get("id") or "x")
+        # Kişisel mesane kontrolü (sabit, kişiden kişiye): ~0.45–0.88
+        control = 0.45 + _rng_for(f"{aid}|bladder_control").random() * 0.43
+        age = int(ag.get("age") or 30)
+        illness = float(ag.get("illness") or 0)
+        health = float(ag.get("health") or 70)
+        debt = int(ag.get("sleep_debt_min") or 0)
+        urgency = _clamp((25.0 - float(bladder)) / 25.0, 0.0, 1.0)
+
+        p_acc = 0.012
+        p_acc += 0.035 if age >= 65 else (0.02 if age >= 55 else 0.0)
+        p_acc += 0.05 * min(1.0, illness / 80.0)
+        p_acc += 0.04 * _clamp((45.0 - health) / 45.0, 0.0, 1.0)
+        p_acc += 0.03 * min(1.0, debt / 700.0)
+        p_acc += 0.05 * urgency
+        p_acc *= 1.25 - control  # düşük kontrol → daha riskli
+        p_acc = _clamp(p_acc, 0.004, 0.16)
+
+        p_toilet = 0.28 + 0.40 * urgency
+        p_toilet += 0.14 if age >= 50 else (0.08 if age >= 40 else 0.0)
+        p_toilet += 0.10 * min(1.0, illness / 70.0)
+        p_toilet += 0.08 * control
+        p_toilet += 0.06 * min(1.0, debt / 500.0)  # uykusuz → uyanma da artar
+        p_toilet = _clamp(p_toilet, 0.18, 0.90)
+        return float(p_acc), float(p_toilet)
+
+    def _roll_sleep_bladder_outcome(
+        self, ag: dict, bladder: float, *, rng: random.Random | None = None
+    ) -> str:
+        """hold | night_toilet | accident — deterministik seed (test rng enjekte edebilir)."""
+        p_acc, p_toilet = self.sleep_bladder_probs(ag, bladder)
+        if rng is None:
+            since = ag.get("bladder_hard_since_abs") or 0
+            aid = str(ag.get("agent_id") or "x")
+            rng = _rng_for(f"{aid}|sleep_bladder|{since}")
+        r = rng.random()
+        if r < p_acc:
+            return "accident"
+        if r < p_acc + p_toilet * (1.0 - p_acc):
+            return "night_toilet"
+        return "hold"
+
+    def _apply_bladder_relief_awake(self, ag: dict, n: dict, bladder: float) -> None:
+        n["bladder"] = float(_clamp(bladder + 55, 0, 100))
+        n["hygiene"] = float(_clamp(float(n.get("hygiene", 50)) + 12, 0, 100))
+        ag["bladder_hard_relieved"] = True
+
+    def _apply_bladder_night_toilet(
+        self, ag: dict, n: dict, bladder: float, day: str, minute: int
+    ) -> None:
+        self._apply_bladder_relief_awake(ag, n, bladder)
+        n["energy"] = float(_clamp(float(n.get("energy", 50)) - 4, 0, 100))
+        self.add_thought(ag, "bladder_night", "gece tuvalete kalktı", -2, days=1)
+        self._push_rich(
+            ag, "bakim", "Gece tuvalete kalktı",
+            lines=["Sıkışınca uyandı, banyoya gitti."],
+            room="Banyo",
+            minute=minute,
+            ref="bladder_night_toilet",
+        )
+
+    def _apply_bladder_sleep_accident(
+        self, ag: dict, n: dict, bladder: float, day: str, minute: int
+    ) -> None:
+        n["bladder"] = float(_clamp(bladder + 55, 0, 100))
+        n["hygiene"] = float(_clamp(float(n.get("hygiene", 50)) - 30, 0, 100))
+        ag["mood"] = int(_clamp(int(ag.get("mood", 70)) - 10, 0, 100))
+        ag["bladder_hard_relieved"] = True
+        self.add_thought(ag, "bladder_accident", "uykuda altına kaçırdı", -12, days=2)
+        self._push_rich(
+            ag, "bakim", "Uykuda mesane kaçtı",
+            lines=["Gece yetişemedi; çarşaf/hijyen bozuldu."],
+            room=ag.get("current_room") or "Yatak",
+            minute=minute,
+            ref="bladder_sleep_accident",
+        )
+
     def apply_body_interrupt_relief(
-        self, agent_id: str, day: str, minute: int, agenda: dict | None = None
+        self, agent_id: str, day: str, minute: int, agenda: dict | None = None,
+        *, sleep_bladder_rng: random.Random | None = None,
     ) -> list[str]:
         """K12: beden interrupt SSOT. Cihaz animasyon; ihtiyaç hub'da düzelir.
 
         bladder/hunger eşiği → absolute dakika sayacı (gün değişince sıfırlanmaz).
-        Relief yalnız uyanıkken; uykuda timer işler ama ihtiyaç basılmaz.
+        Uyanık: süre dolunca tuvalet/yemek relief.
+        Uykuda mesane: süre dolunca kişi×sağlık zar — gece tuvalet (sık) / kaza (nadir) / tut (sabaha).
         """
         ag = self.get_agent(agent_id)
         if not ag.get("alive"):
@@ -919,21 +1011,42 @@ class WorldState:
                     since_abs = _abs_min(str(old_d), int(old_m))
                 ag["bladder_hard_since_abs"] = int(since_abs if since_abs is not None else now_abs)
                 since_abs = ag["bladder_hard_since_abs"]
+            elapsed = int(now_abs) - int(since_abs)
             if (
                 not asleep
-                and int(now_abs) - int(since_abs) >= HARD_INTERRUPT_MIN
+                and elapsed >= HARD_INTERRUPT_MIN
                 and not ag.get("bladder_hard_relieved")
             ):
-                n["bladder"] = float(_clamp(bladder + 55, 0, 100))
-                n["hygiene"] = float(_clamp(float(n.get("hygiene", 50)) + 12, 0, 100))
-                ag["bladder_hard_relieved"] = True
+                self._apply_bladder_relief_awake(ag, n, bladder)
                 applied.append("bladder_hard_relief")
+            elif (
+                asleep
+                and elapsed >= SLEEP_BLADDER_RESOLVE_MIN
+                and not ag.get("bladder_hard_relieved")
+                and not ag.get("bladder_sleep_hold")
+                and not ag.get("bladder_sleep_resolved")
+            ):
+                outcome = self._roll_sleep_bladder_outcome(
+                    ag, bladder, rng=sleep_bladder_rng
+                )
+                ag["bladder_sleep_resolved"] = True
+                if outcome == "night_toilet":
+                    self._apply_bladder_night_toilet(ag, n, bladder, day, minute)
+                    applied.append("bladder_night_toilet")
+                elif outcome == "accident":
+                    self._apply_bladder_sleep_accident(ag, n, bladder, day, minute)
+                    applied.append("bladder_sleep_accident")
+                else:
+                    ag["bladder_sleep_hold"] = True
+                    applied.append("bladder_sleep_hold")
         else:
             if bladder > 40:
                 ag.pop("bladder_hard_since_abs", None)
                 ag.pop("bladder_hard_since_min", None)
                 ag.pop("bladder_hard_since_day", None)
                 ag.pop("bladder_hard_relieved", None)
+                ag.pop("bladder_sleep_resolved", None)
+                ag.pop("bladder_sleep_hold", None)
 
         if hunger <= 22:
             since_abs = ag.get("hunger_hard_since_abs")
@@ -1620,7 +1733,8 @@ class WorldState:
         return acked
 
     def body_events_for(
-        self, agent_id: str, day: str, minute: int, agenda: dict | None = None
+        self, agent_id: str, day: str, minute: int, agenda: dict | None = None,
+        *, sleep_bladder_rng: random.Random | None = None,
     ) -> list[dict]:
         """M5: hub'ın cihaza göndereceği beden/olay sinyalleri.
 
@@ -1631,13 +1745,18 @@ class WorldState:
         if not ag.get("alive"):
             return []
         self.advance_orders_to_door(agent_id, day, minute)
-        self.apply_body_interrupt_relief(agent_id, day, minute, agenda=agenda)
+        applied = self.apply_body_interrupt_relief(
+            agent_id, day, minute, agenda=agenda, sleep_bladder_rng=sleep_bladder_rng,
+        )
         evs: list[dict] = []
         away = (ag.get("presence") or "home") == "away"
         n = ag.get("needs") or {}
         # Hub ölçeği: yüksek=iyi. Relief sonrası eşik üstündeyse sinyal kesilir.
+        # Gece tuvalet: OLED banyo interrupt (aynı bladder_hard kanalı).
         if not away:
-            if float(n.get("bladder", 80)) <= 25 and not ag.get("bladder_hard_relieved"):
+            if "bladder_night_toilet" in applied or (
+                float(n.get("bladder", 80)) <= 25 and not ag.get("bladder_hard_relieved")
+            ):
                 evs.append({"kind": "bladder_hard", "day": day, "minute": minute})
             if float(n.get("hunger", 80)) <= 22 and not ag.get("hunger_hard_relieved"):
                 evs.append({"kind": "hunger_hard", "day": day, "minute": minute})
@@ -2668,12 +2787,15 @@ class WorldState:
             return {"status": "pending", "reason": f"llm_failed:{type(exc).__name__}", "decision": None}
 
         decision = str(obj.get("decision", "")).strip().lower()
-        reason = str(obj.get("reason", "")).strip()[:120]
+        reason = ct.sanitize_crisis_reason(obj.get("reason"))
         if decision not in ("struggle", "end_life"):
             return {"status": "invalid_response", "decision": None}
 
         if decision == "end_life":
-            self._trigger_death(ag, day, cause="crisis_decision", note=reason or "zorlu bir dönemin ardından aramızdan ayrıldı")
+            self._trigger_death(
+                ag, day, cause="crisis_decision",
+                note=reason or "zorlu bir dönemin ardından aramızdan ayrıldı",
+            )
             return {"status": "decided", "decision": "end_life", "reason": reason, "death_room": ag["death_room"]}
 
         # struggle: toparlanma iradesi

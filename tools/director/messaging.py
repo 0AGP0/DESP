@@ -30,6 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import budget as bg  # noqa: E402
+import content_tone as ct  # noqa: E402
 import media_resolve as mr  # noqa: E402
 import personality as pers  # noqa: E402
 import run_director as rd  # noqa: E402
@@ -57,8 +58,11 @@ import out_places as outp  # noqa: E402 — away / out_* DM kesimi
 WORK_INTENTS = set(_agm.WORK_INTENTS)
 VALID_TONES = {"warm", "neutral", "cold", "hurt"}
 
-SESSION_SYSTEM = """Sen bir DESP agent'ısın. Şu an oyun saatinde telefonunu ya da bilgisayarını açtın (oturum).
-Online mesajlaşabilirsin. Yazmak ZORUNLU değil; istemezsen boş actions döndür.
+SESSION_SYSTEM = (
+    "Sen bir DESP agent'ısın. Şu an oyun saatinde telefonunu ya da bilgisayarını açtın (oturum).\n"
+    "Online mesajlaşabilirsin. Yazmak ZORUNLU değil; istemezsen boş actions döndür.\n"
+    + ct.TONE
+    + """
 
 Kurallar (ihlal = reddedilir):
 - Yalnızca internet üzerinden mesaj. Fiziki buluşma, mekan, kahve, dışarı çıkma, yüz yüze görüşme YASAK.
@@ -83,6 +87,7 @@ Kurallar (ihlal = reddedilir):
 Çıktı:
 {"channel":"phone"|"pc","actions":[{"type":"reply"|"new","to":"<agent_id>","text":"...","tone":"warm|neutral|cold|hurt","close_thread":false,"open_loop_add":null,"open_loop_close":null,"image_query":null}]}
 """
+)
 
 
 def pair_key(a: str, b: str) -> str:
@@ -520,6 +525,9 @@ def validate_actions(
         m = vs.IRL_DENY.search(text)
         if m:
             errs.append(f"actions[{i}]:irl_denied:{m.group(0)}")
+            continue
+        if ct.refuses_minor_romantic(text):
+            errs.append(f"actions[{i}]:minor_romantic_denied")
             continue
         if social is not None:
             rep = social.check_repetition(text, is_opening=(typ == "new"))
@@ -964,6 +972,10 @@ class SessionEngine:
             me_row = self.by_id.get(agent_id) or {}
             tone = pers.adjust_dm_tone(a["tone"], me_row.get("traits"))
             a["tone"] = tone
+            pair_before = self.social.get_pair(agent_id, to_id)
+            had_open_conflict = bool(
+                pair_before.get("conflict") and not pair_before["conflict"].get("resolved_day")
+            )
             self.social.apply_tone(agent_id, to_id, tone, day=self.day)
             # Değer çelişkisi / uyumu → dünya thought (varsa)
             if self.world is not None and tone in ("hurt", "warm"):
@@ -975,6 +987,38 @@ class SessionEngine:
                         wag.get("values"), f"dm_{tone}"
                     ):
                         self.world.add_thought(wag, tid, label, delta, days=2)
+                except Exception:
+                    pass
+            # Sosyal → yaşam: hurt/cold mood + thought; yeni çatışma ekstra baskı
+            if self.world is not None and tone in ("hurt", "cold"):
+                try:
+                    wag = self.world.get_agent(agent_id)
+                    peer = self._peer_display_name(to_id)
+                    mood_delta = -4 if tone == "hurt" else -2
+                    wag["mood"] = max(0, min(100, int(wag.get("mood", 70)) + mood_delta))
+                    self.world.add_thought(
+                        wag,
+                        f"dm_{tone}_{to_id}",
+                        (
+                            f"{peer} ile kırıcı konuşma"
+                            if tone == "hurt"
+                            else f"{peer} ile soğuk mesaj"
+                        ),
+                        mood_delta,
+                        days=2,
+                    )
+                    pair_after = self.social.get_pair(agent_id, to_id)
+                    conf = pair_after.get("conflict") or {}
+                    now_open = bool(conf and not conf.get("resolved_day"))
+                    if now_open and not had_open_conflict:
+                        wag["mood"] = max(0, min(100, int(wag.get("mood", 70)) - 3))
+                        self.world.add_thought(
+                            wag,
+                            f"conflict_{to_id}",
+                            f"{peer} ile açık çatışma",
+                            -6,
+                            days=3,
+                        )
                 except Exception:
                     pass
             if a["open_loop_add"]:

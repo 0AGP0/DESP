@@ -24,13 +24,18 @@ FEED_RESERVE = 80
 MAX_POST_LLM_DAY = 7
 MAX_COMMENT_BATCH_DAY = 7
 MAX_POST_PER_AGENT = 2
-POST_SYSTEM = """Sen bir Desp karakterisin; telefonundan sosyal medyaya hayatından kısa, gerçek bir paylaşım yazıyorsun.
+import content_tone as ct  # noqa: E402
+
+POST_SYSTEM = (
+    "Sen bir Desp karakterisin; telefonundan sosyal medyaya hayatından kısa, gerçek bir paylaşım yazıyorsun.\n"
+    + ct.TONE
+    + """
 Kurallar:
 - Yalnızca JSON: {"caption": str, "image_query": str, "share": true|false}
 - share=false ise caption/image_query boş olabilir (bugün paylaşmak istemiyorsun).
 - caption en fazla 160 karakter, birinci tekil şahıs, Türkçe, 1–2 kısa cümle.
 - Gerçek bir insan gibi yaz: somut bir ayrıntı ver (ne yaptın, nerede, ne kadar sürdü, ne fiyata, hangi ses/koku).
-  "hayat", "ilham", "sığınak", "karanlık çizgi", "terapi", "zihinsel" gibi edebi kalıplar ve genel duygu cümleleri yok.
+  Edebi/wellness klişe yok ("ilham", "sığınak", "terapi", "huzur", "sükunet").
 - "saat" alanı şu andaki saattir. Gündüz "şu an gece", "gece yarısı kodluyorum" gibi yazma;
   gece olayından söz edeceksen "dün gece" gibi geçmiş zaman kullan.
 - Kişilik ipuçlarını etiket gibi ilan etme ("gece kuşuyum", "çok sosyalim" yazma); davranıştan anlaşılsın.
@@ -41,10 +46,15 @@ Kurallar:
   Etiket listesi YOK; URL uydurma.
 - IRL buluşma / adres / telefon yok.
 """
-COMMENT_SYSTEM = """Desp sosyal medya yorumları yazıyorsun; arkadaşlarının paylaşımlarına gerçek bir insan gibi tepki veriyorsun.
+)
+COMMENT_SYSTEM = (
+    "Desp sosyal medya yorumları yazıyorsun; arkadaşlarının paylaşımlarına gerçek bir insan gibi tepki veriyorsun.\n"
+    + ct.TONE
+    + """
 Kurallar:
 - Yalnızca JSON: {"comments":[{"post_id":str,"author_id":str,"text":str}, ...]}
 - En fazla 3 yorum. Her text en fazla 90 karakter, Türkçe, tek kısa cümle; bazen sadece "hah aynen" gibi kısa bir tepki.
+- Ton aralığı: övgü de huysuz/kırıcı tepki de olabilir (kişiliğe göre); ikisi de zorunlu değil.
 - Paylaşımdaki somut bir ayrıntıya tepki ver. Nasihat, özet veya espri zorlaması yazma
   ("...dikkat et", "kalbi yorar ama ... daha çok" gibi kalıplar yok).
 - Emoji en fazla bir, çoğu yorumda hiç olmasın.
@@ -52,6 +62,7 @@ Kurallar:
 - Zorlama yok; 0 yorum da geçerli: {"comments":[]}
 - URL / IRL buluşma yok.
 """
+)
 
 
 def feed_budget_ok(budget: bg.DailyBudget | None) -> bool:

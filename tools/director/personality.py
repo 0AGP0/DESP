@@ -620,12 +620,24 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
         econ_pressure += 0.20
 
     health_brake = (illness / 160.0) + (depression / 200.0)
-    work_weight = _clamp01(0.25 + 0.45 * t["work_drive"] + econ_pressure - health_brake)
-    social_weight = _clamp01(0.15 + 0.65 * t["sociability"] - (depression / 140.0))
+    anger = float(facets.get("anger", 0.5))
+    # İnce anger bağları: zorunlu kavga yok; iş/sosyal prior kayması
+    anger_work = max(0.0, (anger - 0.55) * 0.12)
+    anger_social = max(0.0, (anger - 0.60) * 0.10)
+    work_weight = _clamp01(0.25 + 0.45 * t["work_drive"] + econ_pressure - health_brake + anger_work)
+    social_weight = _clamp01(
+        0.15 + 0.65 * t["sociability"] - (depression / 140.0) - anger_social
+    )
     rest_weight = _clamp01(0.15 + (illness / 110.0) + max(0, 50 - mood) / 100.0 + (depression / 150.0))
 
     notes: list[str] = []
     spend_bias = 0.0
+    # Sayısal baskılar — Director'a birinci sınıf (flavor değil)
+    if econ_pressure >= 0.35:
+        notes.append(
+            f"Ekonomik baskı yüksek (skor {econ_pressure:.2f}): iş/gelir öncelikli; "
+            "lüks out ve gereksiz harcama düşük."
+        )
     if illness >= 40:
         notes.append("Hasta hissediyor; dinlenme/uyku ve hafif tempo öncelikli.")
     if depression >= 50:
@@ -638,11 +650,13 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
         notes.append("Kira çok yakın ve nakit yetersiz; çalışmaya ağırlık ver.")
     if goal:
         notes.append(f"Birikim hedefi var: {goal.get('item', '')} ({goal.get('target_price', 0)} birim).")
+    if anger >= 0.70:
+        notes.append("Öfke eğilimi yüksek; sosyal ton soğuk/kırıcı olabilir, iş temposu sertleşebilir.")
 
     # Değer çipleri (cast.values → snap.values)
     notes.extend(value_guidance_notes(w.get("values")))
 
-    # Faz E: soft-life host baskısı — rahat günde Director'a sürtünme ipucu
+    # Soft-life: yalnız anti-klon — sürtünme kotası / zen cezası yok
     if (
         debt <= 0
         and rent_overdue <= 0
@@ -652,8 +666,8 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
         and illness <= 15
     ):
         notes.append(
-            "Hayat şu an rahat görünüyor; küçük bir dış baskı, aksilik veya sosyal sürtünme "
-            "plana girebilir — her gün aynı konfor ritmi olmasın."
+            "Hayat şu an rahat; dünkü konfor kopyasını çekme — traits ve o günkü "
+            "küçük değişimleri (uyku, tutku, sosyal) izle. Sakin gün de geçerli."
         )
 
     passions = [p for p in (w.get("passions") or []) if p in PASSION_ATOMS]

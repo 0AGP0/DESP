@@ -71,6 +71,9 @@ Kurallar (ihlal = reddedilir):
 - Hobilerde çeşitlilik: dizi/scroll/pc_surf'a yapışma; cizim, hikaye_yaz, sudoku, turnuva, gunluk, foto_arsiv, gardrop_ayikla gibi katalog hobilerinden gün içinde en az 1–2 farklı blok yaz.
 - Meslek çalışması için intent="is" veya "work" ve atoms olarak pc_surf / mail kullan; "ders" yalnız gerçekten eğitim/çalışma amaçlıdır.
 - Her blokta kısa, somut Türkçe bir `note` yaz (5–14 kelime; örn. "Kuryeden gelen sıcak çorbayı masada içiyor", "Mola verip camdan sokağı izliyor", "İkinci ses kaydı paketini etiketliyor").
+  * Ton aralığı: soft filtre yok; küfür/argo/huysuzluk serbest ama zorunlu değil. Kişilik ve o günkü baskı ne diyorsa o (sakin de sert de).
+  * Açık cinsel betimleme yok — mahrem örtük. Reşit-altı flört/mahrem yok.
+  * Dünkü konfor kopyasını çekme; guidance ağırlıkları, ekonomi, ruh hali ve digest'i yansıt.
 - En az 2 öğün bloğu: intent tam olarak "meal" olmalı (kahvalti/oglen_yemegi/aksam_yemegi YAZMA) ve atoms ye_masa / atistir içermeli; her biri en fazla 35 dk.
   En az 1 blok intent="sleep" (uyu).
 - Toplam planlı süre (tüm dur_min toplamı) 480–1080 dakika arası olmalı; hedef 820–980 dk. Yazmadan önce topla.

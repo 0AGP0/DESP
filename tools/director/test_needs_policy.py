@@ -69,17 +69,104 @@ class NeedsPolicyTests(unittest.TestCase):
         self.w.integrate_needs(self.aid, "2026-12-15", 710, 740, agenda, catalog=CATALOG)
         self.assertGreater(self.w.get_agent(self.aid)["needs"]["hunger"], 50)
 
-    def test_sleep_no_relief(self) -> None:
+    def test_sleep_bladder_hold_until_morning(self) -> None:
         ag = self.w.get_agent(self.aid)
         ag["needs"]["bladder"] = 20
+        ag["age"] = 28
+        ag["health"] = 90
+        ag["illness"] = 0
         agenda = {"blocks": [_block("sleep", ["uyu"], 1100, 300)]}
         ag["_needs_asleep"] = True
-        # 20 dk hard — uyanık olsa relief; uykuda yok
+        ag["bladder_hard_since_abs"] = ws._abs_min("2026-12-15", 1100)
+
+        class _Hold:
+            def random(self) -> float:
+                return 0.99
+
         applied = self.w.apply_body_interrupt_relief(
-            self.aid, "2026-12-15", 1120, agenda=agenda
+            self.aid, "2026-12-15", 1125, agenda=agenda,
+            sleep_bladder_rng=_Hold(),  # type: ignore[arg-type]
         )
-        self.assertEqual(applied, [])
+        self.assertEqual(applied, ["bladder_sleep_hold"])
         self.assertLessEqual(self.w.get_agent(self.aid)["needs"]["bladder"], 25)
+        self.assertTrue(ag.get("bladder_sleep_hold"))
+
+    def test_sleep_bladder_night_toilet(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["bladder"] = 12
+        ag["age"] = 55
+        agenda = {"blocks": [_block("sleep", ["uyu"], 1100, 300)]}
+        ag["_needs_asleep"] = True
+        ag["bladder_hard_since_abs"] = ws._abs_min("2026-12-15", 1100)
+
+        class _Toilet:
+            def random(self) -> float:
+                return 0.05  # kaza eşiğinin üstü, tuvalet bandında
+
+        # p_acc düşük (~0.02) → 0.05 tuvalet
+        applied = self.w.apply_body_interrupt_relief(
+            self.aid, "2026-12-15", 1125, agenda=agenda,
+            sleep_bladder_rng=_Toilet(),  # type: ignore[arg-type]
+        )
+        self.assertEqual(applied, ["bladder_night_toilet"])
+        self.assertGreater(ag["needs"]["bladder"], 50)
+        ids = [t["id"] for t in ag.get("thoughts") or []]
+        self.assertIn("bladder_night", ids)
+        evs = self.w.body_events_for(self.aid, "2026-12-15", 1125, agenda=agenda)
+        # aynı tick'te tekrar resolve yok; night toilet zaten relieved —
+        # body_events bir sonraki çağrıda hard basmaz (relieved). İlk çağrıda
+        # apply+emit birlikte: yeniden çağrı relief'siz. Gece tuvalet sinyali
+        # apply anında üretildi; burada relieved olduğu için hard yok — OK.
+        self.assertFalse(any(e.get("kind") == "bladder_hard" for e in evs))
+
+    def test_sleep_bladder_accident(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["bladder"] = 5
+        ag["needs"]["hygiene"] = 70
+        ag["age"] = 70
+        ag["illness"] = 60
+        ag["health"] = 40
+        agenda = {"blocks": [_block("sleep", ["uyu"], 1100, 300)]}
+        ag["_needs_asleep"] = True
+        ag["bladder_hard_since_abs"] = ws._abs_min("2026-12-15", 1100)
+
+        class _Acc:
+            def random(self) -> float:
+                return 0.0  # her zaman kaza bandı
+
+        hy_before = ag["needs"]["hygiene"]
+        applied = self.w.apply_body_interrupt_relief(
+            self.aid, "2026-12-15", 1125, agenda=agenda,
+            sleep_bladder_rng=_Acc(),  # type: ignore[arg-type]
+        )
+        self.assertEqual(applied, ["bladder_sleep_accident"])
+        self.assertGreater(ag["needs"]["bladder"], 50)
+        self.assertLess(ag["needs"]["hygiene"], hy_before)
+        ids = [t["id"] for t in ag.get("thoughts") or []]
+        self.assertIn("bladder_accident", ids)
+
+    def test_sleep_bladder_body_event_on_night_toilet(self) -> None:
+        """Gece tuvalet tick'inde OLED bladder_hard basılır."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["bladder"] = 10
+        ag["age"] = 50
+        agenda = {"blocks": [_block("sleep", ["uyu"], 1100, 300)]}
+        ag["_needs_asleep"] = True
+        ag["bladder_hard_since_abs"] = ws._abs_min("2026-12-15", 1100)
+        ag.pop("bladder_hard_relieved", None)
+        ag.pop("bladder_sleep_resolved", None)
+        ag.pop("bladder_sleep_hold", None)
+
+        class _Toilet:
+            def random(self) -> float:
+                return 0.08
+
+        evs = self.w.body_events_for(
+            self.aid, "2026-12-15", 1125, agenda=agenda,
+            sleep_bladder_rng=_Toilet(),  # type: ignore[arg-type]
+        )
+        self.assertTrue(ag.get("bladder_hard_relieved"))
+        self.assertTrue(any(e.get("kind") == "bladder_hard" for e in evs))
 
     def test_hard_timer_crosses_midnight(self) -> None:
         ag = self.w.get_agent(self.aid)

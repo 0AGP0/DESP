@@ -14,6 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import content_tone as ct  # noqa: E402
 import personality as pers  # noqa: E402
 import run_director as rd  # noqa: E402
 import validate_session as vs  # noqa: E402
@@ -21,19 +22,23 @@ import validate_session as vs  # noqa: E402
 MAX_SESSIONS_PER_DAY = 5
 MAX_ATTEMPTS = 2
 
-SESSION_SYSTEM = """Sen DESP agent'ının online yaşamını yazıyorsun. Çıktı web uygulamasında okunacak.
+SESSION_SYSTEM = (
+    "Sen DESP agent'ının online yaşamını yazıyorsun. Çıktı web uygulamasında okunacak.\n"
+    + ct.TONE
+    + """
 
 Kurallar (ihlal = reddedilir):
 - Yalnızca ONLINE içerik: surf (ilgi çeken başlık/yorum/arama) veya internet üzerinden DM.
 - Fiziki buluşma, mekan, randevu, "kahveye gel", "yarın buluşalım" YASAK. Agent'lar sadece internet üzerinden konuşur.
 - Karakterin arketipini, özelliklerini ve dünkü hafızasını (digest) yansıtsın. Her agent farklı yazar.
-- Türkçe yaz. Kısa, gündelik, doğal. Küfür ve nefret yok.
+- Türkçe yaz. Kısa, gündelik, doğal.
 - Yalnızca JSON döndür.
 
 Surf için: {"hud_line": "<=40 karakter özet", "surf_lines": ["<=80 karakter", ... 3-6 adet]}
 Chat için: {"hud_line": "<=40 karakter özet", "chat_turns": [{"role":"self"|"other","text":"<=120 karakter"}, ... 4-8 adet]}
 Chat'te "self" = bu agent, "other" = muhatap. İlk replik "self" ya da "other" olabilir; sırayla konuşsunlar.
 """
+)
 
 
 def pick_peer(character: dict, cast: list[dict], day: str) -> dict | None:

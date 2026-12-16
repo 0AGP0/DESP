@@ -378,7 +378,7 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 | Oyun saati | Final ölçek 1× (gerçek saat); DEV hız `gameClockSetTimeScale` |
 | Gün | 0–1439 dk; ajanda blokları bu aralıkta |
 | İhtiyaç | Hub SSOT (`world_sim`); cihaz skor tutmaz |
-| Kesici | Hub `bladder_hard` / `hunger_hard` → sync `body_events` |
+| Kesici | Hub `bladder_hard` / `hunger_hard` → sync `body_events`. Uykuda mesane: kişi×sağlık zar → gece tuvalet (OLED bath) / nadir kaza (hijyen−) / tut (sabah uyanık relief) |
 | Öğün / erteleme | Hub politikası; cihaz yalnız inject oynatır |
 
 ### 10.3 Sosyal (K4, K8)

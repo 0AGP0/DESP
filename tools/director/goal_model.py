@@ -56,6 +56,7 @@ Kurallar:
 - kind yalnızca: career_peak | grand_purchase | bond_goal | mastery_project | stability
 - title ve why Türkçe; gerçek marka/ürün kopyalama. why alanında bu amacın tam ne anlama geldiğini ve karakterin bunu neden istediğini sade, anlaşılır 1–2 cümleyle açıkla.
 - Yazdığın metinlerin içinde ASLA "kurgusal", "hayali", "simülasyon", "oyun", "yapay" gibi dışarıdan bakan ifadeler kullanma; bu dünyanın gerçek bir parçasıymış gibi doğal anlat.
+- kind serbest: sükunet/denge/huzur da kariyer/ustalık/bağ/büyük alım da doğal. stability = sağlık/düzen/güvenlik sürdürmek veya sakin yaşam olabilir.
 - milestones 3–5 kısa metin basamağı.
 - target alanları kind'e göre:
   career_peak: {"tier":3..5}

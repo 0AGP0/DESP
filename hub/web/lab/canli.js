@@ -73,6 +73,7 @@
     ["daha", "Daha fazla"],
   ];
   const MORE = [
+    ["kimlik", "Kimliği", "Nasıl biri, kişilik kutupları"],
     ["para", "Parası", "Para, sipariş, eşya ve evcil"],
     ["is", "İşi", "Mesleği ve işte ilerlemesi"],
     ["yakin", "Yakınları", "Kimlerle ne kadar yakın"],
@@ -106,10 +107,12 @@
     ["diger", "Diğer"],
   ];
   const MEM_LAYER = {
-    gun: "Günlük anılar",
-    hafta: "Haftalık özet",
-    yil: "Yıllık anılar",
+    yansima: "Yansımalar",
+    hafta: "Haftalık özetler",
+    yil: "Yıllık bölümler",
+    donum: "Dönüm noktaları",
   };
+  const MEM_ORDER = ["yansima", "hafta", "yil", "donum"];
 
   const KIND_LAB = {
     uyku: "Uyku",
@@ -298,6 +301,60 @@
       .join("")}</div>`;
   }
 
+  function punchLineOf() {
+    const p = String(S.punchLine || "").trim();
+    if (p) return p;
+    const d = (S.descriptors || []).map((x) => String(x || "").trim()).filter(Boolean);
+    return d[0] || "";
+  }
+
+  function identityChipsHtml(maxN) {
+    const n = maxN != null ? maxN : 4;
+    const chips = (S.descriptors || [])
+      .map((d) => String(d == null ? "" : d).trim())
+      .filter(Boolean)
+      .slice(0, n);
+    if (!chips.length) return "";
+    return `<div class="id-chips">${chips
+      .map((d) => `<span class="id-chip">${esc(d)}</span>`)
+      .join("")}</div>`;
+  }
+
+  function identityParagraphsHtml() {
+    const paras = Array.isArray(S.identityParagraphs) ? S.identityParagraphs : [];
+    const lines = paras.map((p) => String(p || "").trim()).filter(Boolean);
+    if (!lines.length) {
+      const punch = punchLineOf();
+      return punch ? `<p class="id-para">${esc(punch)}</p>` : "";
+    }
+    return lines.map((p) => `<p class="id-para">${esc(p)}</p>`).join("");
+  }
+
+  function identitySpectrumHtml() {
+    const rows = Array.isArray(S.identitySpectrum) ? S.identitySpectrum : [];
+    if (!rows.length) return "";
+    return `<div class="id-spectrum" aria-label="Kişilik kutupları">${rows
+      .map((r) => {
+        const pct = Math.round(Math.max(0, Math.min(1, Number(r.v) || 0.5)) * 100);
+        const strong = r.strong ? " strong" : "";
+        return `<div class="id-spec-row${strong}" title="${esc(r.phrase || "")}">
+          <span class="id-spec-lab">${esc(r.label || "")}</span>
+          <div class="id-spec-track">
+            <span class="id-spec-low">${esc(r.low || "")}</span>
+            <i class="id-spec-mark" style="left:${pct}%"></i>
+            <span class="id-spec-high">${esc(r.high || "")}</span>
+          </div>
+        </div>`;
+      })
+      .join("")}</div>`;
+  }
+
+  function identityPassionsHtml() {
+    const p = (S.passions || []).map((x) => String(x || "").trim()).filter(Boolean);
+    if (!p.length) return "";
+    return `<p class="id-passions"><span class="lab">Sevdikleri</span> ${esc(p.join(" · "))}</p>`;
+  }
+
   /** Mobil sheet: kimlik + his (üst çubuk sheet’te yok). */
   function statusBodyHtml() {
     const ch = channelLab(S.channelNow);
@@ -308,6 +365,7 @@
       S.pending || S.doing === "Bekliyor"
         ? "Henüz güncellenmedi"
         : S.doing || "—";
+    const punch = punchLineOf();
 
     return `
       <div class="status-who">
@@ -317,19 +375,24 @@
         </div>
         <p class="status-who-doing">${esc(whoDoing)}</p>
         <p class="place-line">${esc(place || "Yeri bilinmiyor")}</p>
+        ${punch ? `<p class="status-punch">${esc(punch)}</p>` : ""}
+        ${identityChipsHtml(3)}
       </div>
       ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
       ${moodletsHtml()}
       <div class="needs" aria-label="Nasıl hissediyor">${needsTilesHtml()}</div>`;
   }
 
-  /** Masaüstü sağ: kimlik yok (solda var) — düşünce, uyarı, ihtiyaçlar. */
+  /** Masaüstü sağ: kısa kimlik + ihtiyaçlar. */
   function deskBodyHtml() {
     const thought = S.thoughts && S.thoughts[0] ? S.thoughts[0].label : null;
+    const punch = punchLineOf();
     return `
       <div class="desk-panel-head">
         <h2>İhtiyaçlar</h2>
       </div>
+      ${punch ? `<p class="status-punch">${esc(punch)}</p>` : ""}
+      ${identityChipsHtml(3)}
       ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
       ${moodletsHtml()}
       <div class="needs" aria-label="İhtiyaçlar">${needsTilesHtml()}</div>`;
@@ -406,18 +469,48 @@
       .join("");
 
     const posts = (S.feed || [])
-      .map(
-        (p) => `<article class="post">
+      .map((p) => {
+        const likesLabel =
+          p.likes_label ||
+          (window.DESP_API && typeof DESP_API.formatLikesLabel === "function"
+            ? DESP_API.formatLikesLabel(p.liked_by, p.likes)
+            : "");
+        const preview = Array.isArray(p.comment_preview) ? p.comment_preview : [];
+        const commentN = Number(p.comments) || preview.length;
+        const likesHtml = likesLabel
+          ? `<p class="post-likes">${esc(likesLabel)}</p>`
+          : "";
+        const commentsHtml = preview.length
+          ? `<ul class="post-comments" aria-label="Yorumlar">
+              ${preview
+                .map(
+                  (c) =>
+                    `<li><strong>${esc(c.who)}</strong> ${esc(c.text || "")}</li>`
+                )
+                .join("")}
+              ${
+                commentN > preview.length
+                  ? `<li class="post-comments-more">${esc(
+                      commentN - preview.length
+                    )} yorum daha</li>`
+                  : ""
+              }
+            </ul>`
+          : "";
+        return `<article class="post">
         <div class="post-h">
           <div class="av" style="${face(p.hue)}"></div>
           <span>${esc(p.who)}</span>
           <span class="ago">${esc(p.ago || "")}</span>
         </div>
         ${p.image_url ? `<img src="${esc(p.image_url)}" alt="" loading="lazy">` : ""}
-        <p class="cap">${esc(p.caption || "")}</p>
-        <div class="meta">${esc(p.likes || 0)} kişi beğendi${p.comments ? ` · ${esc(p.comments)} yorum` : ""}</div>
-      </article>`
-      )
+        <div class="post-body">
+          ${likesHtml}
+          <p class="cap"><strong>${esc(p.who)}</strong> ${esc(p.caption || "")}</p>
+          ${commentsHtml}
+        </div>
+      </article>`;
+      })
       .join("");
 
     return `${tabs}
@@ -557,6 +650,42 @@
     const title = meta ? meta[1] : id;
     const back = `<button type="button" class="back" data-more-back>← Daha fazla</button>
       <h2 style="margin-top:0">${esc(title)}</h2>`;
+
+    if (id === "kimlik") {
+      const ageLine =
+        S.age != null
+          ? `${esc(S.age)} yaş${S.lifeStage ? " · " + esc(S.lifeStage) : ""}`
+          : S.lifeStage
+            ? esc(S.lifeStage)
+            : "";
+      const job =
+        S.career && (S.career.roleTitle || S.career.title)
+          ? [S.career.roleTitle || S.career.title, S.career.employer].filter(Boolean).join(" · ")
+          : "";
+      const spectrum = identitySpectrumHtml();
+      return `${back}
+        <div class="card id-hero">
+          <div class="lab">${esc(S.archetype || "Kimlik")}</div>
+          <div class="id-name">${esc(S.name)}</div>
+          ${ageLine ? `<div class="id-meta">${ageLine}</div>` : ""}
+          ${job ? `<div class="id-meta">${esc(job)}</div>` : ""}
+          <div class="id-paras">${identityParagraphsHtml() || '<p class="empty">Bekliyor</p>'}</div>
+          ${identityChipsHtml(6)}
+          ${identityPassionsHtml()}
+        </div>
+        <div class="card">
+          <div class="lab">Kişilik kutupları</div>
+          ${spectrum || '<p class="empty">Bekliyor</p>'}
+        </div>
+        ${
+          S.lifeGoal
+            ? `<div class="card"><div class="lab">Hayatta peşinde olduğu</div>
+                <div style="font-weight:600">${esc(S.lifeGoal.label)}</div>
+                ${S.lifeGoal.why ? `<p class="id-why">${esc(S.lifeGoal.why)}</p>` : ""}
+                <div class="bar"><i style="width:${esc(S.lifeGoal.progress)}%"></i></div></div>`
+            : ""
+        }`;
+    }
 
     if (id === "para") {
       const rows = (S.economy || [])
@@ -708,54 +837,98 @@
 
     if (id === "anilar") {
       const mems = S.memories || [];
-      const order = ["gun", "hafta", "yil"];
       const by = {};
       mems.forEach((m) => {
-        const k = m.layer || "gun";
+        const k =
+          m.kind === "milestone"
+            ? "donum"
+            : m.kind === "weekly"
+              ? "hafta"
+              : m.kind === "reflection"
+                ? "yansima"
+                : m.kind === "yearly"
+                  ? "yil"
+                  : null;
+        if (!k) return;
         if (!by[k]) by[k] = [];
         by[k].push(m);
       });
-      const blocks = order
-        .filter((k) => by[k] && by[k].length)
+      const blocks = MEM_ORDER.filter((k) => by[k] && by[k].length)
         .map((k) => {
           const items = by[k]
-            .map(
-              (m) => `<div class="mem-item"><span class="mem-when">${esc(m.day || "")}</span>${esc(m.text)}</div>`
-            )
+            .map((m) => {
+              const title = m.title
+                ? `<div class="mem-title">${esc(m.title)}</div>`
+                : "";
+              return `<div class="mem-item" data-kind="${esc(m.kind || "")}">
+                <span class="mem-when">${esc(m.day || "")}</span>
+                ${title}
+                <p class="mem-text">${esc(m.text || "")}</p>
+              </div>`;
+            })
             .join("");
-          return `<div class="mem-block"><h3>${esc(MEM_LAYER[k] || k)}</h3>${items}</div>`;
+          return `<div class="mem-block" data-layer="${esc(k)}"><h3>${esc(MEM_LAYER[k])}</h3>${items}</div>`;
         })
         .join("");
       return `${back}
-        ${blocks || '<p class="empty">Henüz anı yok — zamanla dolacak.</p>'}`;
+        <p class="memo-intro">Yaşananların damıtılmış hâli. Gün içi döküm için Bugün sekmesine bak.</p>
+        ${blocks || '<p class="empty">Henüz damıtılmış anı yok — haftalar geçtikçe birikir.</p>'}`;
     }
 
     if (id === "dunya") {
-      const kind = {
-        haber: "Haber",
-        piyasa: "Fiyatlar",
-        takvim: "Takvim",
-        hava: "Hava",
-      };
-      const items = (S.world || [])
-        .map(
-          (w) => `<div class="world-item"><div class="world-kind">${esc(kind[w.kind] || w.kind)}</div>${esc(w.text)}</div>`
-        )
-        .join("");
       const cal = S.calendar || {};
       const mkt = S.market || {};
+      const weather = (S.world || []).find((w) => w.kind === "hava");
       const marketLine = [mkt.regime, mkt.inflation].filter(Boolean).join(" · ");
-      const seasonBits = [
+      const atmo = [
         cal.season ? `Mevsim: ${cal.season}` : null,
+        weather && weather.text ? weather.text : null,
         cal.weekend ? "Hafta sonu" : null,
         cal.holiday || null,
         marketLine ? `Piyasa: ${marketLine}` : null,
       ]
         .filter(Boolean)
         .join(" · ");
+
+      const slotHtml = (label, slot, emptyLab) => {
+        if (!slot) {
+          return `<div class="card world-slot is-empty"><div class="lab">${esc(label)}</div><p class="empty">${esc(emptyLab)}</p></div>`;
+        }
+        if (slot.pending) {
+          return `<div class="card world-slot is-pending"><div class="lab">${esc(label)}</div><p class="empty">Bekliyor</p></div>`;
+        }
+        const chips = (slot.chips || [])
+          .map((c) => `<span class="world-pip">${esc(c)}</span>`)
+          .join("");
+        return `<div class="card world-slot">
+          <div class="lab">${esc(label)}</div>
+          <h3 class="world-slot-title">${esc(slot.headline || "")}</h3>
+          <p class="world-slot-body">${esc(slot.body || "")}</p>
+          ${chips ? `<div class="world-chips">${chips}</div>` : ""}
+        </div>`;
+      };
+
+      const recent = S.recentNews || [];
+      const recentHtml = recent.length
+        ? recent
+            .map(
+              (w) =>
+                `<div class="world-item">
+                  <div class="world-kind">${esc(w.kind === "haftalik" ? "Haftalık" : "Haber")}</div>
+                  ${esc(w.text || "")}
+                </div>`
+            )
+            .join("")
+        : '<p class="empty">Henüz arşiv yok</p>';
+
       return `${back}
-        <div class="card"><div class="lab">Bugünün ortamı</div>${esc(seasonBits || "Henüz bilgi yok")}</div>
-        ${items || '<p class="empty">Dışarıdan henüz haber yok</p>'}`;
+        <div class="card"><div class="lab">Bugünün ortamı</div>${esc(atmo || "Henüz bilgi yok")}</div>
+        ${slotHtml("Bu haftanın olayı", S.weeklyEvent, "Haftalık olay henüz yok")}
+        ${slotHtml("Bugünün gazetesi", S.dailyBulletin, "Bekliyor")}
+        <div class="card world-archive">
+          <div class="lab">Son günler</div>
+          ${recentHtml}
+        </div>`;
     }
 
     return `${back}<p class="empty">Bu bölüm henüz hazır değil.</p>`;

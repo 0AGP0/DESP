@@ -811,6 +811,29 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(ag["death_room"], "Yatak")
         self.assertEqual(self.world.data["memorials"][-1]["death_cause"], "crisis_decision")
 
+    def test_crisis_reason_strips_method_detail(self):
+        import content_tone as ct
+        self.assertIn("soyut", ct.sanitize_crisis_reason("ip ile asmayı düşünüyor"))
+        self.assertEqual(ct.sanitize_crisis_reason("devam etmek istemiyor"), "devam etmek istemiyor")
+        ag = self.world.get_agent("c2", "Deniz")
+        ag["depression"] = 90
+        ag["mood"] = 5
+        ag["severe_crisis_days"] = 4
+        ag["current_room"] = "Salon"
+        c_end = FakeClient([json.dumps({
+            "decision": "end_life",
+            "reason": "hap içerek bitirmek istiyor",
+        })])
+        r = self.world.evaluate_crisis_decision("c2", "2026-12-03", {"name": "Deniz"}, "", [], client=c_end)
+        self.assertEqual(r["decision"], "end_life")
+        self.assertIn("soyut", r["reason"])
+        self.assertNotIn("hap", r["reason"].lower())
+
+    def test_minor_romantic_refused(self):
+        import content_tone as ct
+        self.assertTrue(ct.refuses_minor_romantic("14 yaşındaki kıza flört ediyorum"))
+        self.assertFalse(ct.refuses_minor_romantic("manzara bok gibi olmuş"))
+
     def test_daily_discovery(self):
         picks = self.world.daily_discovery("a1", "2026-11-29", ["a1", "a2", "a3", "a4", "a5"], count=3)
         self.assertEqual(len(picks), 3)

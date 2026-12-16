@@ -279,8 +279,37 @@
     transition: transform 0.2s ease;
   }
   .post:active img { transform: scale(0.995); }
-  .post .cap { margin: 0.75rem 0 0.3rem; font-size: 1rem; line-height: 1.45; }
-  .post .meta { font-size: 0.85rem; color: var(--dim); }
+  .post-body { margin-top: 0.7rem; }
+  .post .post-likes {
+    margin: 0 0 0.35rem;
+    font-size: 0.9rem;
+    font-weight: 650;
+    color: var(--fg);
+  }
+  .post .cap {
+    margin: 0;
+    font-size: 0.98rem;
+    line-height: 1.45;
+    color: var(--fg);
+  }
+  .post .cap strong { font-weight: 700; margin-right: 0.25rem; }
+  .post-comments {
+    list-style: none;
+    margin: 0.45rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.28rem;
+  }
+  .post-comments li {
+    font-size: 0.92rem;
+    line-height: 1.4;
+    color: var(--fg);
+  }
+  .post-comments strong { font-weight: 700; margin-right: 0.28rem; }
+  .post-comments-more {
+    color: var(--dim);
+    font-size: 0.85rem;
+  }
 
   .inbox { list-style: none; margin: 0; padding: 0; }
   .inbox li {
@@ -388,6 +417,12 @@
   .inv-row:last-child { border-bottom: 0; }
   .inv-row.sold { opacity: 0.72; }
   .inv-sub { margin-top: 0.2rem; font-size: 0.82rem; color: var(--mute); }
+  .memo-intro {
+    margin: 0 0 1rem;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    color: var(--mute);
+  }
   .mem-block { margin-bottom: 1.25rem; }
   .mem-block h3 {
     margin: 0 0 0.45rem;
@@ -445,6 +480,144 @@
 
   .world-item { padding: 0.85rem 0; border-bottom: 1px solid var(--line); font-size: 0.95rem; }
   .world-kind { font-size: 0.75rem; font-weight: 650; color: var(--coral); margin-bottom: 0.25rem; }
+  .world-slot { margin-top: 0.85rem; }
+  .world-slot-title {
+    margin: 0 0 0.35rem;
+    font: 650 1.05rem/1.35 "Plus Jakarta Sans", system-ui, sans-serif;
+    color: var(--on-surface, #f3efe8);
+  }
+  .world-slot-body {
+    margin: 0;
+    font-size: 0.92rem;
+    line-height: 1.45;
+    color: var(--on-surface-variant, #c8c4bc);
+  }
+  .world-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.65rem; }
+  .world-pip {
+    display: inline-flex;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    font-size: 0.72rem;
+    color: var(--mute);
+  }
+  .world-archive { margin-top: 0.85rem; }
+  .world-archive .world-item:last-child { border-bottom: 0; }
+  .mem-title {
+    margin: 0.15rem 0 0.25rem;
+    font-weight: 650;
+    font-size: 0.95rem;
+  }
+  .mem-text { margin: 0.2rem 0 0; font-size: 0.92rem; line-height: 1.45; }
+  .status-punch {
+    margin: 0.45rem 0 0;
+    font-size: 0.88rem;
+    line-height: 1.4;
+    color: var(--mute);
+  }
+  .id-name {
+    font: 700 1.25rem/1.25 "Plus Jakarta Sans", system-ui, sans-serif;
+    letter-spacing: -0.02em;
+  }
+  .id-meta {
+    margin-top: 0.25rem;
+    font-size: 0.88rem;
+    color: var(--mute);
+  }
+  .id-paras {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin: 0.65rem 0 0.35rem;
+  }
+  .id-para {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.45;
+    color: var(--fg);
+  }
+  .id-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.55rem;
+  }
+  .id-chip {
+    display: inline-flex;
+    padding: 0.22rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--lift);
+    font-size: 0.75rem;
+    color: var(--fg);
+  }
+  .id-passions {
+    margin: 0.55rem 0 0;
+    font-size: 0.82rem;
+    color: var(--mute);
+  }
+  .id-passions .lab { margin-right: 0.35rem; }
+  .id-why {
+    margin: 0.4rem 0 0.55rem;
+    font-size: 0.88rem;
+    color: var(--mute);
+    line-height: 1.4;
+  }
+  .id-spectrum {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-top: 0.35rem;
+  }
+  .id-spec-row {
+    display: grid;
+    grid-template-columns: 5.2rem 1fr;
+    gap: 0.45rem;
+    align-items: center;
+    opacity: 0.72;
+  }
+  .id-spec-row.strong { opacity: 1; }
+  .id-spec-lab {
+    font-size: 0.68rem;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--mute);
+  }
+  .id-spec-track {
+    position: relative;
+    height: 1.55rem;
+    border-radius: 8px;
+    background: var(--lift);
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0.45rem;
+    overflow: hidden;
+  }
+  .id-spec-low,
+  .id-spec-high {
+    font-size: 0.62rem;
+    color: var(--mute);
+    max-width: 42%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    z-index: 1;
+  }
+  .id-spec-mark {
+    position: absolute;
+    top: 50%;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--good);
+    border: 2px solid var(--fg);
+    transform: translate(-50%, -50%);
+    z-index: 2;
+  }
+  .id-spec-row.strong .id-spec-mark { background: var(--warn); }
 
   .k9 {
     margin: 1.5rem 0 0; padding-top: 1rem;

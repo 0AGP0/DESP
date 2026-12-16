@@ -26,6 +26,7 @@ RETRIEVAL_REFLECTIONS = 2
 RETRIEVAL_REFLECTION_CHARS = 220
 
 WEEKLY_SYSTEM = """Sen DESP karakterisin. Pazar günü geçen haftanın kısa özetini yazıyorsun.
+Soft sansür yok; "sakin/huzurlu hafta" cilası sürme. Açık cinsel betimleme yok.
 
 Kurallar:
 - Yalnızca verilen digest/olaylara dayan; uydurma.
@@ -122,9 +123,18 @@ def mark_year_chapter_pending(mem: dict, age: int, day: str | None = None) -> No
 
 
 def add_weekly(mem: dict, week_end: str, text: str) -> dict:
+    """Aynı week_end için tek kayıt (pending retry çifte yazmasın)."""
     row = {"week_end": week_end, "text": text[:MAX_WEEKLY_CHARS]}
-    mem.setdefault("weekly", []).append(row)
-    mem["weekly"] = mem["weekly"][-MAX_WEEKLY_KEEP:]
+    rows = list(mem.get("weekly") or [])
+    replaced = False
+    for i, prev in enumerate(rows):
+        if isinstance(prev, dict) and prev.get("week_end") == week_end:
+            rows[i] = row
+            replaced = True
+            break
+    if not replaced:
+        rows.append(row)
+    mem["weekly"] = rows[-MAX_WEEKLY_KEEP:]
     mem["last_weekly_end"] = week_end
     mem["weekly_pending"] = False
     mem["weekly_pending_end"] = None
@@ -324,7 +334,13 @@ def timeline_for_web(mem: dict | None, digest: str = "", digest_day: str | None 
             "title": y.get("title", ""),
             "text": y.get("text", ""),
         })
+    seen_weeks: set[str] = set()
     for w in reversed(list(m.get("weekly") or [])[-6:]):
+        we = str(w.get("week_end") or "")
+        if we and we in seen_weeks:
+            continue
+        if we:
+            seen_weeks.add(we)
         rows.append({
             "kind": "weekly",
             "day": w.get("week_end"),

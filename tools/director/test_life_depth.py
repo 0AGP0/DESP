@@ -49,6 +49,11 @@ class MemoryModelTests(unittest.TestCase):
         self.assertEqual(row["week_end"], "2026-12-06")
         self.assertNotIn("source", row)  # host kaynağı yok
         self.assertFalse(memm.should_roll_weekly(mem, "2026-12-06"))
+        memm.add_weekly(mem, "2026-12-06", "Aynı hafta ikinci yazım")
+        self.assertEqual(len(mem["weekly"]), 1)
+        self.assertEqual(mem["weekly"][0]["text"], "Aynı hafta ikinci yazım")
+        tl = [r for r in memm.timeline_for_web(mem) if r["kind"] == "weekly"]
+        self.assertEqual(len(tl), 1)
 
     def test_retrieval_bundle(self) -> None:
         mem = memm.empty_memory_ext()

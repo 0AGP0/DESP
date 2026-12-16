@@ -23,6 +23,7 @@ import social_state as ss  # noqa: E402
 MAX_ATTEMPTS = 2
 
 SUMMARY_SYSTEM = """Sen DESP hafıza özetleyicisisin. Bir agent'ın bugünkü yaşadıklarını (DM, surf, olaylar) ve eski özetini okuyup yarın için güncel hafıza üret.
+Ton aralığı korunur (nazik veya sert/argo); yumuşatma veya abartılı kaos ekleme. Açık cinsel betimleme yok (örtük). Reşit-altı flört/mahrem yok.
 
 Kurallar:
 - "digest": en fazla 500 karakter, Türkçe, tek paragraf. Yaşanmamış olay uydurma.
@@ -222,7 +223,14 @@ def generate_weekly(
     from datetime import date, timedelta
 
     mem = social.memory_of(agent_id)
-    if mem.get("last_weekly_end") == week_end and not mem.get("weekly_pending"):
+    already = any(
+        isinstance(w, dict) and w.get("week_end") == week_end
+        for w in (mem.get("weekly") or [])
+    )
+    if already or (mem.get("last_weekly_end") == week_end and not mem.get("weekly_pending")):
+        mem["weekly_pending"] = False
+        mem["weekly_pending_end"] = None
+        mem["last_weekly_end"] = week_end
         return {"status": "published", "reason": "already_done"}
     memm.mark_weekly_pending(mem, week_end)
     if client is None:

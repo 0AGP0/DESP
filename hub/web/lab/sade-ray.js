@@ -782,16 +782,21 @@
       const posts = (S.feed || [])
         .map((f) => {
           const h = f.hue || hueOf(f.who);
-          const likes = f.likes || 0;
           const comments = f.comments || 0;
           const preview = f.comment_preview || [];
+          const likesLabel =
+            f.likes_label ||
+            (window.DESP_API && typeof DESP_API.formatLikesLabel === "function"
+              ? DESP_API.formatLikesLabel(f.liked_by, f.likes)
+              : f.likes
+                ? `${f.likes} kişi beğendi`
+                : "");
           const media = safeUrl(f.image_url)
             ? `<img class="post-img" src="${esc(safeUrl(f.image_url))}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`
             : "";
           const commentBlock = preview.length
             ? `<div class="post-comment-list" aria-label="Yorumlar">
                 ${preview
-                  .slice(0, 2)
                   .map(
                     (c) =>
                       `<p class="post-cmt"><strong>${esc(c.who)}</strong> ${esc(c.text)}</p>`
@@ -799,13 +804,11 @@
                   .join("")}
                 ${
                   comments > preview.length
-                    ? `<div class="post-comments">Tüm yorumları gör (${esc(comments)})</div>`
+                    ? `<div class="post-comments">${esc(comments - preview.length)} yorum daha</div>`
                     : ""
                 }
               </div>`
-            : comments
-              ? `<div class="post-comments">Tüm yorumları gör (${esc(comments)})</div>`
-              : "";
+            : "";
           return `
           <article class="post">
             <header class="post-h">
@@ -822,7 +825,7 @@
                 <span class="liked">${ICO.heart}</span>
                 <span>${ICO.comment}</span>
               </div>
-              <div class="post-likes">${esc(likes)} beğeni</div>
+              ${likesLabel ? `<div class="post-likes">${esc(likesLabel)}</div>` : ""}
               <p class="post-cap"><strong>${esc(f.who)}</strong> ${esc(f.caption || "")}</p>
               ${commentBlock}
             </div>

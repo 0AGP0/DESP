@@ -318,7 +318,22 @@
       .replace(/\(\s*\)/g, "")
       .replace(/\s+\)/g, ")")
       .trim();
-    return t;
+    return censorIntimate(t);
+  }
+
+  /* Ürün: yalnız cinsel/mahrem açık anlatım UI'da örtülür; başka soft sansür yok. */
+  const INTIMATE_RE =
+    /\b(seks(?:üel|uel)?|cinsel\s+ilişki|cinsel\s+birliktelik|porn(?:o|ografi)?|mast[uü]rbasyon|orgazm|vajina|penis|amc[ıi]k|yarrak|sik(?:mek|ti|er|eyim)?|fuck(?:ing)?|sex|nude|naked|blowjob|handjob|anal)\b/gi;
+
+  function censorIntimate(s) {
+    const t = String(s == null ? "" : s);
+    if (!t) return t;
+    if (!INTIMATE_RE.test(t)) {
+      INTIMATE_RE.lastIndex = 0;
+      return t;
+    }
+    INTIMATE_RE.lastIndex = 0;
+    return t.replace(INTIMATE_RE, "•••").replace(/\s{2,}/g, " ").trim();
   }
 
   function looksHostAtomDump(s) {
@@ -425,11 +440,13 @@
   function thoughtTr(id, label) {
     const lab = String(label == null ? "" : label).trim();
     const tid = String(id == null ? "" : id).trim();
-    if (lab && !looksMachine(lab)) return lab;
-    if (tid && THOUGHT_TR[tid]) return THOUGHT_TR[tid];
-    if (/^mourning_/.test(tid)) return "Yakınını kaybetti";
-    if (lab && THOUGHT_TR[lab]) return THOUGHT_TR[lab];
-    return lab ? humanize(lab) : tid ? humanize(tid) : "";
+    let out = "";
+    if (lab && !looksMachine(lab)) out = lab;
+    else if (tid && THOUGHT_TR[tid]) out = THOUGHT_TR[tid];
+    else if (/^mourning_/.test(tid)) out = "Yakınını kaybetti";
+    else if (lab && THOUGHT_TR[lab]) out = THOUGHT_TR[lab];
+    else out = lab ? humanize(lab) : tid ? humanize(tid) : "";
+    return censorIntimate(out);
   }
 
   // Host olay kodları (episode.ref) → kısa Türkçe etiket. Sunucu metin basmaz; sözlük burada.
@@ -483,8 +500,8 @@
     if (!e) return "";
     const label = refLabel(e.ref);
     const text = String(e.text || "").trim();
-    if (label && text) return label + ": " + text;
-    return text || label;
+    const joined = label && text ? label + ": " + text : text || label;
+    return censorIntimate(joined);
   }
 
   /* Duvar kaydı türü → kısa Türkçe başlık (sunucu yalnız LLM yükünü yazar) */
@@ -502,8 +519,8 @@
   function wallText(w) {
     const text = String(w.text || w.body || "").trim();
     const label = WALL_KIND_TR[w.kind] || "";
-    if (label && text) return label + ": " + text;
-    return text;
+    const joined = label && text ? label + ": " + text : text;
+    return censorIntimate(joined);
   }
 
   const KIND_JOURNAL = {
@@ -789,7 +806,7 @@
         seen: false,
         hue: f.hue != null ? f.hue : hueOf(f.who),
         image_url: f.image_url || null,
-        text: f.caption || "",
+        text: censorIntimate(f.caption || ""),
       });
     });
     const list = Array.from(by.values());
@@ -1072,11 +1089,13 @@
     const room = away
       ? placeTr(awayPlace) || "Dışarı"
       : ROOM_TR[ag.current_room] || ag.current_room || "—";
-    const doing = home.now_doing
-      ? intentTr(home.now_doing.intent, home.now_doing.atoms, home.now_doing.place)
-      : alive
-        ? "Bekliyor"
-        : "Vefat etti";
+    const doing = censorIntimate(
+      home.now_doing
+        ? intentTr(home.now_doing.intent, home.now_doing.atoms, home.now_doing.place)
+        : alive
+          ? "Bekliyor"
+          : "Vefat etti"
+    );
     const channelNow = home.now_doing ? nowChannelLabel(home.now_doing.ai) : null;
 
     const needs = Object.assign(
@@ -1116,10 +1135,12 @@
         .map((t) => ({
           role: t.role === "self" ? "self" : "other",
           who: t.role === "self" ? ag.name || "Desp" : chatWith || "Diğer",
-          text: String(t.text),
+          text: censorIntimate(String(t.text)),
         }));
       return {
-        lines: Array.isArray(p.surf_lines) ? p.surf_lines.filter(Boolean) : [],
+        lines: Array.isArray(p.surf_lines)
+          ? p.surf_lines.filter(Boolean).map((ln) => censorIntimate(String(ln)))
+          : [],
         chat: turns.length ? turns : null,
         chatWith,
       };
@@ -1408,8 +1429,8 @@
             kind: "yearly",
             day: formatDayLabel(m.day, today) + (m.age != null ? " · " + m.age + ". yaş" : ""),
             label: "Yıllık bölüm",
-            title: m.title || "",
-            text: m.text || "",
+            title: censorIntimate(m.title || ""),
+            text: censorIntimate(m.text || ""),
           };
         }
         if (m.kind === "weekly") {
@@ -1418,7 +1439,7 @@
             day: formatDayLabel(m.day, today),
             label: "Haftalık özet",
             title: "",
-            text: m.text || "",
+            text: censorIntimate(m.text || ""),
           };
         }
         if (m.kind === "reflection") {
@@ -1427,7 +1448,7 @@
             day: formatDayLabel(m.day, today),
             label: "Yansıma",
             title: "",
-            text: m.text || "",
+            text: censorIntimate(m.text || ""),
           };
         }
         if (m.kind === "milestone") {
@@ -1465,18 +1486,19 @@
             home.memorial.day || home.memorial.death_day || home.memorial.date,
             today
           ),
-          text:
+          text: censorIntimate(
             home.memorial.text ||
-            home.memorial.body ||
-            home.memorial.death_note ||
-            "",
+              home.memorial.body ||
+              home.memorial.death_note ||
+              ""
+          ),
         }
       : !alive && ag.death_cause
         ? {
             cause: ag.death_cause,
             room: ROOM_TR[ag.death_room] || ag.death_room || "—",
             date: formatDayLabel(ag.death_day, today),
-            text: ag.death_note || "",
+            text: censorIntimate(ag.death_note || ""),
           }
         : null;
 
@@ -1549,7 +1571,7 @@
       savingsGoal,
       alerts: mapAlerts(home.alerts),
       thoughts: mapThoughts(home.thoughts),
-      digest: home.digest || null,
+      digest: home.digest ? censorIntimate(home.digest) : null,
       lifeLog,
       journal,
       needsTrend,
@@ -1590,26 +1612,77 @@
     };
   }
 
+  /* Ortak akış kartı (K8) — web SSOT. Ham /api/feed değil; UI yalnız bu şekli çizer.
+     {
+       who, caption, ago, hue, image_url,
+       likes: number,
+       liked_by: string[],          // görünen adlar (sıra korunur)
+       likes_label: string,         // "Mira beğendi" / "Mira ve Ege beğendi" / …
+       comments: number,
+       comment_preview: {who,text}[]  // salt okunur yorum satırları (tavanlı)
+     }
+  */
+  const FEED_COMMENT_PREVIEW_MAX = 12;
+
+  function agentDisplayName(agentId, names, fallback) {
+    if (!agentId) return fallback || "Birisi";
+    return (names && names[agentId]) || fallback || agentId || "Birisi";
+  }
+
+  function formatLikesLabel(likedBy, likeCount) {
+    const named = (Array.isArray(likedBy) ? likedBy : []).filter(Boolean);
+    const n = Math.max(Number(likeCount) || 0, named.length);
+    if (n <= 0) return "";
+    if (!named.length) return n === 1 ? "1 kişi beğendi" : `${n} kişi beğendi`;
+    if (named.length === 1) return `${named[0]} beğendi`;
+    if (named.length === 2) return `${named[0]} ve ${named[1]} beğendi`;
+    if (named.length === 3 && n <= 3) {
+      return `${named[0]}, ${named[1]} ve ${named[2]} beğendi`;
+    }
+    return `${named[0]}, ${named[1]} ve ${n - 2} kişi beğendi`;
+  }
+
   function mapFeed(posts, names, todayIso, nowMin) {
+    const nameMap = names || {};
     return (posts || []).map((p) => {
-      const who = p.author_name || names[p.author_id] || p.author_id || "Birisi";
-      const likes = Array.isArray(p.likes) ? p.likes.length : Number(p.likes) || 0;
-      const comments = Array.isArray(p.comments) ? p.comments.length : Number(p.comments) || 0;
-      const preview = Array.isArray(p.comments)
-        ? p.comments.slice(0, 2).map((c) => ({
-            who: c.author_name || names[c.author_id] || "Birisi",
-            text: c.text || "",
-          }))
-        : [];
+      const who = p.author_name || agentDisplayName(p.author_id, nameMap);
+      const likeRows = Array.isArray(p.likes) ? p.likes : [];
+      const liked_by = likeRows
+        .map((row) => {
+          if (typeof row === "string") return agentDisplayName(row, nameMap);
+          const id = row && row.agent_id;
+          return id ? agentDisplayName(id, nameMap) : null;
+        })
+        .filter(Boolean);
+      const likes =
+        liked_by.length ||
+        (typeof p.likes === "number" ? p.likes : 0) ||
+        0;
+      const commentRows = Array.isArray(p.comments) ? p.comments : [];
+      const comments =
+        commentRows.length ||
+        (typeof p.comments === "number" ? p.comments : 0) ||
+        0;
+      const comment_preview = commentRows
+        .slice(0, FEED_COMMENT_PREVIEW_MAX)
+        .map((c) => ({
+          who:
+            (c && c.author_name) ||
+            agentDisplayName(c && c.author_id, nameMap),
+          text: censorIntimate((c && c.text) || ""),
+        }))
+        .filter((c) => c.text);
       return {
         who,
-        caption: p.caption || "",
+        caption: censorIntimate(p.caption || ""),
         ago: agoFrom(p.day, p.minute, todayIso, nowMin),
         likes,
+        liked_by,
+        likes_label: formatLikesLabel(liked_by, likes),
         comments,
         hue: hueOf(who),
         image_url: p.image_url || null,
-        comment_preview: preview,
+        comment_preview,
       };
     });
   }
@@ -1633,7 +1706,7 @@
           : "",
         thread: msgs.map((m) => ({
           who: names[m.author] || m.author,
-          text: m.text || "",
+          text: censorIntimate(m.text || ""),
           t: clockFromMinute(m.minute),
           image_url:
             (m.attachment && m.attachment.status === "ok" && m.attachment.url) ||
@@ -1672,8 +1745,8 @@
     return {
       tier: ev.tier || "",
       day: ev.day || "",
-      headline: pending ? "" : ev.headline || "",
-      body: pending ? "" : ev.body || "",
+      headline: pending ? "" : censorIntimate(ev.headline || ""),
+      body: pending ? "" : censorIntimate(ev.body || ""),
       pending,
       chips: chips.filter(Boolean).slice(0, 4),
     };
@@ -2069,12 +2142,14 @@
     mapHome,
     mapCast,
     mapFeed,
+    formatLikesLabel,
     mapStoriesFromFeed,
     mapThreads,
     mapWorld,
     hueOf,
     archetypeTr,
     mapPunchLine,
+    censorIntimate,
     lifeStageTr,
     intentTr,
     atomsTr,

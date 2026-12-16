@@ -198,8 +198,9 @@ class IpipValuesAndSoftTests(unittest.TestCase):
             },
             "2026-12-15",
         )
-        self.assertTrue(any("rahat" in n for n in soft["notes"]))
-        self.assertFalse(any("rahat görünüyor" in n for n in hard["notes"]))
+        self.assertTrue(any("konfor kopyası" in n or "rahat" in n for n in soft["notes"]))
+        self.assertFalse(any("konfor kopyası" in n for n in hard["notes"]))
+        self.assertFalse(any("sürtünme" in n for n in soft["notes"]))
 
     def test_llm_personality_includes_value_chips_when_extreme(self):
         vals = {k: 0.5 for k in pers.VALUE_KEYS}

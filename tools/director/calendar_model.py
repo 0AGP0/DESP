@@ -67,7 +67,9 @@ SEASON_CATALOG_TAG = {
     "sonbahar": "sonbahar / sıcak içecek / kitap",
 }
 
-NEWS_SYSTEM = """Yaşayan bir şehir için gündem/mahalle haberi yaz. Konu serbest — sansür yok.
+NEWS_SYSTEM = """Yaşayan bir şehir için gündem/mahalle haberi yaz. Konu serbest — soft sansür yok.
+Suç, ekonomi baskısı, skandal, grev, nefret, şiddet haberi, dijital drama serbest.
+Yalnız açık cinsel/mahrem betimleme yazma (örtük kalabilir). Wellness klişesi yok.
 
 Kurallar:
 - Metinde asla "kurgusal", "hayali", "simülasyon", "oyun" kelimeleri geçmesin (dördüncü duvar).

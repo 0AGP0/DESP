@@ -54,6 +54,7 @@ def _collapse_repeat_words(text: str) -> str:
 
 
 MEDIA_SYSTEM = """Evde yaşayan bir karakter için özgün kültür/hobi öğeleri ve o günkü günlük yaşam detaylarını üret.
+Soft sansür yok (karanlık dizi, sert müzik, ağır kitap, junk food). Açık cinsel isim/betim yok. Hep "sakin/huzur" olmasın.
 
 Kurallar:
 - Gerçek yazar, sanatçı, kitap, dizi, marka veya şarkı adı KOPYALAMA; bu dünyaya ait özgün, doğal Türkçe isimler uydur.

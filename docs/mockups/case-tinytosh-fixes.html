@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tinytosh — üç düzeltme ayrı</title>
+  <style>
+    :root {
+      --bg: #12141a;
+      --text: #e8eaed;
+      --muted: #9aa3ad;
+      --line: #2a3140;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font-family: "Segoe UI", system-ui, sans-serif; }
+    body.home { overflow: auto; }
+    body.view { overflow: hidden; }
+    #home { max-width: 760px; margin: 0 auto; padding: 36px 20px 48px; }
+    #home h1 { margin: 0 0 8px; font-size: 22px; }
+    #home p { margin: 0 0 22px; color: var(--muted); line-height: 1.45; }
+    .cards { display: grid; gap: 12px; }
+    a.card {
+      display: block; text-decoration: none; color: inherit;
+      padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px;
+      background: #1a1e28;
+    }
+    a.card:hover { border-color: #60a5fa; }
+    a.card b { display: block; font-size: 16px; margin-bottom: 4px; }
+    a.card span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+    #top {
+      position: absolute; z-index: 3; left: 0; right: 0; top: 0;
+      padding: 12px 16px 10px;
+      background: linear-gradient(180deg, #0f1218f2, #0f1218cc 70%, transparent);
+      pointer-events: none;
+    }
+    #top h1 { margin: 0 0 6px; font-size: 16px; }
+    #top .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .chip {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px; font-size: 12px;
+      border: 1px solid #334; background: #1c2230; color: var(--text);
+    }
+    .chip label, .chip button, a.chip { cursor: pointer; color: inherit; text-decoration: none; background: none; border: 0; font: inherit; }
+    #split { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; }
+    .pane { position: relative; border-right: 1px solid var(--line); }
+    .pane:last-child { border-right: 0; }
+    .pane canvas { display: block; width: 100%; height: 100%; }
+    .tag {
+      position: absolute; z-index: 2; left: 12px; bottom: 12px;
+      padding: 8px 12px; border-radius: 8px; background: #0b0e14e6;
+      border: 1px solid #333; font-size: 12px; line-height: 1.45; max-width: 92%;
+      pointer-events: none;
+    }
+    .tag h2 { margin: 0 0 4px; font-size: 13px; }
+    .tag ul { margin: 0; padding-left: 16px; color: var(--muted); }
+    #status { position: absolute; z-index: 5; left: 16px; top: 78px; font-size: 12px; color: var(--muted); }
+    #split { padding-top: 0; }
+    .hide { display: none !important; }
+  </style>
+</head>
+<body class="home">
+  <div id="home">
+    <h1>Üç düzeltme, ayrı ayrı</h1>
+    <p>Her kartta yalnız bir şey değişir. Diğerleri olduğu gibi kalır. Şimdiki birleşik bakış duruyor.</p>
+    <div class="cards">
+      <a class="card" href="?bak=cizgi">
+        <b>1 · Çizilen pencere çizgisi</b>
+        <span>Kapak aynı. Yalnız çizgi gerçek dudağa ve ölçülen deliğe oturur.</span>
+      </a>
+      <a class="card" href="?bak=yuzey">
+        <b>2 · Pencere yüzeyi</b>
+        <span>Ana kasa aynı. Delik yerinde kalır; alın kabuğa oturur.</span>
+      </a>
+      <a class="card" href="?bak=oyuk">
+        <b>3 · Ana kasa üst oyuğu</b>
+        <span>Kapak aynı. Oyuk tepeden açılır, derinlik 3 mm kalır.</span>
+      </a>
+    </div>
+    <p style="margin-top:18px"><a href="./case-tinytosh-compare.html" style="color:#93c5fd">Şimdiki birleşik bakış</a></p>
+  </div>
+
+  <div id="view" class="hide">
+    <div id="top">
+      <h1 id="title">Bakış</h1>
+      <div class="row">
+        <a class="chip" href="./case-tinytosh-fixes.html">← üç düzeltme</a>
+        <span class="chip"><label><input type="checkbox" id="togGhost" /> Saydam</label></span>
+        <span class="chip"><label><input type="checkbox" id="togLine" /> Pencere çizgisi</label></span>
+        <span class="chip hide" id="camRow">
+          <button type="button" id="camFront">Önden</button>
+          ·
+          <button type="button" id="camTop">Üstten</button>
+        </span>
+      </div>
+    </div>
+    <div id="status">Yükleniyor…</div>
+    <div id="split">
+      <div class="pane" id="paneL"><div class="tag" id="tagL"></div></div>
+      <div class="pane" id="paneR"><div class="tag" id="tagR"></div></div>
+    </div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+  import * as THREE from "three";
+  import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+  import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+  const mode = new URLSearchParams(location.search).get("bak");
+  if (!mode) {
+    // ana seçim
+  } else {
+    document.body.className = "view";
+    document.getElementById("home").classList.add("hide");
+    document.getElementById("view").classList.remove("hide");
+    start(mode).catch((e) => {
+      console.error(e);
+      document.getElementById("status").textContent = "Hata: " + e.message;
+    });
+  }
+
+  const loader = new STLLoader();
+
+  function makeView(pane) {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x12141a);
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.5, 400);
+    camera.up.set(0, 0, 1);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    pane.insertBefore(renderer.domElement, pane.firstChild);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    scene.add(new THREE.AmbientLight(0xfff2dd, 0.55));
+    const d = new THREE.DirectionalLight(0xffffff, 1.05);
+    d.position.set(40, -50, 70);
+    scene.add(d);
+    scene.add(new THREE.DirectionalLight(0x8899aa, 0.35).translateX(-30).translateY(40).translateZ(20));
+    return { scene, camera, renderer, controls };
+  }
+
+  function winRim(win, color, yFront) {
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.PlaneGeometry(win.dx, win.dz)),
+      new THREE.LineBasicMaterial({ color })
+    );
+    edges.rotation.x = Math.PI / 2;
+    edges.position.set(win.cx ?? 0, yFront + 0.12, win.cz);
+    edges.name = "rim";
+    return edges;
+  }
+
+  function makeMat(color, ghost) {
+    return new THREE.MeshStandardMaterial({
+      color, metalness: 0.04, roughness: 0.7, side: THREE.DoubleSide,
+      transparent: ghost, opacity: ghost ? 0.38 : 1, depthWrite: !ghost,
+    });
+  }
+
+  async function loadMesh(url, color, ghost) {
+    const geo = await new Promise((res, rej) => loader.load(url, res, undefined, rej));
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, makeMat(color, ghost));
+  }
+
+  function fillTag(el, title, lines) {
+    el.innerHTML = `<h2>${title}</h2><ul>${lines.map((n) => `<li>${n}</li>`).join("")}</ul>`;
+  }
+
+  function fitFront(view, target) {
+    view.controls.target.set(target.x, target.y, target.z);
+    view.camera.position.set(target.x, target.y + 108, target.z);
+    view.camera.near = 0.2;
+    view.camera.far = 600;
+    view.camera.updateProjectionMatrix();
+    view.controls.update();
+  }
+
+  function fitAngle(view, target) {
+    view.controls.target.set(target.x, target.y, target.z);
+    view.camera.position.set(target.x + 36, target.y + 78, target.z + 28);
+    view.camera.near = 0.2;
+    view.camera.far = 600;
+    view.camera.updateProjectionMatrix();
+    view.controls.update();
+  }
+
+  function fitMain(view, target) {
+    view.controls.target.set(target.x, target.y, target.z);
+    view.camera.position.set(target.x + 16, target.y + 28, target.z + 14);
+    view.camera.near = 0.2;
+    view.camera.far = 600;
+    view.camera.updateProjectionMatrix();
+    view.controls.update();
+  }
+
+  function fitTop(view, target) {
+    view.controls.target.set(target.x, target.y, target.z);
+    view.camera.position.set(target.x + 6, target.y + 10, target.z + 46);
+    view.camera.near = 0.2;
+    view.camera.far = 600;
+    view.camera.updateProjectionMatrix();
+    view.controls.update();
+  }
+
+  async function start(mode) {
+    const bust = Date.now();
+    const meta = await fetch("./cad/output/tinytosh_fixes_meta.json?v=" + bust).then((r) => r.json());
+    const ghostBox = document.getElementById("togGhost");
+    const lineBox = document.getElementById("togLine");
+    const title = document.getElementById("title");
+    const status = document.getElementById("status");
+
+    let left, right, ghost, showLine, kind;
+    if (mode === "cizgi") {
+      title.textContent = "1 · Yalnız çizilen pencere çizgisi";
+      ghost = true;
+      showLine = true;
+      kind = "cover";
+      left = {
+        title: "Şimdiki çizgi",
+        url: meta.compare_cover.stl_cover,
+        color: 0xd4c4cc,
+        lines: ["Kapak değişmedi", "Çizgi önde, kutu 19–29"],
+        win: meta.old_ssot_win,
+        y: meta.old_overlay_y,
+        rim: 0xf472b6,
+      };
+      right = {
+        title: "Düzeltilmiş çizgi",
+        url: meta.compare_cover.stl_cover,
+        color: 0xd4c4cc,
+        lines: [
+          "Kapak değişmedi",
+          `Çizgi dudakta · delik ${meta.compare_cover.win.z0}–${meta.compare_cover.win.z1}`,
+        ],
+        win: meta.compare_cover.win,
+        y: meta.compare_cover.lip_y,
+        rim: 0x34d399,
+      };
+    } else if (mode === "yuzey") {
+      title.textContent = "2 · Yalnız pencere yüzeyi";
+      ghost = false;
+      showLine = false;
+      kind = "cover";
+      left = {
+        title: "Şimdiki kapak",
+        url: meta.compare_cover.stl_cover,
+        color: 0xc4bfb6,
+        lines: ["Alın öne kabarmış", "Kapak şimdiki hali"],
+        win: meta.compare_cover.win,
+        y: meta.compare_cover.lip_y,
+        rim: 0xf472b6,
+      };
+      right = {
+        title: "Yüzeye oturan pencere",
+        url: meta.yfollow_cover.stl_cover,
+        color: 0xd4c4cc,
+        lines: ["Delik aynı yerde", "Alın kabuğa oturdu"],
+        win: meta.yfollow_cover.win,
+        y: meta.yfollow_cover.lip_y,
+        rim: 0x34d399,
+      };
+    } else if (mode === "oyuk") {
+      title.textContent = "3 · Yalnız ana kasa üst oyuğu";
+      ghost = false;
+      showLine = false;
+      kind = "main";
+      document.getElementById("camRow").classList.remove("hide");
+      left = {
+        title: "Şimdiki ana kasa",
+        url: meta.compare_main.stl_main,
+        color: 0xc4bfb6,
+        lines: ["Oyuk tepeye çıkmıyor", "Ön yüz daha derin oyulmuş"],
+      };
+      right = {
+        title: "Temiz üst oyuk",
+        url: meta.r1_main.stl_main,
+        color: 0xd4c4cc,
+        lines: ["Kesici tepeden çıktı", "Derinlik 3 mm"],
+      };
+    } else {
+      throw new Error("bilinmeyen bakış");
+    }
+
+    ghostBox.checked = ghost;
+    lineBox.checked = showLine;
+    if (kind === "main") lineBox.parentElement.parentElement.classList.add("hide");
+
+    const viewL = makeView(document.getElementById("paneL"));
+    const viewR = makeView(document.getElementById("paneR"));
+    const [meshL, meshR] = await Promise.all([
+      loadMesh(left.url + "?v=" + bust, left.color, ghost),
+      loadMesh(right.url + "?v=" + bust, right.color, ghost),
+    ]);
+    const rootL = new THREE.Group();
+    const rootR = new THREE.Group();
+    rootL.add(meshL);
+    rootR.add(meshR);
+    if (kind === "cover") {
+      rootL.add(winRim(left.win, left.rim, left.y));
+      rootR.add(winRim(right.win, right.rim, right.y));
+      rootL.getObjectByName("rim").visible = showLine;
+      rootR.getObjectByName("rim").visible = showLine;
+    }
+    viewL.scene.add(rootL);
+    viewR.scene.add(rootR);
+    fillTag(document.getElementById("tagL"), left.title, left.lines);
+    fillTag(document.getElementById("tagR"), right.title, right.lines);
+
+    const target = kind === "main"
+      ? { x: 0, y: 24, z: 38.4 }
+      : { x: 0, y: 31, z: 20 };
+    const fit = kind === "main" ? fitMain : (mode === "yuzey" ? fitAngle : fitFront);
+    fit(viewL, target);
+    fit(viewR, target);
+
+    viewL.controls.addEventListener("change", () => {
+      viewR.camera.position.copy(viewL.camera.position);
+      viewR.controls.target.copy(viewL.controls.target);
+    });
+
+    function setGhost(on) {
+      for (const mesh of [meshL, meshR]) {
+        const c = mesh.material.color.getHex();
+        mesh.material.dispose();
+        mesh.material = makeMat(c, on);
+      }
+    }
+    ghostBox.onchange = (e) => setGhost(e.target.checked);
+    lineBox.onchange = (e) => {
+      const a = rootL.getObjectByName("rim");
+      const b = rootR.getObjectByName("rim");
+      if (a) a.visible = e.target.checked;
+      if (b) b.visible = e.target.checked;
+    };
+    document.getElementById("camFront").onclick = () => {
+      fitFront(viewL, target);
+      fitFront(viewR, target);
+    };
+    document.getElementById("camTop").onclick = () => {
+      fitTop(viewL, target);
+      fitTop(viewR, target);
+    };
+
+    function resize() {
+      for (const [pane, view] of [
+        [document.getElementById("paneL"), viewL],
+        [document.getElementById("paneR"), viewR],
+      ]) {
+        const w = pane.clientWidth, h = pane.clientHeight;
+        view.camera.aspect = w / Math.max(h, 1);
+        view.camera.updateProjectionMatrix();
+        view.renderer.setSize(w, h, false);
+      }
+    }
+    window.addEventListener("resize", resize);
+    resize();
+    (function tick() {
+      viewL.controls.update();
+      viewR.controls.update();
+      viewL.renderer.render(viewL.scene, viewL.camera);
+      viewR.renderer.render(viewR.scene, viewR.camera);
+      requestAnimationFrame(tick);
+    })();
+    status.textContent = title.textContent;
+  }
+  </script>
+</body>
+</html>

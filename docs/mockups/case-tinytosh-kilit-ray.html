@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tinytosh — ön kasa kilit rayı</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #161410; color: #f3eadc;
+      font-family: system-ui, sans-serif; overflow: hidden; }
+    #ui {
+      position: absolute; z-index: 2; left: 14px; top: 14px; width: 320px;
+      background: rgba(22,20,17,.92); border: 1px solid #4a4338;
+      border-radius: 12px; padding: 14px;
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; font-weight: 650; }
+    p { margin: 0 0 10px; color: #d9cbb8; font-size: 13px; line-height: 1.45; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    button {
+      background: #2c281f; color: #f3eadc; border: 1px solid #564c3e;
+      border-radius: 8px; padding: 6px 11px; cursor: pointer; font: 12px system-ui, sans-serif;
+    }
+    button.on { background: #d7c09a; color: #1c1812; border-color: #d7c09a; }
+    label { display: flex; gap: 8px; align-items: center; margin: 5px 0; font-size: 13px; color: #e4d9c8; }
+    #status { margin-top: 8px; color: #f0b429; font-size: 12px; }
+    #canvas { position: absolute; inset: 0; }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: #f0b429; margin-right: 6px; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="ui">
+    <h1>Ön kasa kilit rayı</h1>
+    <p>Sarı şerit, Tinytosh ön kasasının arkasındaki uzun yan ray. Boydan boya tek parça gibi duruyor; kilit bu rayın yan yüzünden tutuyor.</p>
+    <p><span class="swatch"></span>İşaretlenen parça bu mu?</p>
+    <div class="row">
+      <button type="button" data-view="arka" class="on">Arka</button>
+      <button type="button" data-view="yan">Yan</button>
+      <button type="button" data-view="izo">İzo</button>
+    </div>
+    <label><input type="checkbox" id="showRail" checked /> Sarı ray</label>
+    <label><input type="checkbox" id="showCover" checked /> Ön kasa</label>
+    <div id="status">Yükleniyor…</div>
+  </div>
+  <div id="canvas"></div>
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+    const statusEl = document.getElementById("status");
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x161410);
+    const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.4, 500);
+    camera.up.set(0, 0, 1);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    document.getElementById("canvas").appendChild(renderer.domElement);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 30.6, 21.5);
+
+    scene.add(new THREE.HemisphereLight(0xfff4e4, 0x2a241c, 0.85));
+    const key = new THREE.DirectionalLight(0xffe8cc, 1.2);
+    key.position.set(28, 8, 48);
+    scene.add(key);
+
+    const coverGroup = new THREE.Group();
+    const railGroup = new THREE.Group();
+    scene.add(coverGroup, railGroup);
+
+    function setView(name) {
+      if (name === "arka") camera.position.set(0, -78, 22);
+      if (name === "yan") camera.position.set(96, 30.6, 22);
+      if (name === "izo") camera.position.set(58, -36, 48);
+      controls.target.set(0, 30.6, 21.5);
+      controls.update();
+      document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === name));
+    }
+
+    function railGeometry(geo) {
+      const pos = geo.getAttribute("position");
+      const keep = [];
+      for (let i = 0; i < pos.count; i += 3) {
+        let cx = 0, cy = 0, cz = 0, maxAbsX = 0;
+        for (let k = 0; k < 3; k++) {
+          const x = pos.getX(i + k), y = pos.getY(i + k), z = pos.getZ(i + k);
+          cx += x; cy += y; cz += z;
+          maxAbsX = Math.max(maxAbsX, Math.abs(x));
+        }
+        cx /= 3; cy /= 3; cz /= 3;
+        const side = Math.abs(cx) >= 12.6 && maxAbsX <= 14.55;
+        const rear = cy >= 26.0 && cy <= 29.05;
+        const tall = cz >= 1.2 && cz <= 41.2;
+        if (side && rear && tall) {
+          for (let k = 0; k < 3; k++) keep.push(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k));
+        }
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute("position", new THREE.Float32BufferAttribute(keep, 3));
+      out.computeVertexNormals();
+      return out;
+    }
+
+    new STLLoader().load("./cad/output/Tinytosh_Cover_OLED.stl?v=kilit1", (geo) => {
+      geo.computeVertexNormals();
+      const cover = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: 0xcbb79a, roughness: 0.62, metalness: 0.04, transparent: true, opacity: 0.38, side: THREE.DoubleSide,
+      }));
+      coverGroup.add(cover);
+      const railGeo = railGeometry(geo);
+      const rail = new THREE.Mesh(railGeo, new THREE.MeshStandardMaterial({
+        color: 0xffc107, roughness: 0.4, metalness: 0.02, emissive: 0x6a4a00, side: THREE.DoubleSide,
+      }));
+      railGroup.add(rail);
+      statusEl.textContent = "Sarı: ön kasanın arka yan rayı. Boy " + railGeo.getAttribute("position").count / 3 + " üçgen.";
+      setView("arka");
+    }, undefined, () => { statusEl.textContent = "Ön kasa yüklenemedi."; });
+
+    document.querySelectorAll("[data-view]").forEach((b) => b.onclick = () => setView(b.dataset.view));
+    document.getElementById("showRail").onchange = (e) => { railGroup.visible = e.target.checked; };
+    document.getElementById("showCover").onchange = (e) => { coverGroup.visible = e.target.checked; };
+    setView("arka");
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+    (function tick() {
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

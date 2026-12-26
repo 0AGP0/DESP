@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DESP — Kedi kasa</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1a1814; color: #f3eadc;
+      font-family: "Iowan Old Style", Palatino, serif; overflow: hidden; }
+    #ui {
+      position: absolute; z-index: 2; left: 14px; top: 14px; width: 300px;
+      background: rgba(22,20,17,.9); border: 1px solid #4a4338;
+      border-radius: 12px; padding: 14px 14px 12px;
+    }
+    h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .sub { margin: 4px 0 12px; color: #c2b6a4; font-size: 13px; line-height: 1.4;
+      font-family: system-ui, sans-serif; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    button {
+      background: #2c281f; color: #f3eadc; border: 1px solid #564c3e;
+      border-radius: 8px; padding: 6px 11px; cursor: pointer;
+      font: 12px system-ui, sans-serif;
+    }
+    button.on { background: #d7c09a; color: #1c1812; border-color: #d7c09a; }
+    label { display: flex; gap: 8px; align-items: center; margin: 5px 0;
+      font: 13px system-ui, sans-serif; color: #e4d9c8; cursor: pointer; }
+    #status { margin-top: 8px; color: #d7c09a; font: 12px system-ui, sans-serif; }
+    #pick { margin-top: 6px; color: #f0d36a; font: 12px system-ui, sans-serif; line-height: 1.35; }
+    #canvas { position: absolute; inset: 0; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h1>Kedi</h1>
+    <p class="sub" id="lead">Kedi başı. Pencere yanan alanı tam açar. Alt yüz düz. Kapak eteği gövdeye girer.</p>
+    <div class="row">
+      <button type="button" data-pose="birlesik" class="on">Birleşik</button>
+      <button type="button" data-pose="patlak">Patlak</button>
+      <button type="button" data-pose="takma">Takma</button>
+      <button type="button" data-pose="kilit">Kilit</button>
+    </div>
+    <div class="row">
+      <button type="button" data-view="on">Ön</button>
+      <button type="button" data-view="yan">Yan</button>
+      <button type="button" data-view="arka">Arka</button>
+      <button type="button" data-view="ust">Üst</button>
+      <button type="button" data-view="alt">Alt</button>
+      <button type="button" data-view="izo" class="on">İzo</button>
+    </div>
+    <label><input type="checkbox" id="showCover" checked /> Ön kapak</label>
+    <label><input type="checkbox" id="showMain" checked /> Gövde</label>
+    <label><input type="checkbox" id="ghost" /> Kasa saydam</label>
+    <label><input type="checkbox" id="showOled" checked /> Ekran</label>
+    <label><input type="checkbox" id="showEsp" checked /> İşlemci</label>
+    <div id="status">Yükleniyor…</div>
+    <div id="pick">Yeri modelin üstüne tıkla.</div>
+  </div>
+  <div id="canvas"></div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+    const statusEl = document.getElementById("status");
+    const leadEl = document.getElementById("lead");
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1814);
+    scene.fog = new THREE.Fog(0x1a1814, 140, 280);
+
+    const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.4, 480);
+    camera.up.set(0, 0, 1);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    document.getElementById("canvas").appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0, 28);
+
+    scene.add(new THREE.HemisphereLight(0xfff4e4, 0x2a241c, 0.78));
+    const key = new THREE.DirectionalLight(0xffe8cc, 1.28);
+    key.position.set(26, -32, 52);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x9aafc4, 0.38);
+    rim.position.set(-28, 22, 16);
+    scene.add(rim);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.2);
+    fill.position.set(8, 36, 10);
+    scene.add(fill);
+    const backLight = new THREE.DirectionalLight(0xffe2c0, 0.95);
+    backLight.position.set(-12, -48, 28);
+    scene.add(backLight);
+
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(78, 64),
+      new THREE.MeshStandardMaterial({
+        color: 0x221f1a, roughness: 0.96, metalness: 0, side: THREE.DoubleSide,
+      })
+    );
+    ground.position.z = 1.12;
+    ground.renderOrder = -1;
+    ground.material.depthWrite = false;
+    scene.add(ground);
+
+    const loader = new STLLoader();
+    const matCover = new THREE.MeshStandardMaterial({
+      color: 0xf4f1ea, roughness: 0.42, metalness: 0.02, side: THREE.DoubleSide,
+    });
+    const matMain = new THREE.MeshStandardMaterial({
+      color: 0xe7e2d8, roughness: 0.48, metalness: 0.02, side: THREE.DoubleSide,
+    });
+    const matGhost = new THREE.MeshStandardMaterial({
+      color: 0xe7e2d8, roughness: 0.48, metalness: 0.02,
+      transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const matPcb = new THREE.MeshStandardMaterial({ color: 0x1d4f8a, roughness: 0.55 });
+    const matGlass = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.18, metalness: 0.2 });
+    const matAa = new THREE.MeshStandardMaterial({
+      color: 0x8fd0ff, emissive: 0x1a4d73, roughness: 0.35,
+    });
+    const matEsp = new THREE.MeshStandardMaterial({ color: 0x1f6b45, roughness: 0.48 });
+
+    const G = {
+      cover: new THREE.Group(),
+      main: new THREE.Group(),
+      oled: new THREE.Group(),
+      esp: new THREE.Group(),
+    };
+    Object.values(G).forEach((g) => scene.add(g));
+
+    function loadStl(url, material) {
+      return new Promise((resolve, reject) => {
+        loader.load(url, (geo) => {
+          if (!geo.getAttribute("normal")) geo.computeVertexNormals();
+          resolve(new THREE.Mesh(geo, material));
+        }, undefined, reject);
+      });
+    }
+
+    function makeOled(pcbY, seatZ) {
+      const g = new THREE.Group();
+      const pcb = new THREE.Mesh(new THREE.BoxGeometry(27.3, 1.2, 27.8), matPcb);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(26.7, 1.5, 19.26), matGlass);
+      glass.position.set(0, 1.35, -27.8 / 2 + 2.5 + 19.26 / 2);
+      const aa = new THREE.Mesh(new THREE.BoxGeometry(21.74, 0.2, 10.86), matAa);
+      aa.position.set(0, 2.15, -27.8 / 2 + 12.13);
+      const rear = new THREE.Mesh(new THREE.BoxGeometry(22.4, 1.4, 16.4), matPcb);
+      rear.position.set(0, -1.3, 1.1);
+      g.add(pcb, glass, aa, rear);
+      g.position.set(0, pcbY, seatZ + 13.9);
+      return g;
+    }
+
+    let pose = "birlesik";
+
+    function paintGhost(on) {
+      G.cover.traverse((o) => { if (o.isMesh) o.material = on ? matGhost : matCover; });
+      G.main.traverse((o) => { if (o.isMesh) o.material = on ? matGhost : matMain; });
+    }
+
+    function setPose(name) {
+      pose = name;
+      const explode = name === "patlak" ? 20 : name === "kilit" ? 9 : 0;
+      const insertBack = name === "takma" ? -4.6 : 0;
+      G.cover.position.set(0, explode, 0);
+      G.oled.position.set(0, explode + insertBack, 0);
+      G.main.position.set(0, name === "patlak" ? -8 : 0, 0);
+      G.esp.position.set(0, name === "patlak" ? -8 : 0, 0);
+      const hideBody = name === "takma";
+      document.getElementById("showMain").checked = !hideBody;
+      document.getElementById("showEsp").checked = !hideBody;
+      document.getElementById("showOled").checked = true;
+      document.getElementById("showCover").checked = true;
+      G.main.visible = !hideBody;
+      G.esp.visible = !hideBody;
+      G.oled.visible = true;
+      G.cover.visible = true;
+      document.getElementById("ghost").checked = name === "kilit";
+      paintGhost(name === "kilit");
+      document.querySelectorAll("[data-pose]").forEach((b) => b.classList.toggle("on", b.dataset.pose === name));
+      if (name === "birlesik") {
+        leadEl.textContent = "Kedi başı. Pencere yanan alanı tam açar. Alt yüz düz. Kapak eteği gövdeye girer.";
+        setView("izo");
+      } else if (name === "patlak") {
+        leadEl.textContent = "Kapak ve gövde ayrı. Ekran kapakta, işlemci gövde tabanında.";
+        setView("izo");
+      } else if (name === "takma") {
+        leadEl.textContent = "Kapak ayrıyken ekran arkadan raya kayar, pin kenarı rafa oturur. Sonra kapak gövdeye kilitlenir.";
+        setView("yan");
+      } else {
+        leadEl.textContent = "Kasa saydam. Etek birleşimi ve iç yerleşim görünür.";
+        setView("yan");
+      }
+    }
+
+    function setView(name) {
+      const cy = pose === "patlak" ? 6 : 0;
+      const cz = 30;
+      const damp = controls.enableDamping;
+      controls.enableDamping = false;
+      camera.up.set(0, 0, 1);
+      if (name === "on") camera.position.set(0, cy + 156, cz);
+      if (name === "yan") camera.position.set(156, cy, cz);
+      if (name === "arka") camera.position.set(0, cy - 156, cz);
+      if (name === "ust") {
+        camera.up.set(0, 1, 0);
+        camera.position.set(0, cy, 156);
+      }
+      if (name === "alt") camera.position.set(32, cy + 12, -110);
+      if (name === "izo") camera.position.set(78, cy + 112, 72);
+      controls.target.set(0, cy, cz);
+      controls.update();
+      controls.enableDamping = damp;
+      document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === name));
+    }
+
+    Promise.all([
+      loadStl("./cad/output/kedi/Kedi_Cover.stl?v=11", matCover),
+      loadStl("./cad/output/kedi/Kedi_Main.stl?v=11", matMain),
+      loadStl("./models/esp32-c3-supermini.stl?v=11", matEsp),
+      fetch("./cad/output/kedi/kedi_meta.json?v=11").then((r) => r.json()),
+    ]).then(([cover, main, esp, meta]) => {
+      G.cover.add(cover);
+      G.main.add(main);
+      const seat = (meta.measured.seat_z && meta.measured.seat_z > 6)
+        ? meta.measured.seat_z
+        : (meta.oled.seat_z_design ?? 9.4);
+      const pcbY = meta.measured.pcb_y ?? meta.oled.pcb_y ?? 13.6;
+      G.oled.add(makeOled(pcbY, seat));
+      G.oled.userData.seat = { pcbY, z: seat };
+
+      esp.rotation.z = Math.PI / 2;
+      esp.geometry.computeBoundingBox();
+      const bb = esp.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().makeRotationZ(Math.PI / 2));
+      const usbY = meta.main_usb_y ?? -17.95;
+      const z0 = meta.c3.z ?? 1.3;
+      esp.position.set(
+        -(bb.min.x + bb.max.x) / 2,
+        usbY - bb.min.y,
+        z0 - bb.min.z
+      );
+      G.esp.add(esp);
+
+      setPose("birlesik");
+      const a = meta.measured.assembled;
+      const w = meta.measured.window;
+      statusEl.textContent =
+        `${a[0]} × ${a[1]} × ${a[2]} mm · pencere ${w.w} × ${w.h} · raf ${meta.measured.seat_z}`;
+    }).catch((err) => {
+      statusEl.textContent = "Yüklenemedi";
+      console.error(err);
+    });
+
+    document.querySelectorAll("[data-pose]").forEach((b) => b.addEventListener("click", () => setPose(b.dataset.pose)));
+    document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+    document.getElementById("showCover").onchange = (e) => { G.cover.visible = e.target.checked; };
+    document.getElementById("showMain").onchange = (e) => { G.main.visible = e.target.checked; };
+    document.getElementById("showOled").onchange = (e) => { G.oled.visible = e.target.checked; };
+    document.getElementById("showEsp").onchange = (e) => { G.esp.visible = e.target.checked; };
+    document.getElementById("ghost").onchange = (e) => paintGhost(e.target.checked);
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const pickEl = document.getElementById("pick");
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.6, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0x6a4a00, roughness: 0.35 })
+    );
+    marker.visible = false;
+    scene.add(marker);
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downX = 0;
+    let downY = 0;
+    let lastPick = null;
+
+    function partName(obj) {
+      let node = obj;
+      while (node) {
+        if (node === G.cover) return "ön kapak";
+        if (node === G.main) return "gövde";
+        if (node === G.oled) return "ekran";
+        if (node === G.esp) return "işlemci";
+        node = node.parent;
+      }
+      return "parça";
+    }
+
+    renderer.domElement.addEventListener("pointerdown", (e) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    });
+    renderer.domElement.addEventListener("pointerup", (e) => {
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects([G.cover, G.main, G.oled, G.esp], true);
+      if (!hits.length) return;
+      const hit = hits[0];
+      const local = hit.object.worldToLocal(hit.point.clone());
+      marker.position.copy(hit.point);
+      marker.visible = true;
+      lastPick = {
+        part: partName(hit.object),
+        x: Number(local.x.toFixed(2)),
+        y: Number(local.y.toFixed(2)),
+        z: Number(local.z.toFixed(2)),
+      };
+      pickEl.textContent =
+        `Seçilen yer: ${lastPick.part} · X ${lastPick.x} · Y ${lastPick.y} · Z ${lastPick.z}`;
+    });
+
+    window.__kedi = { camera, controls, scene, G, getPick: () => lastPick };
+    (function tick() {
+      requestAnimationFrame(tick);
+      controls.update();
+      renderer.render(scene, camera);
+    })();
+  </script>
+</body>
+</html>

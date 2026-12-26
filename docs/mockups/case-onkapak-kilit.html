@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DESP — ön kasa etek rayı</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1a1814; color: #f3eadc;
+      font-family: system-ui, sans-serif; overflow: hidden; }
+    #ui {
+      position: absolute; z-index: 2; left: 14px; top: 14px; width: 336px;
+      background: rgba(22,20,17,.92); border: 1px solid #4a4338;
+      border-radius: 12px; padding: 14px;
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; font-weight: 650; }
+    p { margin: 0 0 10px; color: #d9cbb8; font-size: 13px; line-height: 1.45; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    button {
+      background: #2c281f; color: #f3eadc; border: 1px solid #564c3e;
+      border-radius: 8px; padding: 6px 11px; cursor: pointer; font: 12px system-ui, sans-serif;
+    }
+    button.on { background: #d7c09a; color: #1c1812; border-color: #d7c09a; }
+    label { display: flex; gap: 8px; align-items: center; margin: 5px 0; font-size: 13px; color: #e4d9c8; }
+    #status { margin-top: 8px; color: #f0b429; font-size: 12px; }
+    #canvas { position: absolute; inset: 0; }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+    .sari { background: #f0b429; }
+    .turuncu { background: #e07a2f; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="ui">
+    <h1>Etek yan rayı</h1>
+    <p>Sarı parça, az önce işaretlediğim küçük kaburganın oturduğu uzun yan duvar. Ön kasanın arkasındaki etek rayı. Boyu neredeyse kasa kadar; ön gövdeye boydan yapışık değil, alt uçtan birleşiyor.</p>
+    <p><span class="swatch sari"></span>Uzun yan ray<br /><span class="swatch turuncu"></span>Üstündeki küçük kilit kaburgası</p>
+    <p>Kastettiğin büyük parça bu mu?</p>
+    <div class="row">
+      <button type="button" data-view="arka" class="on">Arka</button>
+      <button type="button" data-view="yan">Yan</button>
+      <button type="button" data-view="alt">Alt uç</button>
+    </div>
+    <label><input type="checkbox" id="showRail" checked /> Sarı ray</label>
+    <label><input type="checkbox" id="showHook" checked /> Küçük kaburga</label>
+    <label><input type="checkbox" id="showCover" checked /> Ön kasa</label>
+    <div id="status">Yükleniyor…</div>
+  </div>
+  <div id="canvas"></div>
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+    const statusEl = document.getElementById("status");
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1814);
+    const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.2, 400);
+    camera.up.set(0, 0, 1);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    document.getElementById("canvas").appendChild(renderer.domElement);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.HemisphereLight(0xfff4e4, 0x2a241c, 0.84));
+    const key = new THREE.DirectionalLight(0xffe8cc, 1.2);
+    key.position.set(24, -30, 48);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.3);
+    fill.position.set(-16, 18, 14);
+    scene.add(fill);
+
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(70, 48),
+      new THREE.MeshStandardMaterial({
+        color: 0x221f1a, roughness: 0.96, metalness: 0, side: THREE.DoubleSide,
+      })
+    );
+    ground.position.z = -0.56;
+    ground.renderOrder = -1;
+    ground.material.depthWrite = false;
+    scene.add(ground);
+
+    const coverGroup = new THREE.Group();
+    const railGroup = new THREE.Group();
+    const hookGroup = new THREE.Group();
+    scene.add(coverGroup, railGroup, hookGroup);
+
+    function setView(name) {
+      camera.up.set(0, 0, 1);
+      if (name === "arka") {
+        camera.position.set(4, -88, 22);
+        controls.target.set(0, -0.4, 18.4);
+      }
+      if (name === "yan") {
+        camera.position.set(52, -14, 18);
+        controls.target.set(6, -0.8, 18.0);
+      }
+      if (name === "alt") {
+        camera.position.set(22, -24, -4);
+        controls.target.set(8, -1.0, 8);
+      }
+      controls.update();
+      document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === name));
+    }
+
+    function takeFaces(geo, keepFace) {
+      const pos = geo.getAttribute("position");
+      const keep = [];
+      for (let i = 0; i < pos.count; i += 3) {
+        let cx = 0, cy = 0, cz = 0, minAbsX = 99, maxAbsX = 0;
+        for (let k = 0; k < 3; k++) {
+          const x = pos.getX(i + k), y = pos.getY(i + k), z = pos.getZ(i + k);
+          cx += x; cy += y; cz += z;
+          minAbsX = Math.min(minAbsX, Math.abs(x));
+          maxAbsX = Math.max(maxAbsX, Math.abs(x));
+        }
+        cx /= 3; cy /= 3; cz /= 3;
+        if (keepFace(cx, cy, cz, minAbsX, maxAbsX)) {
+          for (let k = 0; k < 3; k++) keep.push(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k));
+        }
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute("position", new THREE.Float32BufferAttribute(keep, 3));
+      out.computeVertexNormals();
+      return out;
+    }
+
+    function isHook(cx, cy, cz, minAbsX, maxAbsX) {
+      return Math.abs(cx) >= 13.35 && maxAbsX <= 14.2 && cy >= -2.58 && cy <= -1.02 && cz >= 14.85 && cz <= 22.45;
+    }
+
+    function isRail(cx, cy, cz, minAbsX, maxAbsX) {
+      if (isHook(cx, cy, cz, minAbsX, maxAbsX)) return false;
+      const side = Math.abs(cx) >= 11.7 && maxAbsX <= 13.7 && minAbsX >= 11.4;
+      const rear = cy >= -2.68 && cy <= 0.18;
+      const tall = cz >= 1.35 && cz <= 35.35;
+      return side && rear && tall;
+    }
+
+    new STLLoader().load("./cad/output/onkapak/OnKapak.stl?v=etek1", (geo) => {
+      geo.computeVertexNormals();
+      const cover = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: 0xcbb79a, roughness: 0.55, metalness: 0.03, transparent: true, opacity: 0.38, side: THREE.DoubleSide,
+      }));
+      coverGroup.add(cover);
+
+      const railGeo = takeFaces(geo, isRail);
+      railGroup.add(new THREE.Mesh(railGeo, new THREE.MeshStandardMaterial({
+        color: 0xffc107, roughness: 0.4, metalness: 0.02, emissive: 0x6a4a00,
+        side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      })));
+
+      const hookGeo = takeFaces(geo, isHook);
+      hookGroup.add(new THREE.Mesh(hookGeo, new THREE.MeshStandardMaterial({
+        color: 0xe07a2f, roughness: 0.42, metalness: 0.02, emissive: 0x5a2808,
+        side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      })));
+
+      statusEl.textContent = "Sarı: uzun yan ray. Turuncu: rayın üstündeki küçük kaburga.";
+      setView("arka");
+    }, undefined, () => { statusEl.textContent = "Ön kasa yüklenemedi."; });
+
+    document.querySelectorAll("[data-view]").forEach((b) => b.onclick = () => setView(b.dataset.view));
+    document.getElementById("showRail").onchange = (e) => { railGroup.visible = e.target.checked; };
+    document.getElementById("showHook").onchange = (e) => { hookGroup.visible = e.target.checked; };
+    document.getElementById("showCover").onchange = (e) => { coverGroup.visible = e.target.checked; };
+    setView("arka");
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+    window.__etek = { camera, controls, scene, railGroup, hookGroup };
+    (function tick() {
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

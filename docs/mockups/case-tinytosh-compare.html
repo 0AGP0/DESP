@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DESP — Tinytosh şimdi vs yeni + OLED 1:1</title>
+  <style>
+    :root {
+      --bg: #12141a;
+      --panel: #1a1e28;
+      --now: #60a5fa;
+      --new: #f472b6;
+      --ok: #34d399;
+      --bad: #f87171;
+      --warn: #fbbf24;
+      --text: #e8eaed;
+      --muted: #9aa3ad;
+      --aa: #4ade80;
+      --pcb: #1f4d2e;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+    #top {
+      position: absolute; z-index: 3; left: 0; right: 0; top: 0;
+      padding: 12px 16px 10px; background: linear-gradient(180deg, #0f1218f2, #0f1218cc 70%, transparent);
+      pointer-events: none;
+    }
+    #top h1 { margin: 0 0 6px; font-size: 16px; font-weight: 650; }
+    #top .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .chip {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px; font-size: 12px; border: 1px solid #334;
+      background: #1c2230;
+    }
+    .chip b { font-weight: 700; }
+    .chip label { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .chip input { accent-color: #60a5fa; }
+    .now { border-color: #3b82f680; color: var(--now); }
+    .new { border-color: #ec489980; color: var(--new); }
+    .delta { border-color: #fbbf2480; color: var(--warn); }
+    .ok { border-color: #34d39980; color: var(--ok); }
+    .bad { border-color: #f8717180; color: var(--bad); }
+    .seat { border-color: #fbbf2480; color: #fbbf24; }
+    .winnew { border-color: #f472b680; color: #f472b6; }
+    .winold { border-color: #38bdf880; color: #38bdf8; }
+    .aa { border-color: #4ade8080; color: #4ade80; }
+    #legend {
+      position: absolute; z-index: 4; right: 12px; top: 58px;
+      padding: 10px 12px; border-radius: 10px; background: #0b0e14e8;
+      border: 1px solid #333; font-size: 12px; line-height: 1.55; max-width: 280px;
+      pointer-events: none;
+    }
+    #legend b { font-weight: 700; }
+    #legend .c { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+    #split { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; }
+    .pane { position: relative; border-right: 1px solid #2a3140; }
+    .pane:last-child { border-right: 0; }
+    .pane canvas { display: block; width: 100%; height: 100%; }
+    .tag {
+      position: absolute; z-index: 2; left: 12px; bottom: 12px;
+      padding: 8px 12px; border-radius: 8px; background: #0b0e14e6;
+      border: 1px solid #333; font-size: 12px; line-height: 1.45; max-width: 92%;
+      pointer-events: none;
+    }
+    .tag h2 { margin: 0 0 4px; font-size: 13px; letter-spacing: .02em; }
+    .tag ul { margin: 0; padding-left: 16px; color: var(--muted); }
+    #status { position: absolute; z-index: 5; left: 12px; top: 58px; font-size: 12px; color: var(--muted); }
+    a.back {
+      pointer-events: auto; color: #93c5fd; text-decoration: none; font-size: 12px; margin-left: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div id="top">
+    <h1>Ekran × delik — ne oluyor?
+      <a class="back" href="./case-tinytosh-viewer.html">← tek viewer</a>
+    </h1>
+    <div class="row" id="chips"></div>
+  </div>
+  <div id="status">Yükleniyor…</div>
+  <div id="legend"></div>
+  <div id="split">
+    <div class="pane" id="paneNow"><div class="tag" id="tagNow"></div></div>
+    <div class="pane" id="paneNew"><div class="tag" id="tagNew"></div></div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+  import * as THREE from "three";
+  import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+  import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+  const status = document.getElementById("status");
+  const loader = new STLLoader();
+
+  function makeView(pane) {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x12141a);
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.5, 400);
+    camera.up.set(0, 0, 1);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    pane.insertBefore(renderer.domElement, pane.firstChild);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    scene.add(new THREE.AmbientLight(0xfff2dd, 0.55));
+    const d = new THREE.DirectionalLight(0xffffff, 1.05);
+    d.position.set(40, -50, 70);
+    scene.add(d);
+    scene.add(new THREE.DirectionalLight(0x8899aa, 0.35).translateX(-30).translateY(40).translateZ(20));
+    return { scene, camera, renderer, controls };
+  }
+
+  /** Önden bakış: Cover yüzü + delikten ekran */
+  function fitFront(view, win, yFront) {
+    const cx = win.cx, cz = win.cz;
+    view.controls.target.set(cx, yFront - 1.5, cz);
+    view.camera.position.set(cx, yFront + 48, cz + 2);
+    view.camera.near = 0.2;
+    view.camera.far = 500;
+    view.camera.updateProjectionMatrix();
+    view.controls.update();
+  }
+
+  function winRim(win, color, yFront, dashed) {
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.PlaneGeometry(win.dx, win.dz)),
+      new THREE.LineBasicMaterial({
+        color, linewidth: 2,
+        transparent: !!dashed, opacity: dashed ? 0.55 : 1,
+      })
+    );
+    edges.rotation.x = Math.PI / 2;
+    edges.position.set(win.cx ?? 0, yFront + 0.15, win.cz);
+    if (dashed) edges.computeLineDistances?.();
+    return edges;
+  }
+
+  /** Oturma rafı — sarı çizgi (Z = seat) */
+  function seatMarker(seatZ, yFront) {
+    const g = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-12, yFront + 0.2, seatZ),
+      new THREE.Vector3(12, yFront + 0.2, seatZ),
+    ]);
+    return new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xfbbf24, linewidth: 2 }));
+  }
+
+  /**
+   * OLED Cover rayına oturur (~6° eğim — mesh’te dY/dZ≈−0.13).
+   * Düz (dik) değil: üst kenar biraz daha içeride.
+   */
+  function buildOledSeated(spec, seatTopZ, win) {
+    const m = spec.mm;
+    const root = new THREE.Group();
+    root.name = "oled_seated";
+
+    // Yerel parçalar — önce dik kurulur, sonra ray eğimine yatırılır
+    const local = new THREE.Group();
+    const glassT = 1.2;
+    const pcbT = m.pcb_t;
+    const yGlassFront = 0; // lokal: cam ön yüzü Y=0
+    const yPcb = -glassT - 0.25 - pcbT / 2;
+
+    const pinEdgeZ = 0; // lokal Z: pin kenarı 0, oturma burada
+    const pcbZc = m.pcb_h / 2;
+    const glassZc = m.pin_edge_to_glass + m.glass_h / 2;
+    const aaZc = m.pin_edge_to_active_center;
+
+    const pcb = new THREE.Mesh(
+      new THREE.BoxGeometry(m.pcb_w, pcbT, m.pcb_h),
+      new THREE.MeshStandardMaterial({ color: 0x1e4d9c, metalness: 0.12, roughness: 0.5 })
+    );
+    pcb.position.set(0, yPcb, pcbZc);
+    local.add(pcb);
+
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(m.glass_w, glassT, m.glass_h),
+      new THREE.MeshStandardMaterial({ color: 0x050505, metalness: 0.4, roughness: 0.2 })
+    );
+    glass.position.set(0, yGlassFront - glassT / 2, glassZc);
+    local.add(glass);
+
+    const aa = new THREE.Mesh(
+      new THREE.BoxGeometry(m.active_w, 0.12, m.active_h),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e })
+    );
+    aa.position.set(0, 0.04, aaZc);
+    local.add(aa);
+
+    const pinLen = 6.5;
+    for (let i = 0; i < 7; i++) {
+      const pin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.28, pinLen, 8),
+        new THREE.MeshStandardMaterial({ color: 0xc0c0c8, metalness: 0.8, roughness: 0.25 })
+      );
+      pin.rotation.x = Math.PI / 2;
+      pin.position.set((i - 3) * m.pin_pitch, yPcb, pinEdgeZ - pinLen / 2 + 0.9);
+      local.add(pin);
+    }
+
+    // Ray eğimi: diğer yön (önceki −7 ters). Cover mesh ≈ +7°.
+    const railPitchDeg = 7;
+    local.rotation.x = (railPitchDeg * Math.PI) / 180;
+
+    // Dünya: pin kenarı rafta, cam cepte (ön duvar arkası)
+    const yAnchor = 33.2;
+    local.position.set(0, yAnchor, seatTopZ);
+    root.add(local);
+
+    root.userData.fit = {
+      seatTopZ,
+      aaZ0: seatTopZ + m.pin_edge_to_active_bot,
+      aaZ1: seatTopZ + m.pin_edge_to_active_top,
+      railPitchDeg,
+      win,
+    };
+    return root;
+  }
+
+  function fillTag(el, side) {
+    el.innerHTML = `<h2 style="color:${side.color}">${side.label}</h2>
+      <ul>${side.notes.map((n) => `<li>${n}</li>`).join("")}
+      <li>dış ${side.outer[0]} × ${side.outer[2]} mm</li></ul>`;
+  }
+
+  function makeCoverMat(color, ghost) {
+    return new THREE.MeshStandardMaterial({
+      color, metalness: 0.04, roughness: 0.7, side: THREE.DoubleSide,
+      transparent: ghost, opacity: ghost ? 0.38 : 1,
+      depthWrite: !ghost,
+    });
+  }
+
+  async function loadCover(url, color) {
+    const geo = await new Promise((res, rej) => loader.load(url, res, undefined, rej));
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, makeCoverMat(color, true));
+  }
+
+  function setCoverGhost(meshes, ghost) {
+    for (const mesh of meshes) {
+      const c = mesh.material.color.getHex();
+      mesh.material.dispose();
+      mesh.material = makeCoverMat(c, ghost);
+    }
+  }
+
+  async function main() {
+    const bust = Date.now();
+    const [cmp, spec] = await Promise.all([
+      fetch("./cad/output/tinytosh_compare_meta.json?v=" + bust).then((r) => r.json()),
+      fetch("./cad/output/oled_module_specs.json?v=" + bust).then((r) => r.json()),
+    ]);
+
+    const seatNew = Number(cmp.proposed.seat_top_z ?? 11.87);
+    const seatNow = Number(cmp.current.seat_top_z ?? 12.439);
+    const yFront = 35.66;
+
+    const dC = Number(cmp.proposed.r2_delta_center_mm ?? 0);
+    const chips = document.getElementById("chips");
+    chips.innerHTML = `
+      <span class="chip"><label><input type="checkbox" id="togGhost" checked /> Kasa saydam</label></span>
+      <span class="chip seat"><b>Sarı</b> oturma ↓ destek yok</span>
+      <span class="chip winnew"><b>Pembe</b> pencere −1.5 · ${cmp.proposed.win.z0}–${cmp.proposed.win.z1}</span>
+      <span class="chip winold"><b>Mavi</b> eski delik</span>
+      <span class="chip aa"><b>Yeşil</b> AA</span>
+      <span class="chip ${Math.abs(dC) <= 0.4 ? "ok" : "delta"}"><b>R2</b> ${dC >= 0 ? "+" : ""}${dC.toFixed(2)} mm</span>
+      <span class="chip ok"><b>R1</b> −Y ${cmp.proposed.r1_clearance_mm ?? 3}</span>
+    `;
+    document.getElementById("legend").innerHTML = `
+      <div><span class="c" style="background:#fbbf24"></span><b style="color:#fbbf24">Sarı</b> — oturma (destek yok, Z ${seatNew.toFixed(2)})</div>
+      <div><span class="c" style="background:#f472b6"></span><b style="color:#f472b6">Pembe</b> — yeni delik (pencere+çerçeve birlikte indi)</div>
+      <div><span class="c" style="background:#38bdf8"></span><b style="color:#38bdf8">Mavi</b> — eski delik yeri (hayalet)</div>
+      <div><span class="c" style="background:#22c55e"></span><b style="color:#22c55e">Yeşil</b> — AA · <span class="c" style="background:#1e4d9c"></span>PCB</div>
+      <div style="margin-top:6px;color:var(--muted)">Dikdörtgen korunur. Dış çene silueti aynı.</div>
+    `;
+    fillTag(document.getElementById("tagNow"), {
+      ...cmp.current,
+      notes: ["SSOT baskı", "Destek +1.5 · delik 19–29"],
+    });
+    fillTag(document.getElementById("tagNew"), {
+      ...cmp.proposed,
+      notes: cmp.proposed.notes || [],
+    });
+    const viewNow = makeView(document.getElementById("paneNow"));
+    const viewNew = makeView(document.getElementById("paneNew"));
+
+    const [meshNow, meshNew] = await Promise.all([
+      loadCover(cmp.current.stl_cover + "?v=" + bust, 0xc4bfb6),
+      loadCover(cmp.proposed.stl_cover + "?v=" + bust, 0xd4c4cc),
+    ]);
+
+    const rootNow = new THREE.Group();
+    rootNow.add(meshNow);
+    rootNow.add(buildOledSeated(spec, seatNow, cmp.current.win));
+    rootNow.add(winRim(cmp.current.win, 0x38bdf8, yFront));
+    rootNow.add(seatMarker(seatNow, yFront));
+    viewNow.scene.add(rootNow);
+
+    const rootNew = new THREE.Group();
+    rootNew.add(meshNew);
+    rootNew.add(buildOledSeated(spec, seatNew, cmp.proposed.win));
+    rootNew.add(winRim(cmp.proposed.win, 0xf472b6, yFront));
+    rootNew.add(winRim(cmp.current.win, 0x38bdf8, yFront, true));
+    rootNew.add(seatMarker(seatNew, yFront));
+    viewNew.scene.add(rootNew);
+
+    document.getElementById("togGhost").onchange = (e) => {
+      setCoverGhost([meshNow, meshNew], e.target.checked);
+    };
+
+    fitFront(viewNow, cmp.current.win, yFront);
+    fitFront(viewNew, cmp.proposed.win, yFront);
+
+    viewNow.controls.addEventListener("change", () => {
+      viewNew.camera.position.copy(viewNow.camera.position);
+      viewNew.controls.target.copy(viewNow.controls.target);
+    });
+
+    function resize() {
+      for (const [pane, view] of [
+        [document.getElementById("paneNow"), viewNow],
+        [document.getElementById("paneNew"), viewNew],
+      ]) {
+        const w = pane.clientWidth, h = pane.clientHeight;
+        view.camera.aspect = w / Math.max(h, 1);
+        view.camera.updateProjectionMatrix();
+        view.renderer.setSize(w, h, false);
+      }
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    (function tick() {
+      viewNow.controls.update();
+      viewNew.controls.update();
+      viewNow.renderer.render(viewNow.scene, viewNow.camera);
+      viewNew.renderer.render(viewNew.scene, viewNew.camera);
+      requestAnimationFrame(tick);
+    })();
+
+    status.textContent =
+      "Yeni: destek −1.5 · pencere −1.5 (" + cmp.proposed.win.z0 + "–" + cmp.proposed.win.z1 +
+      ") · H " + cmp.proposed.outer_h + " · R2 " + (dC >= 0 ? "+" : "") + dC.toFixed(2) + " mm";
+  }
+
+  main().catch((e) => {
+    console.error(e);
+    status.textContent = "Hata: " + e.message;
+  });
+  </script>
+</body>
+</html>

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DESP — Piko kasa</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1a1814; color: #f3eadc;
+      font-family: "Iowan Old Style", Palatino, serif; overflow: hidden; }
+    #ui {
+      position: absolute; z-index: 2; left: 14px; top: 14px; width: 286px;
+      background: rgba(22,20,17,.9); border: 1px solid #4a4338;
+      border-radius: 12px; padding: 14px 14px 12px;
+    }
+    h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .sub { margin: 4px 0 12px; color: #c2b6a4; font-size: 13px; line-height: 1.4;
+      font-family: system-ui, sans-serif; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    button {
+      background: #2c281f; color: #f3eadc; border: 1px solid #564c3e;
+      border-radius: 8px; padding: 6px 11px; cursor: pointer;
+      font: 12px system-ui, sans-serif;
+    }
+    button.on { background: #d7c09a; color: #1c1812; border-color: #d7c09a; }
+    label { display: flex; gap: 8px; align-items: center; margin: 5px 0;
+      font: 13px system-ui, sans-serif; color: #e4d9c8; cursor: pointer; }
+    #status { margin-top: 8px; color: #d7c09a; font: 12px system-ui, sans-serif; }
+    #canvas { position: absolute; inset: 0; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h1>Piko</h1>
+    <p class="sub">Kapak ayrıyken ekran arkadan raya kayar. İki kasa birleşince dayanaklar ekranı tutar, ağız kapanır. İşlemci tabana oturur.</p>
+    <div class="row">
+      <button type="button" data-pose="birlesik" class="on">Birleşik</button>
+      <button type="button" data-pose="patlak">Patlak</button>
+      <button type="button" data-pose="takma">Takma</button>
+      <button type="button" data-pose="kilit">Kilit</button>
+    </div>
+    <div class="row">
+      <button type="button" data-view="on">Ön</button>
+      <button type="button" data-view="yan">Yan</button>
+      <button type="button" data-view="arka">Arka</button>
+      <button type="button" data-view="ust">Üst</button>
+      <button type="button" data-view="alt">Alt</button>
+      <button type="button" data-view="izo" class="on">İzo</button>
+    </div>
+    <label><input type="checkbox" id="showCover" checked /> Ön kapak</label>
+    <label><input type="checkbox" id="showMain" checked /> Gövde</label>
+    <label><input type="checkbox" id="ghost" /> Gövde saydam</label>
+    <label><input type="checkbox" id="showOled" checked /> Ekran</label>
+    <label><input type="checkbox" id="showEsp" checked /> İşlemci</label>
+    <div id="status">Yükleniyor…</div>
+  </div>
+  <div id="canvas"></div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+    const statusEl = document.getElementById("status");
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1814);
+    scene.fog = new THREE.Fog(0x1a1814, 110, 220);
+
+    const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.4, 400);
+    camera.up.set(0, 0, 1);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    document.getElementById("canvas").appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 17.7, 20.4);
+
+    scene.add(new THREE.HemisphereLight(0xfff4e4, 0x2a241c, 0.78));
+    const key = new THREE.DirectionalLight(0xffe8cc, 1.28);
+    key.position.set(26, -32, 52);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x9aafc4, 0.38);
+    rim.position.set(-28, 22, 16);
+    scene.add(rim);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.2);
+    fill.position.set(8, 36, 10);
+    scene.add(fill);
+    const backLight = new THREE.DirectionalLight(0xffe2c0, 0.95);
+    backLight.position.set(-12, -48, 28);
+    scene.add(backLight);
+
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(64, 64),
+      new THREE.MeshStandardMaterial({ color: 0x221f1a, roughness: 0.96, metalness: 0 })
+    );
+    ground.rotation.x = Math.PI / 2;
+    ground.position.z = -0.56;
+    scene.add(ground);
+
+    const loader = new STLLoader();
+    const matCover = new THREE.MeshStandardMaterial({
+      color: 0xe4d3b4, roughness: 0.46, metalness: 0.03, side: THREE.DoubleSide,
+    });
+    const matMain = new THREE.MeshStandardMaterial({
+      color: 0xd2c09e, roughness: 0.5, metalness: 0.03, side: THREE.DoubleSide,
+    });
+    const matMainGhost = new THREE.MeshStandardMaterial({
+      color: 0xd2c09e, roughness: 0.5, metalness: 0.03,
+      transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const matPcb = new THREE.MeshStandardMaterial({ color: 0x1d4f8a, roughness: 0.55 });
+    const matGlass = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.18, metalness: 0.2 });
+    const matAa = new THREE.MeshStandardMaterial({
+      color: 0x8fd0ff, emissive: 0x1a4d73, roughness: 0.35,
+    });
+    const matEsp = new THREE.MeshStandardMaterial({ color: 0x1f6b45, roughness: 0.48 });
+
+    const G = {
+      cover: new THREE.Group(),
+      main: new THREE.Group(),
+      oled: new THREE.Group(),
+      esp: new THREE.Group(),
+    };
+    Object.values(G).forEach((g) => scene.add(g));
+
+    function loadStl(url, material) {
+      return new Promise((resolve, reject) => {
+        loader.load(url, (geo) => {
+          if (!geo.getAttribute("normal")) geo.computeVertexNormals();
+          resolve(new THREE.Mesh(geo, material));
+        }, undefined, reject);
+      });
+    }
+
+    function makeOled(pcbY, seatZ) {
+      const g = new THREE.Group();
+      const pcb = new THREE.Mesh(new THREE.BoxGeometry(27.3, 1.2, 27.8), matPcb);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(26.7, 1.5, 19.26), matGlass);
+      glass.position.set(0, 1.35, -27.8 / 2 + 2.5 + 19.26 / 2);
+      const aa = new THREE.Mesh(new THREE.BoxGeometry(21.74, 0.2, 10.86), matAa);
+      aa.position.set(0, 2.15, -27.8 / 2 + 12.13);
+      const rear = new THREE.Mesh(new THREE.BoxGeometry(22.4, 1.4, 16.4), matPcb);
+      rear.position.set(0, -1.3, 1.1);
+      g.add(pcb, glass, aa, rear);
+      g.position.set(0, pcbY, seatZ + 13.9);
+      return g;
+    }
+
+    function setPose(name) {
+      const explode = name === "patlak" ? 18 : name === "kilit" ? 8 : 0;
+      const insertBack = name === "takma" ? -4.4 : 0;
+      G.cover.position.set(0, explode, 0);
+      G.oled.position.set(0, explode + insertBack, 0);
+      G.main.position.set(0, name === "patlak" ? -7 : 0, 0);
+      G.esp.position.set(0, name === "patlak" ? -7 : 0, 0);
+      const hideBody = name === "takma";
+      document.getElementById("showMain").checked = !hideBody;
+      document.getElementById("showEsp").checked = !hideBody;
+      document.getElementById("showOled").checked = true;
+      document.getElementById("showCover").checked = true;
+      G.main.visible = !hideBody;
+      G.esp.visible = !hideBody;
+      G.oled.visible = true;
+      G.cover.visible = true;
+      document.getElementById("ghost").checked = name === "kilit";
+      G.main.traverse((o) => {
+        if (o.isMesh) o.material = name === "kilit" || document.getElementById("ghost").checked ? matMainGhost : matMain;
+      });
+      document.querySelectorAll("[data-pose]").forEach((b) => b.classList.toggle("on", b.dataset.pose === name));
+      if (name === "takma") setView("yan");
+    }
+
+    function setView(name) {
+      if (name === "on") camera.position.set(0, 128, 20.6);
+      if (name === "yan") camera.position.set(112, 17.7, 20.6);
+      if (name === "arka") camera.position.set(0, -96, 20.6);
+      if (name === "ust") camera.position.set(0, 17.7, 118);
+      if (name === "alt") camera.position.set(36, 18, -78);
+      if (name === "izo") camera.position.set(68, 96, 50);
+      document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === name));
+    }
+
+    Promise.all([
+      loadStl("./cad/output/piko/Piko_Cover.stl?v=18", matCover),
+      loadStl("./cad/output/piko/Piko_Main.stl?v=18", matMain),
+      loadStl("./models/esp32-c3-supermini.stl", matEsp),
+      fetch("./cad/output/piko/piko_meta.json").then((r) => r.json()),
+    ]).then(([cover, main, esp, meta]) => {
+      G.cover.add(cover);
+      G.main.add(main);
+      const seat = meta.measured.seat_z ?? 10.42;
+      const pcbY = meta.measured.pcb_y ?? 30.25;
+      G.oled.add(makeOled(pcbY, seat));
+      esp.rotation.set(0, 0, Math.PI / 2);
+      esp.position.set(0, 13.6, 1.55);
+      G.esp.add(esp);
+      setPose("birlesik");
+      setView("izo");
+      const a = meta.measured.assembled;
+      const w = meta.measured.window;
+      statusEl.textContent =
+        `${a[0]} × ${a[1]} × ${a[2]} mm · pencere ${w.w} × ${w.h} · raf ${meta.measured.seat_z}`;
+    }).catch((err) => {
+      statusEl.textContent = "Yüklenemedi";
+      console.error(err);
+    });
+
+    document.querySelectorAll("[data-pose]").forEach((b) => b.addEventListener("click", () => setPose(b.dataset.pose)));
+    document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+    document.getElementById("showCover").onchange = (e) => { G.cover.visible = e.target.checked; };
+    document.getElementById("showMain").onchange = (e) => { G.main.visible = e.target.checked; };
+    document.getElementById("showOled").onchange = (e) => { G.oled.visible = e.target.checked; };
+    document.getElementById("showEsp").onchange = (e) => { G.esp.visible = e.target.checked; };
+    document.getElementById("ghost").onchange = (e) => {
+      G.main.traverse((o) => { if (o.isMesh) o.material = e.target.checked ? matMainGhost : matMain; });
+    };
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    window.__piko = { camera, controls, scene };
+    (function tick() {
+      requestAnimationFrame(tick);
+      controls.update();
+      renderer.render(scene, camera);
+    })();
+  </script>
+</body>
+</html>

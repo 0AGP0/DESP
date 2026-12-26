@@ -35,9 +35,9 @@
   <div id="ui">
     <h1>Tinytosh (orijinal)</h1>
     <div id="note" style="background:#1d2a3b;border:1px solid #4a7ab0;padding:10px;border-radius:8px">
-      <b>Boy = alın:</b> gerçek delik donduruldu; uzatma Z≥34’ten (+3 mm) → <b>~31×43.1</b>.<br/>
+      <b>Boy = alın:</b> gerçek delik donduruldu; uzatma Z≥29’dan (+3 mm) → <b>~31×43.1</b>.<br/>
       Açıklık = REF (dx/dz değişmez). Çene/taban sabit. Destek +1.5 mm.<br/>
-      <b>Ctrl+Shift+R</b>
+      STL: <code>Tinytosh_Cover_OLED_raise</code> + <code>Tinytosh_Main_OLED</code>
       <span class="badge">ALIN</span>
     </div>
     <div class="stat" id="status">Yükleniyor…</div>
@@ -57,18 +57,65 @@
     <label><input type="checkbox" id="elEsp" checked /> SuperMini</label>
     <label><input type="checkbox" id="elGuide" checked /> Pencere kılavuzu</label>
 
-    <h2>Bölge seçici</h2>
-    <div class="stat">Açıkken Cover’a tıkla → pembe kutu oraya oturur. Boyutu ayarla, JSON’u kopyala bana yapıştır.</div>
-    <label><input type="checkbox" id="pickMode" /> Seçici açık (tıkla)</label>
-    <label>X genişlik <input type="range" id="pickDx" min="4" max="40" step="0.5" value="20" /></label>
-    <div class="stat" id="pickDxVal">dx=20</div>
-    <label>Y derinlik <input type="range" id="pickDy" min="1" max="12" step="0.2" value="2.5" /></label>
-    <div class="stat" id="pickDyVal">dy=2.5</div>
-    <label>Z yükselt <input type="range" id="pickDz" min="0.4" max="4" step="0.1" value="1.2" /></label>
-    <div class="stat" id="pickDzVal">dz=1.2</div>
-    <div class="stat" id="pickInfo" style="color:#ff7eb6;white-space:pre-wrap;user-select:all">Henüz nokta yok</div>
-    <button type="button" id="pickCopy">JSON kopyala</button>
-    <button type="button" id="pickClear">Seçimi sil</button>
+    <h2>Snap kolaylaştırma (renkli)</h2>
+    <div class="stat" style="margin-bottom:6px">Cyan = giriş chamfer / hafif pay. Tutunma boyu duruyor — kapak düşmesin diye abartılmadı.</div>
+    <label><input type="checkbox" id="showReinBaked" checked /> <span style="color:#22d3ee">●</span> Chamfer / pay bölgeleri</label>
+    <label><input type="checkbox" id="showReinSupport" /> <span style="color:#a3e635">●</span> OLED destek rafı</label>
+    <div class="stat" id="reinLegend" style="color:#c4b5fd;white-space:pre-wrap;max-height:110px;overflow:auto"></div>
+
+    <h2>Ön kasa — güçlendir seçici</h2>
+    <div id="pickHelp" style="background:#2a1524;border:1px solid #a03d7a;padding:10px;border-radius:8px;margin-bottom:8px;font-size:12px;line-height:1.45;color:#e8c8d8">
+      <b>Dikey parça:</b> «Ön kasa dikey seç» → önce <b>alt uca</b> tıkla, sonra <b>üst uca</b> tıkla.
+      Pembe şerit dikine uzar. Genişlik/derinliği kaydır → <b>JSON kopyala</b> → sohbete yapıştır.
+    </div>
+    <p style="margin:6px 0">
+      <button type="button" id="pickCoverV" style="background:#a03d7a;border-color:#d46aa8;font-weight:700;width:100%;padding:10px">Ön kasa dikey seç</button>
+    </p>
+    <div class="stat" style="margin-bottom:4px">Şekil</div>
+    <label><input type="radio" name="pickShape" value="vstrip" checked /> Dikey şerit (Z boyunca)</label>
+    <label><input type="radio" name="pickShape" value="pad" /> Yatay ped (ince yükseltme)</label>
+    <div class="stat" style="margin:6px 0 4px">Hedef</div>
+    <label><input type="radio" name="pickTarget" value="cover" checked /> Cover (ön)</label>
+    <label><input type="radio" name="pickTarget" value="main" /> Main (arka)</label>
+    <p style="margin:8px 0">
+      <button type="button" id="pickToggle">Seçiciyi aç/kapat</button>
+      <button type="button" id="pickCopy" style="background:#1b5e3b;border-color:#34d399">JSON kopyala</button>
+      <button type="button" id="pickClear">Sil</button>
+    </p>
+    <label><input type="checkbox" id="pickMode" /> Seçici açık</label>
+    <div class="stat" id="pickStep" style="color:#f9a8d4;margin:6px 0">Kapalı</div>
+    <div class="stat" style="margin:8px 0 4px">Hazır (Cover)</div>
+    <button type="button" data-zone="sol_dikey">Sol dikey şerit</button>
+    <button type="button" data-zone="sag_dikey">Sağ dikey şerit</button>
+    <button type="button" data-zone="orta_dikey">Orta dikey (pencere yanı)</button>
+    <button type="button" data-zone="alin">Alın</button>
+    <button type="button" data-zone="cene">Çene</button>
+    <button type="button" data-zone="tutacak">OLED tutacak</button>
+    <div id="pickSlidersV">
+      <label style="margin-top:8px">Şerit genişlik X <input type="range" id="pickDx" min="1.5" max="20" step="0.5" value="5" /></label>
+      <div class="stat" id="pickDxVal">dx=5</div>
+      <label>Duvar derinliği Y <input type="range" id="pickDy" min="0.6" max="6" step="0.2" value="2" /></label>
+      <div class="stat" id="pickDyVal">dy=2</div>
+      <label>Dikey boy Z (tek tıkta) <input type="range" id="pickHz" min="4" max="42" step="0.5" value="22" /></label>
+      <div class="stat" id="pickHzVal">hz=22</div>
+    </div>
+    <div id="pickSlidersPad" style="display:none">
+      <label style="margin-top:8px">X genişlik <input type="range" id="pickPadDx" min="4" max="40" step="0.5" value="20" /></label>
+      <div class="stat" id="pickPadDxVal">dx=20</div>
+      <label>Y derinlik <input type="range" id="pickPadDy" min="1" max="12" step="0.2" value="2.5" /></label>
+      <div class="stat" id="pickPadDyVal">dy=2.5</div>
+      <label>Z yükselt <input type="range" id="pickPadDz" min="0.4" max="6" step="0.1" value="1.5" /></label>
+      <div class="stat" id="pickPadDzVal">dz=1.5</div>
+    </div>
+    <div class="stat" style="margin-top:8px">İnce kaydır (seçim sonrası)</div>
+    <button type="button" data-nudge="-1,0">← X</button>
+    <button type="button" data-nudge="1,0">X →</button>
+    <button type="button" data-nudge="0,-1">↓ Z</button>
+    <button type="button" data-nudge="0,1">↑ Z</button>
+    <label>Not
+      <input type="text" id="pickNote" placeholder="örn. dikey kaburga güçlendir" style="width:100%;margin-top:4px;padding:5px;background:#1a1e24;border:1px solid #4a5560;border-radius:4px;color:#eee" />
+    </label>
+    <div class="stat" id="pickInfo" style="color:#ff7eb6;white-space:pre-wrap;user-select:all;margin-top:8px;max-height:200px;overflow:auto">Henüz yok — «Ön kasa dikey seç»</div>
 
     <h2>Montaj animasyonu</h2>
     <div class="stat">0 = arkada (Main içi) → 100 = Cover cebine oturdu</div>
@@ -137,6 +184,7 @@ const G = {
   cover: new THREE.Group(), main: new THREE.Group(),
   oled: new THREE.Group(), disp: new THREE.Group(), esp: new THREE.Group(),
   guide: new THREE.Group(), fill: new THREE.Group(),
+  rein: new THREE.Group(), // renkli güçlendirme / önizleme kutuları
 };
 Object.values(G).forEach((g) => scene.add(g));
 let coverMesh, mainMesh, meta;
@@ -456,8 +504,89 @@ async function build() {
     (holderTxt ? ` · ${holderTxt}` : "");
   console.info("[DESP BÜYÜT]", { outer, grow, hole, winShow, raise, fit, glass, coverBB: coverBB.min.toArray() });
   window.__desp = { THREE, G, meta, scene, camera, oledMesh: oled, oledRig, hole, winShow, fit, glass, coverMesh, esp };
+  buildReinforceOverlays();
   applyAssemble(0);
   setView("front");
+}
+
+/** Meta’daki güçlendirme / seçim kutularını renkli göster (STL’den bağımsız overlay). */
+function reinMat(color, opacity = 0.55) {
+  return new THREE.MeshStandardMaterial({
+    color, emissive: color, emissiveIntensity: 0.55,
+    transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
+  });
+}
+
+function addReinBox(box, color, label, parent) {
+  if (!box) return;
+  let dx = Number(box.dx), dy = Number(box.dy);
+  let cx = Number(box.cx), cy = Number(box.cy);
+  let z0 = box.z0 != null ? Number(box.z0) : null;
+  let z1 = box.z1 != null ? Number(box.z1) : null;
+  let hz, zmid;
+  if (z0 != null && z1 != null) {
+    hz = Math.abs(z1 - z0);
+    zmid = (z0 + z1) / 2;
+  } else if (box.hz != null) {
+    hz = Number(box.hz);
+    zmid = Number(box.z_mid != null ? box.z_mid : (z0 != null ? z0 + hz / 2 : 0));
+  } else if (box.raise_mm != null) {
+    hz = Number(box.raise_mm);
+    zmid = (z0 != null ? z0 : 0) + hz / 2;
+  } else {
+    return;
+  }
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(dx, dy, hz), reinMat(color));
+  mesh.position.set(cx, cy, zmid);
+  mesh.renderOrder = 8;
+  parent.add(mesh);
+  parent.add(new THREE.BoxHelper(mesh, 0xffffff));
+  if (label) Lbl(label, new THREE.Vector3(cx + dx / 2 + 1.5, cy, zmid), parent);
+}
+
+function buildReinforceOverlays() {
+  G.rein.clear();
+  const legend = [];
+  const showB = document.getElementById("showReinBaked")?.checked !== false;
+  const showS = document.getElementById("showReinSupport")?.checked === true;
+
+  const ease = meta?.snap_ease;
+  const segs = ease?.segments;
+  if (showB && Array.isArray(segs) && segs.length) {
+    const g = new THREE.Group();
+    segs.forEach((s, i) => {
+      const lab = i === 0 ? "GİRİŞ kolay" : null;
+      addReinBox(s, 0x22d3ee, lab, g);
+    });
+    G.rein.add(g);
+    legend.push(
+      `cyan = giriş chamfer ${ease.entry_chamfer_mm}mm + hat payı ${ease.full_line_ease_mm}mm (tutunma korundu)`
+    );
+  }
+
+  const ur = meta?.pocket?.user_raise;
+  if (showS && ur) {
+    const g = new THREE.Group();
+    addReinBox(
+      {
+        cx: Number(ur.cx) || 0,
+        cy: Number(ur.cy) || 32,
+        z0: Number(ur.z0) || 11,
+        dx: Number(ur.dx) || 22,
+        dy: Number(ur.dy) || 3,
+        raise_mm: Number(ur.raise_mm) || 1.5,
+      },
+      0xa3e635,
+      "DESTEK raf",
+      g
+    );
+    G.rein.add(g);
+    legend.push("yeşil = OLED destek (sadece referans)");
+  }
+
+  const el = document.getElementById("reinLegend");
+  if (el) el.textContent = legend.length ? legend.join("\n") : "Gösterilecek güçlendirme yok";
+  G.rein.visible = true;
 }
 
 /** Cover önünde ekran deliği: floppy üstü, yan duvarlı, üstü kapalı bezel boşluğu. */
@@ -570,6 +699,7 @@ function applyExplode() {
   G.disp.position.set(0, t * 18, 0);
   G.guide.position.set(0, t * 18, 0);
   G.fill.position.set(0, t * 18, 0); // seçim kutusu Cover ile birlikte
+  G.rein.position.set(0, t * 18, 0);
   document.getElementById("explodeVal").textContent =
     t < 0.05 ? "Birleşik" : `Cover +${(t * 18).toFixed(0)} mm`;
 }
@@ -599,39 +729,167 @@ document.getElementById("elOled").onchange = (e) => { G.oled.visible = e.target.
 document.getElementById("elDisp").onchange = (e) => { G.disp.visible = e.target.checked; };
 document.getElementById("elEsp").onchange = (e) => { G.esp.visible = e.target.checked; };
 document.getElementById("elGuide").onchange = (e) => { G.guide.visible = e.target.checked; };
+["showReinBaked", "showReinSupport"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.onchange = () => { if (meta) buildReinforceOverlays(); };
+});
 document.getElementById("explode").oninput = (e) => setExplode(Number(e.target.value));
 document.getElementById("assemble").oninput = (e) => applyAssemble(Number(e.target.value) / 100);
 document.querySelectorAll("[data-view]").forEach((b) => {
   b.onclick = () => setView(b.getAttribute("data-view"));
 });
 
-/* —— Bölge seçici: Cover’a tıkla —— */
-let pickPoint = null;
-let pickMarker = null;
-let pickBox = null;
+/* —— Ön kasa güçlendir seçici (dikey şerit) —— */
+let pickPoint = null;      // merkez / tek tık
+let pickZ0 = null;         // dikey şerit alt
+let pickZ1 = null;         // dikey şerit üst
+let pickSpanStep = 0;      // 0=bekle, 1=alt alındı, 2=tamam
+let pickMeshName = "cover";
+let pickZone = null;
 const pickRay = new THREE.Raycaster();
 const pickMouse = new THREE.Vector2();
 
-function pickSizes() {
+function pickShape() {
+  const el = document.querySelector('input[name="pickShape"]:checked');
+  return el ? el.value : "vstrip";
+}
+function pickTargetMode() {
+  const el = document.querySelector('input[name="pickTarget"]:checked');
+  return el ? el.value : "cover";
+}
+function round3(n) {
+  return Math.round(n * 1000) / 1000;
+}
+function pickParentGroup() {
+  return pickMeshName === "main" ? G.main : G.cover;
+}
+function toFillLocal(pt) {
+  if (pickMeshName === "main") {
+    const world = G.main.localToWorld(pt.clone());
+    return G.cover.worldToLocal(world);
+  }
+  return pt.clone();
+}
+function vstripSizes() {
   return {
     dx: Number(document.getElementById("pickDx").value),
     dy: Number(document.getElementById("pickDy").value),
-    dz: Number(document.getElementById("pickDz").value),
+    hz: Number(document.getElementById("pickHz").value),
   };
 }
-
+function padSizes() {
+  return {
+    dx: Number(document.getElementById("pickPadDx").value),
+    dy: Number(document.getElementById("pickPadDy").value),
+    dz: Number(document.getElementById("pickPadDz").value),
+  };
+}
 function updatePickLabels() {
-  const s = pickSizes();
-  document.getElementById("pickDxVal").textContent = `dx=${s.dx}`;
-  document.getElementById("pickDyVal").textContent = `dy=${s.dy}`;
-  document.getElementById("pickDzVal").textContent = `dz=${s.dz}`;
+  const v = vstripSizes();
+  document.getElementById("pickDxVal").textContent = `dx=${v.dx}`;
+  document.getElementById("pickDyVal").textContent = `dy=${v.dy}`;
+  document.getElementById("pickHzVal").textContent = `hz=${v.hz}`;
+  const p = padSizes();
+  document.getElementById("pickPadDxVal").textContent = `dx=${p.dx}`;
+  document.getElementById("pickPadDyVal").textContent = `dy=${p.dy}`;
+  document.getElementById("pickPadDzVal").textContent = `dz=${p.dz}`;
+}
+function syncShapeUI() {
+  const v = pickShape() === "vstrip";
+  document.getElementById("pickSlidersV").style.display = v ? "" : "none";
+  document.getElementById("pickSlidersPad").style.display = v ? "none" : "";
+  updatePickStep();
+  redrawPick();
+}
+function updatePickStep() {
+  const el = document.getElementById("pickStep");
+  if (!document.getElementById("pickMode").checked) {
+    el.textContent = "Kapalı";
+    return;
+  }
+  if (pickShape() === "pad") {
+    el.textContent = "Yatay ped — ön yüze bir kez tıkla";
+    return;
+  }
+  if (pickSpanStep === 0) el.textContent = "1/2 — dikey parçanın ALT ucuna tıkla";
+  else if (pickSpanStep === 1) el.textContent = "2/2 — dikey parçanın ÜST ucuna tıkla";
+  else el.textContent = "Tamam — genişlik/derinlik ayarla → JSON kopyala";
+}
+
+function setPickMode(on) {
+  document.getElementById("pickMode").checked = on;
+  renderer.domElement.style.cursor = on ? "crosshair" : "";
+  const btn = document.getElementById("pickToggle");
+  btn.style.background = on ? "#1b5e3b" : "#2a3038";
+  if (on) {
+    const t = pickTargetMode();
+    document.getElementById("showCover").checked = true;
+    G.cover.visible = true;
+    if (t === "cover") {
+      document.getElementById("showMain").checked = false;
+      G.main.visible = false;
+    } else {
+      document.getElementById("showMain").checked = true;
+      G.main.visible = true;
+    }
+    document.getElementById("coverTransparent").checked = false;
+    if (coverMesh) setOp(coverMesh, false, 1);
+  }
+  updatePickStep();
+}
+
+function startCoverVerticalPick() {
+  document.querySelector('input[name="pickTarget"][value="cover"]').checked = true;
+  document.querySelector('input[name="pickShape"][value="vstrip"]').checked = true;
+  syncShapeUI();
+  pickPoint = null;
+  pickZ0 = pickZ1 = null;
+  pickSpanStep = 0;
+  pickZone = null;
+  pickMeshName = "cover";
+  G.fill.clear();
+  document.getElementById("pickInfo").textContent = "Ön kasa — önce ALT uca tıkla";
+  window.__despPick = null;
+  setExplode(0);
+  document.getElementById("explode").value = "0";
+  setView("front");
+  setPickMode(true);
+  statusEl.textContent = "Ön kasa dikey seçici: ALT → ÜST tıkla";
 }
 
 function selectionPayload() {
+  const userNote = (document.getElementById("pickNote").value || "").trim();
+  if (pickShape() === "vstrip") {
+    if (pickPoint == null || pickZ0 == null || pickZ1 == null) return null;
+    const s = vstripSizes();
+    const z0 = Math.min(pickZ0, pickZ1);
+    const z1 = Math.max(pickZ0, pickZ1);
+    return {
+      intent: "reinforce",
+      shape: "vertical_strip",
+      mesh: pickMeshName,
+      zone: pickZone || "custom_vstrip",
+      hit: [round3(pickPoint.x), round3(pickPoint.y), round3((z0 + z1) / 2)],
+      box: {
+        cx: round3(pickPoint.x),
+        cy: round3(pickPoint.y),
+        z0: round3(z0),
+        z1: round3(z1),
+        dx: s.dx,
+        dy: s.dy,
+        hz: round3(z1 - z0),
+      },
+      user_note: userNote || null,
+      note: "Cover dikey şerit — cx/cy yüzeyi, z0→z1 boy, dx genişlik, dy duvar derinliği",
+    };
+  }
   if (!pickPoint) return null;
-  const s = pickSizes();
-  // Kutu: tıklanan nokta = alt yüz merkezi (Z); yükseltme +Z
+  const s = padSizes();
   return {
+    intent: "reinforce",
+    shape: "pad",
+    mesh: pickMeshName,
+    zone: pickZone || "custom_pad",
     hit: [round3(pickPoint.x), round3(pickPoint.y), round3(pickPoint.z)],
     box: {
       cx: round3(pickPoint.x),
@@ -641,91 +899,295 @@ function selectionPayload() {
       dy: s.dy,
       raise_mm: s.dz,
     },
-    note: "hit=tıklanan nokta; box z0 üstüne raise_mm dolgu (Cover cebi)",
+    user_note: userNote || null,
+    note: "Yatay ped — z0 üstüne raise_mm",
   };
-}
-
-function round3(n) {
-  return Math.round(n * 1000) / 1000;
 }
 
 function redrawPick() {
   G.fill.clear();
-  if (!pickPoint) {
-    document.getElementById("pickInfo").textContent = "Henüz nokta yok";
-    return;
-  }
-  const s = pickSizes();
   const mat = new THREE.MeshStandardMaterial({
     color: 0xff2d9b,
     emissive: 0xff1493,
     emissiveIntensity: 0.95,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.88,
     depthWrite: false,
   });
-  // pickPoint = Cover yerel koordinat (patlat ile kaymaz)
-  pickMarker = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), mat.clone());
-  pickMarker.position.copy(pickPoint);
-  pickMarker.renderOrder = 10;
-  G.fill.add(pickMarker);
+  const edge = new THREE.LineBasicMaterial({ color: 0xffffff });
 
-  pickBox = new THREE.Mesh(new THREE.BoxGeometry(s.dx, s.dy, s.dz), mat);
-  pickBox.position.set(pickPoint.x, pickPoint.y, pickPoint.z + s.dz / 2);
-  pickBox.renderOrder = 9;
-  G.fill.add(pickBox);
-  Lbl("SEÇİM", new THREE.Vector3(pickPoint.x + s.dx / 2 + 2, pickPoint.y, pickPoint.z + s.dz + 1), G.fill);
+  if (pickShape() === "vstrip") {
+    if (pickPoint == null) {
+      document.getElementById("pickInfo").textContent = "Henüz yok — «Ön kasa dikey seç»";
+      return;
+    }
+    const s = vstripSizes();
+    let z0 = pickZ0;
+    let z1 = pickZ1;
+    if (z0 == null && z1 == null) {
+      // tek tık / hazır bölge: hz ile merkez
+      z0 = pickPoint.z - s.hz / 2;
+      z1 = pickPoint.z + s.hz / 2;
+    } else if (z0 != null && z1 == null) {
+      // sadece alt: geçici kısa işaret
+      const fl = toFillLocal(new THREE.Vector3(pickPoint.x, pickPoint.y, z0));
+      const mark = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 12), mat.clone());
+      mark.position.copy(fl);
+      mark.renderOrder = 10;
+      G.fill.add(mark);
+      Lbl("ALT", fl.clone().add(new THREE.Vector3(2, 0, 1)), G.fill);
+      document.getElementById("pickInfo").textContent = "Alt alındı — şimdi ÜST uca tıkla";
+      return;
+    } else {
+      z0 = Math.min(pickZ0, pickZ1);
+      z1 = Math.max(pickZ0, pickZ1);
+    }
+    const hz = z1 - z0;
+    const mid = new THREE.Vector3(pickPoint.x, pickPoint.y, (z0 + z1) / 2);
+    const fl = toFillLocal(mid);
+    // şerit: X=dx, Y=dy (duvara), Z=hz — Y biraz içeri (+/- yüzeye göre Cover önünde)
+    const box = new THREE.Mesh(new THREE.BoxGeometry(s.dx, s.dy, hz), mat);
+    box.position.set(fl.x, fl.y - s.dy * 0.15, fl.z);
+    box.renderOrder = 9;
+    G.fill.add(box);
+    const helper = new THREE.BoxHelper(box, 0xffffff);
+    helper.material = edge;
+    G.fill.add(helper);
+    const a = toFillLocal(new THREE.Vector3(pickPoint.x, pickPoint.y, z0));
+    const b = toFillLocal(new THREE.Vector3(pickPoint.x, pickPoint.y, z1));
+    const sa = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 10), mat.clone());
+    sa.position.copy(a); sa.renderOrder = 11; G.fill.add(sa);
+    const sb = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 10), mat.clone());
+    sb.position.copy(b); sb.renderOrder = 11; G.fill.add(sb);
+    Lbl(`DİKEY ${hz.toFixed(1)}mm`, fl.clone().add(new THREE.Vector3(s.dx / 2 + 2, 0, 0)), G.fill);
+    // span kaydedilmişse hz slider’ı senkron
+    if (pickZ0 != null && pickZ1 != null) {
+      document.getElementById("pickHz").value = String(Math.max(4, Math.min(42, round3(hz))));
+      document.getElementById("pickHzVal").textContent = `hz=${round3(hz)}`;
+    }
+  } else {
+    if (!pickPoint) {
+      document.getElementById("pickInfo").textContent = "Henüz yok — ped için tıkla";
+      return;
+    }
+    const s = padSizes();
+    const fl = toFillLocal(pickPoint);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(s.dx, s.dy, s.dz), mat);
+    box.position.set(fl.x, fl.y, fl.z + s.dz / 2);
+    box.renderOrder = 9;
+    G.fill.add(box);
+    Lbl("PED", fl.clone().add(new THREE.Vector3(s.dx / 2 + 2, 0, s.dz)), G.fill);
+  }
 
   const payload = selectionPayload();
-  document.getElementById("pickInfo").textContent = JSON.stringify(payload, null, 2);
+  document.getElementById("pickInfo").textContent = payload
+    ? JSON.stringify(payload, null, 2)
+    : "Seçim tamamlanmadı";
   window.__despPick = payload;
+  updatePickStep();
 }
 
-function onPickClick(ev) {
-  if (!document.getElementById("pickMode").checked || !coverMesh) return;
+function applyZone(zone) {
+  if (!meta || !coverMesh) {
+    statusEl.textContent = "Model henüz yüklenmedi";
+    return;
+  }
+  const bb = new THREE.Box3().setFromObject(coverMesh);
+  const c = bb.getCenter(new THREE.Vector3());
+  const sz = bb.getSize(new THREE.Vector3());
+  const win = window.__desp?.winShow || meta.win || { cx: 0, cz: 24, dx: 24, dz: 10 };
+  const yFront = (meta.face?.y_max ?? bb.max.y) - 0.6;
+  pickMeshName = "cover";
+  document.querySelector('input[name="pickTarget"][value="cover"]').checked = true;
+  pickZone = zone;
+  let cx = c.x, cy = yFront, z0 = bb.min.z + 4, z1 = bb.max.z - 4, dx = 5, dy = 2;
+
+  if (zone === "sol_dikey" || zone === "sag_dikey" || zone === "orta_dikey") {
+    document.querySelector('input[name="pickShape"][value="vstrip"]').checked = true;
+    const wdx = Number(win.dx) || 24;
+    const wcz = Number(win.cz) || 24;
+    const wdz = Number(win.dz) || 10;
+    z0 = Math.max(bb.min.z + 2, wcz - wdz / 2 - 6);
+    z1 = Math.min(bb.max.z - 2, wcz + wdz / 2 + 8);
+    if (zone === "sol_dikey") cx = Math.min(-wdx / 2 - 2, bb.min.x + 2.5);
+    else if (zone === "sag_dikey") cx = Math.max(wdx / 2 + 2, bb.max.x - 2.5);
+    else cx = (Number(win.cx) || 0) + wdx / 2 + 2.5;
+    dx = 4.5; dy = 2.2;
+    pickPoint = new THREE.Vector3(cx, cy, (z0 + z1) / 2);
+    pickZ0 = z0; pickZ1 = z1; pickSpanStep = 2;
+  } else if (zone === "alin" || zone === "cene") {
+    document.querySelector('input[name="pickShape"][value="pad"]').checked = true;
+    dx = Math.min(28, sz.x * 0.85);
+    dy = 2.5;
+    const dz = 2.0;
+    document.getElementById("pickPadDx").value = String(dx);
+    document.getElementById("pickPadDy").value = String(dy);
+    document.getElementById("pickPadDz").value = String(dz);
+    pickPoint = new THREE.Vector3(
+      c.x, yFront,
+      zone === "alin" ? bb.max.z - sz.z * 0.1 : bb.min.z + sz.z * 0.1
+    );
+    pickZ0 = pickZ1 = null; pickSpanStep = 0;
+  } else if (zone === "tutacak") {
+    document.querySelector('input[name="pickShape"][value="pad"]').checked = true;
+    const ur = meta.pocket?.user_raise;
+    document.getElementById("pickPadDx").value = String(ur?.dx || 22);
+    document.getElementById("pickPadDy").value = String(ur?.dy || 3);
+    document.getElementById("pickPadDz").value = String(ur?.raise_mm || 1.5);
+    pickPoint = new THREE.Vector3(
+      Number(ur?.cx) || 0,
+      Number(ur?.cy) || yFront - 2,
+      Number(ur?.z0) || 11
+    );
+    pickZ0 = pickZ1 = null; pickSpanStep = 0;
+  }
+
+  if (pickShape() === "vstrip") {
+    document.getElementById("pickDx").value = String(dx);
+    document.getElementById("pickDy").value = String(dy);
+    document.getElementById("pickHz").value = String(round3(Math.abs(z1 - z0)));
+  }
+  syncShapeUI();
+  setView("front");
+  setPickMode(true);
+  redrawPick();
+  statusEl.textContent = `Hazır: ${zone}`;
+}
+
+function hitCoverOrMain(ev) {
+  const mode = pickTargetMode();
+  const targets = [];
+  if (mode === "cover" && coverMesh) targets.push(coverMesh);
+  else if (mode === "main" && mainMesh) targets.push(mainMesh);
+  else {
+    if (coverMesh) targets.push(coverMesh);
+    if (mainMesh) targets.push(mainMesh);
+  }
+  if (!targets.length) return null;
   const rect = renderer.domElement.getBoundingClientRect();
   pickMouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
   pickMouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
   pickRay.setFromCamera(pickMouse, camera);
-  const hits = pickRay.intersectObject(coverMesh, true);
-  if (!hits.length) {
-    statusEl.textContent = "Seçici: Cover’a isabet yok — Cover görünür/saydam dene";
-    return;
+  const hits = pickRay.intersectObjects(targets, true);
+  if (!hits.length) return null;
+  const hit = hits[0];
+  let isMain = false;
+  if (mainMesh) {
+    let o = hit.object;
+    while (o) {
+      if (o === mainMesh) { isMain = true; break; }
+      o = o.parent;
+    }
   }
-  // World → Cover local (G.cover / G.fill aynı explode offset)
-  const world = hits[0].point.clone();
-  pickPoint = G.cover.worldToLocal(world.clone());
-  redrawPick();
-  statusEl.textContent =
-    `Seçildi X${pickPoint.x.toFixed(2)} Y${pickPoint.y.toFixed(2)} Z${pickPoint.z.toFixed(2)}`;
+  pickMeshName = isMain ? "main" : "cover";
+  return pickParentGroup().worldToLocal(hit.point.clone());
 }
 
-document.getElementById("pickMode").onchange = (e) => {
-  const on = e.target.checked;
-  renderer.domElement.style.cursor = on ? "crosshair" : "";
-  // Seçicide orbit bozulmasın diye: tıklamada controls disable kısa
-  statusEl.textContent = on
-    ? "Seçici açık — Cover yüzeyine tıkla"
-    : statusEl.textContent;
+function onPickClick(ev) {
+  if (!document.getElementById("pickMode").checked) return;
+  const local = hitCoverOrMain(ev);
+  if (!local) {
+    statusEl.textContent = "İsabet yok — ön yüzeye tıkla (Ön kamera)";
+    return;
+  }
+  pickZone = "custom";
+  if (pickShape() === "vstrip") {
+    if (pickSpanStep === 0 || pickSpanStep === 2) {
+      // yeni seçim: alt
+      pickPoint = local.clone();
+      pickZ0 = local.z;
+      pickZ1 = null;
+      pickSpanStep = 1;
+      statusEl.textContent = `Alt Z=${local.z.toFixed(1)} — şimdi ÜST uca tıkla`;
+    } else if (pickSpanStep === 1) {
+      // üst: X/Y ilk tıklamadan, Z ikinci
+      pickZ1 = local.z;
+      // X’i iki tıklamanın ortası yap (kayma olursa)
+      pickPoint.x = (pickPoint.x + local.x) / 2;
+      pickPoint.y = (pickPoint.y + local.y) / 2;
+      pickSpanStep = 2;
+      statusEl.textContent =
+        `Dikey şerit Z ${Math.min(pickZ0, pickZ1).toFixed(1)}→${Math.max(pickZ0, pickZ1).toFixed(1)}`;
+    }
+  } else {
+    pickPoint = local;
+    pickZ0 = pickZ1 = null;
+    pickSpanStep = 0;
+    statusEl.textContent = `Ped X${local.x.toFixed(1)} Z${local.z.toFixed(1)}`;
+  }
+  redrawPick();
+}
+
+document.getElementById("pickCoverV").onclick = () => startCoverVerticalPick();
+document.getElementById("pickToggle").onclick = () => {
+  setPickMode(!document.getElementById("pickMode").checked);
 };
-document.getElementById("pickDx").oninput = () => { updatePickLabels(); redrawPick(); };
-document.getElementById("pickDy").oninput = () => { updatePickLabels(); redrawPick(); };
-document.getElementById("pickDz").oninput = () => { updatePickLabels(); redrawPick(); };
+document.getElementById("pickMode").onchange = (e) => setPickMode(e.target.checked);
+document.querySelectorAll('input[name="pickShape"]').forEach((r) => {
+  r.onchange = () => {
+    pickSpanStep = 0;
+    pickZ0 = pickZ1 = null;
+    syncShapeUI();
+  };
+});
+document.querySelectorAll('input[name="pickTarget"]').forEach((r) => {
+  r.onchange = () => { if (document.getElementById("pickMode").checked) setPickMode(true); };
+});
+document.querySelectorAll("[data-zone]").forEach((b) => {
+  b.onclick = () => applyZone(b.getAttribute("data-zone"));
+});
+document.querySelectorAll("[data-nudge]").forEach((b) => {
+  b.onclick = () => {
+    if (!pickPoint) return;
+    const [dx, dz] = b.getAttribute("data-nudge").split(",").map(Number);
+    pickPoint.x += dx;
+    if (pickZ0 != null) pickZ0 += dz;
+    if (pickZ1 != null) pickZ1 += dz;
+    else pickPoint.z += dz;
+    redrawPick();
+  };
+});
+["pickDx", "pickDy", "pickHz", "pickPadDx", "pickPadDy", "pickPadDz"].forEach((id) => {
+  document.getElementById(id).oninput = () => {
+    updatePickLabels();
+    // tek tık vstrip: hz değişince z0/z1 yoksa merkezden boy
+    if (pickShape() === "vstrip" && pickPoint && pickZ0 != null && pickZ1 != null && pickSpanStep === 2) {
+      // kullanıcı hz kaydırırsa mevcut ortayı koru
+      const mid = (pickZ0 + pickZ1) / 2;
+      const hz = Number(document.getElementById("pickHz").value);
+      pickZ0 = mid - hz / 2;
+      pickZ1 = mid + hz / 2;
+    }
+    redrawPick();
+  };
+});
+document.getElementById("pickNote").oninput = () => {
+  const payload = selectionPayload();
+  if (payload) {
+    document.getElementById("pickInfo").textContent = JSON.stringify(payload, null, 2);
+    window.__despPick = payload;
+  }
+};
 document.getElementById("pickClear").onclick = () => {
   pickPoint = null;
+  pickZ0 = pickZ1 = null;
+  pickSpanStep = 0;
+  pickZone = null;
   G.fill.clear();
-  document.getElementById("pickInfo").textContent = "Henüz nokta yok";
+  document.getElementById("pickInfo").textContent = "Henüz yok — «Ön kasa dikey seç»";
   window.__despPick = null;
+  updatePickStep();
 };
 document.getElementById("pickCopy").onclick = async () => {
   const payload = selectionPayload();
-  if (!payload) return;
-  const text = JSON.stringify(payload, null, 2);
+  if (!payload) {
+    statusEl.textContent = "Önce dikey şeridi tamamla (alt + üst)";
+    return;
+  }
   try {
-    await navigator.clipboard.writeText(text);
-    statusEl.textContent = "Seçim JSON panoya kopyalandı — sohbete yapıştır";
+    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+    statusEl.textContent = "JSON panoya kopyalandı — sohbete yapıştır";
   } catch {
-    document.getElementById("pickInfo").focus?.();
     statusEl.textContent = "Kopyalanamadı — alttaki JSON’u elle seç";
   }
 };
@@ -739,11 +1201,12 @@ renderer.domElement.addEventListener("pointerup", (ev) => {
   if (!document.getElementById("pickMode").checked || !pickDown) return;
   const moved = Math.hypot(ev.clientX - pickDown.x, ev.clientY - pickDown.y);
   pickDown = null;
-  if (moved > 5) return; // sürükleme = orbit, tık değil
+  if (moved > 5) return;
   onPickClick(ev);
 });
 
 updatePickLabels();
+syncShapeUI();
 
 window.addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;

@@ -2,6 +2,7 @@
 """Serbest image_query → stok CDN URL (indirme yok).
 
 Pexels öncelikli; Unsplash yedek. Anahtar yoksa None (metin-only post, K10).
+Aynı görsel ikinci kez seçilmez.
 """
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE = ROOT / "state" / "media_query_cache.json"
 MAX_CACHE = 200
+MAX_USED = 800
+SEARCH_COUNT = 8
 
 
 def _load_cache(path: Path) -> dict:
@@ -28,10 +31,13 @@ def _load_cache(path: Path) -> dict:
 
 def _save_cache(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    keys = list(data.keys())
+    keys = [k for k in data.keys() if k != "_used"]
     if len(keys) > MAX_CACHE:
         for k in keys[: len(keys) - MAX_CACHE]:
             data.pop(k, None)
+    used = data.get("_used")
+    if isinstance(used, list) and len(used) > MAX_USED:
+        data["_used"] = used[-MAX_USED:]
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
@@ -44,34 +50,55 @@ def _http_json(url: str, headers: dict, timeout: float = 12.0) -> dict | None:
         return None
 
 
-def _pexels(query: str, api_key: str) -> str | None:
-    q = urllib.parse.urlencode({"query": query, "per_page": 1, "orientation": "portrait"})
+def _as_urls(value) -> list[str]:
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    if isinstance(value, list):
+        return [str(u).strip() for u in value if str(u or "").strip()]
+    if isinstance(value, dict):
+        return _as_urls(value.get("urls"))
+    return []
+
+
+def _pexels(query: str, api_key: str) -> list[str]:
+    q = urllib.parse.urlencode({"query": query, "per_page": SEARCH_COUNT, "orientation": "portrait"})
     data = _http_json(
         f"https://api.pexels.com/v1/search?{q}",
         {"Authorization": api_key, "User-Agent": "DESP-Hub/1.0"},
     )
     if not data:
-        return None
-    photos = data.get("photos") or []
-    if not photos:
-        return None
-    src = photos[0].get("src") or {}
-    return src.get("large") or src.get("medium") or src.get("original")
+        return []
+    out = []
+    for photo in data.get("photos") or []:
+        src = photo.get("src") or {}
+        url = src.get("large") or src.get("medium") or src.get("original")
+        if url:
+            out.append(url)
+    return out
 
 
-def _unsplash(query: str, api_key: str) -> str | None:
-    q = urllib.parse.urlencode({"query": query, "per_page": 1, "orientation": "portrait"})
+def _unsplash(query: str, api_key: str) -> list[str]:
+    q = urllib.parse.urlencode({"query": query, "per_page": SEARCH_COUNT, "orientation": "portrait"})
     data = _http_json(
         f"https://api.unsplash.com/search/photos?{q}",
         {"Authorization": f"Client-ID {api_key}", "User-Agent": "DESP-Hub/1.0"},
     )
     if not data:
-        return None
-    results = data.get("results") or []
-    if not results:
-        return None
-    urls = results[0].get("urls") or {}
-    return urls.get("regular") or urls.get("small") or urls.get("full")
+        return []
+    out = []
+    for photo in data.get("results") or []:
+        urls = photo.get("urls") or {}
+        url = urls.get("regular") or urls.get("small") or urls.get("full")
+        if url:
+            out.append(url)
+    return out
+
+
+def _pick(urls: list[str], used: set[str]) -> str | None:
+    for url in urls:
+        if url not in used:
+            return url
+    return None
 
 
 def resolve_image_url(
@@ -79,27 +106,48 @@ def resolve_image_url(
     cache_path: Path | None = None,
     pexels_key: str | None = None,
     unsplash_key: str | None = None,
+    used_urls: set[str] | None = None,
 ) -> str | None:
-    """LLM serbest sorgu → CDN URL. Cache hit = 0 ağ. Anahtar yok = None."""
+    """LLM serbest sorgu → CDN URL. Cache hit = 0 ağ. Kullanılmış görsel atlanır."""
     q = (query or "").strip()
     if not q:
         return None
     cache_file = Path(cache_path) if cache_path else DEFAULT_CACHE
     cache = _load_cache(cache_file)
     key = q.lower()
-    if key in cache and cache[key]:
-        return cache[key]
+    used = set(used_urls or ())
+    used.update(_as_urls(cache.get("_used")))
+
+    candidates = _as_urls(cache.get(key))
+    url = _pick(candidates, used)
+    if url:
+        _remember(cache, cache_file, key, candidates, url, used)
+        return url
 
     pexels_key = pexels_key or os.environ.get("PEXELS_API_KEY", "").strip()
     unsplash_key = unsplash_key or os.environ.get("UNSPLASH_ACCESS_KEY", "").strip()
 
-    url = None
+    fetched: list[str] = []
     if pexels_key:
-        url = _pexels(q, pexels_key)
-    if not url and unsplash_key:
-        url = _unsplash(q, unsplash_key)
-
+        fetched = _as_urls(_pexels(q, pexels_key))
+    if not fetched and unsplash_key:
+        fetched = _as_urls(_unsplash(q, unsplash_key))
+    merged = []
+    for item in candidates + fetched:
+        if item not in merged:
+            merged.append(item)
+    url = _pick(merged, used)
     if url:
-        cache[key] = url
+        _remember(cache, cache_file, key, merged, url, used)
+    elif merged:
+        cache[key] = merged
         _save_cache(cache_file, cache)
     return url
+
+
+def _remember(cache: dict, cache_file: Path, key: str, candidates: list[str], url: str, used: set[str]) -> None:
+    cache[key] = candidates
+    seen = list(dict.fromkeys(_as_urls(cache.get("_used")) + [url]))
+    cache["_used"] = seen
+    used.add(url)
+    _save_cache(cache_file, cache)

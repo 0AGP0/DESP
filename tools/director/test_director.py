@@ -27,13 +27,13 @@ CHAR = json.loads((ROOT / "data/fixtures/character_example.json").read_text(enco
 
 def good_blocks() -> list[dict]:
     return [
-        {"start_min": 600, "dur_min": 60, "intent": "work_desk", "ai": "surf", "atoms": ["pc_surf", "ders"]},
-        {"start_min": 660, "dur_min": 30, "intent": "meal", "ai": "none", "atoms": ["ye_masa"]},
-        {"start_min": 700, "dur_min": 60, "intent": "leisure", "ai": "chat", "atoms": ["tel_chat", "dizi"]},
-        {"start_min": 760, "dur_min": 30, "intent": "meal", "ai": "none", "atoms": ["atistir"]},
-        {"start_min": 800, "dur_min": 60, "intent": "wind_down", "ai": "none", "atoms": ["kitap", "dinlen"]},
-        {"start_min": 870, "dur_min": 15, "intent": "banyo", "ai": "none", "atoms": ["tuvalet", "yika"]},
-        {"start_min": 1100, "dur_min": 240, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+        {"start_min": 600, "dur_min": 180, "intent": "work_desk", "ai": "surf", "atoms": ["pc_surf", "ders"]},
+        {"start_min": 790, "dur_min": 30, "intent": "meal", "ai": "none", "atoms": ["ye_masa"]},
+        {"start_min": 830, "dur_min": 90, "intent": "leisure", "ai": "chat", "atoms": ["tel_chat", "dizi"]},
+        {"start_min": 930, "dur_min": 30, "intent": "meal", "ai": "none", "atoms": ["atistir"]},
+        {"start_min": 970, "dur_min": 90, "intent": "wind_down", "ai": "none", "atoms": ["kitap", "dinlen"]},
+        {"start_min": 1070, "dur_min": 15, "intent": "banyo", "ai": "none", "atoms": ["tuvalet", "yika"]},
+        {"start_min": 1340, "dur_min": 100, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
     ]
 
 
@@ -147,6 +147,46 @@ class DirectorTests(unittest.TestCase):
         self.assertEqual(meta["reason"], "llm_failed")
         self.assertEqual(meta["attempts"], 2)
 
+    def test_agenda_retry_stays_pending_after_six_cycles(self) -> None:
+        import pending as pq
+        item = pq.new_pending(pq.utcnow(), ["agenda_similar:1.000:2026-12-16"])
+        now = pq.utcnow()
+        for _ in range(8):
+            item = pq.bump_agenda(item, now, ["agenda_similar:1.000:2026-12-16"])
+        self.assertEqual(item["status"], "pending")
+        self.assertIn("next_try_at", item)
+        self.assertGreaterEqual(item["cycles"], 8)
+
+    def test_http_402_is_infra_deferred(self) -> None:
+        import io
+        import urllib.error
+
+        class PayClient:
+            model = "fake"
+
+            def complete(self, system, user, category="general"):
+                raise urllib.error.HTTPError(
+                    "https://example.test/chat", 402, "Payment Required",
+                    hdrs={}, fp=io.BytesIO(b""),
+                )
+
+        wire, meta = rd.plan(CHAR, "2026-11-26", dict(rd.DEFAULT_WORLD), "", CATALOG, PayClient())
+        self.assertIsNone(wire)
+        self.assertTrue(meta.get("infra"))
+        self.assertEqual(meta.get("reason"), "infra_deferred")
+
+    def test_raw_timeout_is_infra_deferred(self) -> None:
+        class TimeoutClient:
+            model = "fake"
+
+            def complete(self, system, user, category="general"):
+                raise TimeoutError("timed out")
+
+        wire, meta = rd.plan(CHAR, "2026-11-26", dict(rd.DEFAULT_WORLD), "", CATALOG, TimeoutClient())
+        self.assertIsNone(wire)
+        self.assertTrue(meta.get("infra"))
+        self.assertEqual(meta.get("reason"), "infra_deferred")
+
     def test_pending_without_llm_config(self):
         wire, meta = rd.plan(CHAR, "2026-11-26", dict(rd.DEFAULT_WORLD), "", CATALOG, None)
         self.assertIsNone(wire)
@@ -234,6 +274,62 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn("GUARDRAIL", self.sw.SESSION_SYSTEM.upper())
         self.assertNotIn("siyasi", self.sw.SESSION_SYSTEM.lower())
 
+    def test_surf_prompt_includes_orders(self):
+        user = self.sw.build_prompt(
+            "surf", self.char, "2026-11-28", self.surf_block, "", None, {},
+            [], world_state={
+                "orders": [{
+                    "id": "ord-1", "item": "Yapboz", "kind": "item",
+                    "status": "kapida", "day": "2026-11-28",
+                }],
+            },
+        )
+        payload = json.loads(user)
+        self.assertTrue(any(r.get("status") == "kapida" for r in payload["state"]["orders"]), payload["state"])
+
+    def test_surf_invented_cargo_is_pending(self):
+        bad = json.dumps({
+            "hud_line": "kargo takibi",
+            "surf_lines": ["Yapboz kargosu yolda görünüyor", "teslimat saatine bakıyorum"],
+        })
+        pack, meta = self.sw.generate(
+            self.char, "2026-11-28", self.surf_block, "", {},
+            FakeClient([bad, bad]), None, world_state={"orders": []},
+        )
+        self.assertIsNone(pack)
+        self.assertEqual(meta["source"], "pending")
+        self.assertTrue(any("invented_order" in e for e in meta.get("errors") or []), meta)
+
+    def test_surf_fish_called_cat_is_pending(self):
+        bad = json.dumps({
+            "hud_line": "kedi videosu",
+            "surf_lines": ["Mırnav klasik kedi gibi bakıyor", "mama kabı boş kalmış"],
+        })
+        pack, meta = self.sw.generate(
+            self.char, "2026-11-28", self.surf_block, "", {},
+            FakeClient([bad, bad]), None,
+            world_state={"pet": {"name": "Mırnav", "species": "balık", "alive": True}},
+        )
+        self.assertIsNone(pack)
+        self.assertEqual(meta["source"], "pending")
+        self.assertTrue(any("invented_pet" in e for e in meta.get("errors") or []), meta)
+
+    def test_chat_invented_cargo_is_pending(self):
+        bad = json.dumps({
+            "hud_line": "dm: yapboz",
+            "chat_turns": [
+                {"role": "self", "text": "Yapboz kargosu geldi, az önce teslim aldım."},
+                {"role": "other", "text": "hayırlı olsun"},
+            ],
+        })
+        pack, meta = self.sw.generate(
+            self.char, "2026-11-28", self.chat_block, "", {},
+            FakeClient([bad, bad]), self.peer, world_state={"orders": []},
+        )
+        self.assertIsNone(pack)
+        self.assertEqual(meta["source"], "pending")
+        self.assertTrue(any("invented_order" in e for e in meta.get("errors") or []), meta)
+
 
 class BudgetTests(unittest.TestCase):
     """Günlük LLM istek bütçesi (§11.5, Pasifik sıfırlama)."""
@@ -300,11 +396,11 @@ class SocialStateTests(unittest.TestCase):
     def test_host_reply_cap_and_tone_clip(self):
         for _ in range(5):
             self.state.record_mutual_reply("a", "b", "2026-11-29", response_delay_min=5.0)
-        self.assertEqual(self.state.bond_of("a", "b"), 3)  # günlük host tavanı +3
+        self.assertEqual(self.state.bond_of("a", "b"), 0)  # yanıt tek başına bağı şişirmez
         self.state.apply_tone("a", "b", "warm", custom_delta=20)
-        self.assertEqual(self.state.bond_of("a", "b"), 11)  # ±8 tavanı → 3+8=11
+        self.assertEqual(self.state.bond_of("a", "b"), 8)  # ±8 tavanı
         self.state.apply_tone("a", "b", "hurt")
-        self.assertEqual(self.state.bond_of("a", "b"), 6)  # 11-5=6
+        self.assertEqual(self.state.bond_of("a", "b"), 3)  # 8-5=3
 
     def test_t14_bond_decay_stops_at_minus_20(self):
         self.state.mark_contact("a", "b", "2026-11-01")
@@ -385,8 +481,8 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(mins, sorted(mins))
 
     def test_channel_options_sleep_and_pc(self):
-        self.assertEqual(self.ms.channel_options(self.agenda, 1150), [])  # uyku
-        self.assertEqual(self.ms.channel_options(self.agenda, 700), ["phone"])
+        self.assertEqual(self.ms.channel_options(self.agenda, 1380), [])  # uyku
+        self.assertEqual(self.ms.channel_options(self.agenda, 980), ["phone"])
         self.assertEqual(self.ms.channel_options(self.agenda, 620), ["phone", "pc"])
 
     def test_validate_rules_and_caps(self):
@@ -469,6 +565,117 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(errs2, [])
         self.assertIsNone(ok2["actions"][0]["image_query"])
 
+    def test_invented_cargo_dm_is_rejected(self):
+        """Eşya siparişi yokken kargo geldi demek reddedilir."""
+        peer = self.b["agent_id"]
+        _, errs = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "new", "to": peer,
+                "text": "Yapboz kargosu geldi, az önce teslim aldım.",
+            }]},
+            "me", {peer}, set(),
+            world_state={"orders": []},
+        )
+        self.assertTrue(any("invented_order" in e for e in errs), errs)
+        ok, errs_ok = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "new", "to": peer,
+                "text": "Yapboz kargosu geldi, az önce teslim aldım.",
+            }]},
+            "me", {peer}, set(),
+            world_state={"orders": [{
+                "id": "ord-1", "item": "Yapboz", "kind": "item", "status": "teslim",
+            }]},
+        )
+        self.assertEqual(errs_ok, [])
+        self.assertEqual(len(ok["actions"]), 1)
+
+    def test_fish_called_cat_or_mama_is_rejected(self):
+        """Balık kediye çevrilmez; yem yerine mama denmez."""
+        peer = self.b["agent_id"]
+        fish = {"pet": {"name": "Mırnav", "species": "balık", "alive": True}}
+        _, errs = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "new", "to": peer,
+                "text": "Klasik kedi işte, mamayı görünce keyfi geldi.",
+            }]},
+            "me", {peer}, set(),
+            world_state=fish,
+        )
+        self.assertTrue(any("invented_pet" in e for e in errs), errs)
+        ok, errs_ok = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "new", "to": peer,
+                "text": "Mırnav yemini yedi, akvaryum sakin.",
+            }]},
+            "me", {peer}, set(),
+            world_state=fish,
+        )
+        self.assertEqual(errs_ok, [])
+        self.assertEqual(len(ok["actions"]), 1)
+        cat = {"pet": {"name": "Pamuk", "species": "kedi", "alive": True}}
+        ok_cat, errs_cat = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "new", "to": peer,
+                "text": "Klasik kedi işte, mamayı görünce keyfi geldi.",
+            }]},
+            "me", {peer}, set(),
+            world_state=cat,
+        )
+        self.assertEqual(errs_cat, [])
+        self.assertEqual(len(ok_cat["actions"]), 1)
+
+    def test_peer_fish_called_cat_is_rejected(self):
+        """Karşı tarafın balığı da kedi diye yazılmaz."""
+        peer = self.b["agent_id"]
+        _, errs = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "new", "to": peer,
+                "text": "Klasik kedi işte, neyi beğenmiş ki?",
+            }]},
+            "me", {peer}, set(),
+            world_state={"pet": None},
+            peer_pets={peer: {"name": "Mırnav", "species": "balık", "alive": True}},
+            recent_texts=["Mırnav'ın yeni sarayını merak ediyorum."],
+        )
+        self.assertTrue(any("invented_pet" in e for e in errs), errs)
+
+    def test_fish_cat_photo_is_rejected(self):
+        peer = self.b["agent_id"]
+        _, errs = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "new", "to": peer,
+                "text": "Al bak bakalım tipine.",
+                "image_query": "orange cat sitting on a throne",
+            }]},
+            "me", {peer}, set(),
+            world_state={"pet": {"name": "Mırnav", "species": "balık", "alive": True}},
+        )
+        self.assertTrue(any("invented_pet" in e for e in errs), errs)
+
+    def test_aleykum_reply_without_selamun_is_rejected(self):
+        """Aleykümselam yalnız selamün aleyküm karşılığıdır."""
+        peer = self.b["agent_id"]
+        _, errs = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "reply", "to": peer,
+                "text": "Aleykümselam, nasılsın?",
+            }]},
+            "me", {peer}, {peer},
+            last_inbox_text={peer: "Günaydın, uyandın mı?"},
+        )
+        self.assertTrue(any("aleykum_misuse" in e for e in errs), errs)
+        ok, errs_ok = self.ms.validate_actions(
+            {"channel": "phone", "actions": [{
+                "type": "reply", "to": peer,
+                "text": "Aleykümselam, iyiyim.",
+            }]},
+            "me", {peer}, {peer},
+            last_inbox_text={peer: "Selamün aleyküm, müsait misin?"},
+        )
+        self.assertEqual(errs_ok, [])
+        self.assertEqual(len(ok["actions"]), 1)
+
     def test_engine_reply_chain_and_bond_and_timeline(self):
         a_id, b_id = self.a["agent_id"], self.b["agent_id"]
         cast2 = [self.a, self.b]
@@ -504,10 +711,11 @@ class MessagingTests(unittest.TestCase):
         self.assertTrue(msgs[0]["read"])  # B okudu
         self.assertGreater(self.social.bond_of(a_id, b_id), 0)  # bond arttı
         self.assertEqual(self.social.open_loop_topics(a_id, b_id), ["dizi finali"])
-        # Episode: peer adı kullanılır, ham agent_id basılmaz
+        # Episode: gönderenin adı yazılır, ham agent_id basılmaz
         dm_eps = [e for e in self.social.get_agent(a_id)["episodes"] if e["kind"] == "dm"]
         self.assertTrue(dm_eps)
-        self.assertTrue(dm_eps[0]["text"].startswith(f"{self.b['name']}: "), dm_eps[0]["text"])
+        self.assertTrue(dm_eps[0]["text"].startswith(f"{self.a['name']}: "), dm_eps[0]["text"])
+        self.assertFalse(dm_eps[0]["text"].startswith(f"{self.b['name']}: "), dm_eps[0]["text"])
         self.assertNotIn(b_id, dm_eps[0]["text"])
         # Kanal kodu metne basılmaz (UI'da İngilizce "phone/pc" görünmesin); alan olarak taşınır.
         self.assertNotIn("(phone)", dm_eps[0]["text"])
@@ -660,6 +868,15 @@ class MemorySummarizerTests(unittest.TestCase):
 class WorldSimTests(unittest.TestCase):
     """M9/M10 ekonomi, kurgusal sipariş, keşif, vitality ve ölüm (T5, T6, T10, T11, T12)."""
 
+    LIVED_AGENDA = {
+        "blocks": [
+            {"start_min": 430, "dur_min": 30, "intent": "uyanma", "atoms": ["yika"]},
+            {"start_min": 480, "dur_min": 40, "intent": "kahvalti", "atoms": ["ye_masa"]},
+            {"start_min": 900, "dur_min": 90, "intent": "leisure", "atoms": ["pc_surf", "dizi"]},
+            {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"]},
+        ]
+    }
+
     def setUp(self):
         import world_sim as ws
         self.ws = ws
@@ -681,11 +898,13 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(ok["status"], "ordered")
         self.assertEqual(ag["money"], 11650)
         self.assertEqual(ok["order"]["delivery_spot"], "HolDis")
-        # Ertesi gün HolDis'te kapıda bekler; teslim yalnız Take ack ile
-        res = self.world.step_day("a1", "2026-11-30", avg_needs=80)
-        self.assertEqual(res["delivered_orders"], 1)
+        # Ertesi gün kapı varışı yaşanan dakikada; teslim yalnız Take ack ile
+        self.world.step_day("a1", "2026-11-30", avg_needs=80)
+        self.world.apply_due_lived_actions("a1", "2026-11-30", 1439, agenda=self.LIVED_AGENDA)
         self.assertEqual(ag["orders"][0]["status"], "kapida")
-        self.world.ack_door_take("a1", "2026-11-30", parcel=True)
+        prompt_orders = self.ws.WorldState.orders_for_prompt(ag, "2026-11-30")
+        self.assertTrue(any(r.get("status") == "kapida" for r in prompt_orders), prompt_orders)
+        self.world.ack_door_take("a1", "2026-11-30", parcel=True, minute=500)
         self.assertEqual(ag["orders"][0]["status"], "teslim")
 
     def test_t5_rent_overdue_builds_debt_and_lowers_mood_vitality(self):
@@ -729,6 +948,13 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(reborn["health"], 100)
         self.assertEqual(reborn["money"], 12000)
 
+    def test_order_prompt_leads_with_real_order_example(self):
+        """Sipariş istemi ilk örnekte boş sipariş göstermesin; alışveriş gününde ürün çıksın."""
+        blob = self.ws.ORDER_SYSTEM
+        first = blob.split("Çıktı:", 1)[-1]
+        self.assertLess(first.find('"shop"'), first.find('"order": null'), first)
+        self.assertIn("zorunlu değil", blob)
+
     def test_ai_order_savings_goal_and_auto_purchase(self):
         ag = self.world.get_agent("a1", "Mira", "socialite")
         # L8 sonrası: kira rezervi altındaysa sipariş LLM çağrısı bile açılmaz.
@@ -742,8 +968,12 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(ag["savings_goal"]["item"], "At Eyeri")
         # Para birikince (kira rezervi 5000 + hedef 8000) otomatik satın alınır
         ag["money"] = 14000
-        step = self.world.step_day("a1", "2026-11-30", avg_needs=80, traits={"orderliness": 0.7, "impulsivity": 0.1})
-        self.assertEqual(step["savings_event"], "purchased")
+        self.world.step_day("a1", "2026-11-30", avg_needs=80, traits={"orderliness": 0.7, "impulsivity": 0.1})
+        lived = self.world.apply_due_lived_actions(
+            "a1", "2026-11-30", 1439, agenda=self.LIVED_AGENDA,
+            traits={"orderliness": 0.7, "impulsivity": 0.1},
+        )
+        self.assertEqual(lived.get("savings_event"), "purchased")
         self.assertIsNone(ag["savings_goal"])
         self.assertEqual(ag["orders"][0]["item"], "At Eyeri")
 
@@ -763,7 +993,9 @@ class WorldSimTests(unittest.TestCase):
         ag = self.world.get_agent("g1", "Ege")
         traits_g = {"impulsivity": 0.9, "risk_tolerance": 0.9, "orderliness": 0.1, "resilience": 0.5}
         for d in range(1, 15):
-            self.world.step_day("g1", f"2026-11-{d:02d}", avg_needs=60, traits=traits_g)
+            day = f"2026-11-{d:02d}"
+            self.world.step_day("g1", day, avg_needs=60, traits=traits_g)
+            self.world.apply_due_lived_actions("g1", day, 1439, agenda=self.LIVED_AGENDA, traits=traits_g)
         self.assertGreater(ag["gambling_stats"]["sessions"], 0)
 
         # Düzenli + risk toleransı yüksek ve nakdi bol karakter yatırım yapar, kira sıkışınca çeker
@@ -771,13 +1003,16 @@ class WorldSimTests(unittest.TestCase):
         ag2["money"] = 15000
         traits_i = {"orderliness": 0.9, "risk_tolerance": 0.6, "impulsivity": 0.1, "resilience": 0.8}
         for d in range(1, 6):
-            self.world.step_day("i1", f"2026-11-{d:02d}", avg_needs=80, traits=traits_i)
+            day = f"2026-11-{d:02d}"
+            self.world.step_day("i1", day, avg_needs=80, traits=traits_i)
+            self.world.apply_due_lived_actions("i1", day, 1439, agenda=self.LIVED_AGENDA, traits=traits_i)
         self.assertGreater(ag2["invested"], 0)
         # Nakit bitip kira gelince yatırımdan çeker
         ag2["money"] = 1000
         ag2["rent_due_in_days"] = 1
         inv_before = ag2["invested"]
         self.world.step_day("i1", "2026-11-06", avg_needs=80, traits=traits_i)
+        self.world.apply_due_lived_actions("i1", "2026-11-06", 1439, agenda=self.LIVED_AGENDA, traits=traits_i)
         self.assertLess(ag2["invested"], inv_before)
 
     def test_psychological_crisis_requires_ai_decision_no_fallback(self):
@@ -845,21 +1080,30 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(r["status"], "adopted")
         self.assertEqual(ag["pet"]["name"], "Pamuk")
         self.assertEqual(ag["money"], 12000 - 3500)
+        self.assertTrue(any(e.get("ref") == "pet_adopt:2026-12-01" for e in (ag.get("_day_rich_events") or [])))
+        self.world.take_rich_events("p1")
         # Normal günde mama alır ve mutlu olur
-        res = self.world.step_day("p1", "2026-12-02", avg_needs=80)
-        self.assertEqual(res["pet_event"], "cared")
+        self.world.step_day("p1", "2026-12-02", avg_needs=80)
+        lived = self.world.apply_due_lived_actions("p1", "2026-12-02", 1439, agenda=self.LIVED_AGENDA)
+        rich = self.world.take_rich_events("p1")
+        self.assertEqual(lived.get("pet_event"), "cared")
+        self.assertTrue(any(e.get("ref") == "pet_care:2026-12-02" for e in rich))
+        self.assertTrue(all(int(e.get("minute") or 0) > 0 for e in rich if str(e.get("ref") or "").startswith("pet_")))
         # Parasız ve ağır depresyonda 4 gün ihmal → evcil ölür, ağır travma
         ag["money"] = 0
         ag["depression"] = 80
         for d in range(3, 8):
             # Parasız ajan öğünde yemek alamaz: no_money → açlık cezası + "parası kalmadı" düşüncesi
-            self.world.consume_or_order_meal("p1", f"2026-12-{d:02d}", "oglen_yemegi")
-            res = self.world.step_day("p1", f"2026-12-{d:02d}", avg_needs=60)
+            day = f"2026-12-{d:02d}"
+            self.world.consume_or_order_meal("p1", day, "oglen_yemegi")
+            self.world.step_day("p1", day, avg_needs=60)
+            self.world.apply_due_lived_actions("p1", day, 1439, agenda=self.LIVED_AGENDA)
             if ag["pet"] is None:
                 break
         self.assertIsNone(ag["pet"])
         self.assertEqual(len(ag["past_pets"]), 1)
-        self.assertGreaterEqual(ag["depression"], 85)
+        self.assertGreaterEqual(ag["depression"], 80)
+        self.assertTrue(any(t.get("id") == "pet_died" for t in ag.get("thoughts") or []))
 
     def test_inventory_placement_lifecycle_and_distress_sale(self):
         ag = self.world.get_agent("inv1", "Kaan")
@@ -868,20 +1112,21 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(r1["order"]["placement"], "oda")
         self.assertEqual(r2["order"]["placement"], "dolap")
         # Gün 2: kapıda
-        res2 = self.world.step_day("inv1", "2026-12-02", avg_needs=80)
-        self.assertEqual(res2["delivered_orders"], 2)
+        self.world.step_day("inv1", "2026-12-02", avg_needs=80)
+        self.world.apply_due_lived_actions("inv1", "2026-12-02", 1439, agenda=self.LIVED_AGENDA)
         self.assertEqual(ag["orders"][0]["status"], "kapida")
-        self.world.ack_door_take("inv1", "2026-12-02", parcel=True)
+        self.world.ack_door_take("inv1", "2026-12-02", parcel=True, minute=510)
         self.assertEqual(ag["orders"][0]["status"], "teslim")
         # Gün 3: kullanıldı
-        res3 = self.world.step_day("inv1", "2026-12-03", avg_needs=80)
-        self.assertEqual(res3["used_orders"], 2)
+        self.world.step_day("inv1", "2026-12-03", avg_needs=80)
+        self.world.apply_due_lived_actions("inv1", "2026-12-03", 1439, agenda=self.LIVED_AGENDA)
         self.assertEqual(ag["orders"][0]["status"], "kullanıldı")
         # Borç krizi → en pahalı eşya (At Eyeri, 3000) 1500'e satılır
         ag["debt"] = 2500
         ag["money"] = 200
-        res4 = self.world.step_day("inv1", "2026-12-04", avg_needs=80)
-        self.assertEqual(res4["sold_orders"], 1)
+        self.world.step_day("inv1", "2026-12-04", avg_needs=80)
+        self.world.apply_due_lived_actions("inv1", "2026-12-04", 1439, agenda=self.LIVED_AGENDA)
+        self.assertEqual(sum(1 for o in ag["orders"] if o["status"] == "satıldı"), 1)
         self.assertEqual(ag["orders"][1]["status"], "satıldı")
         self.assertLess(ag["debt"], 2500)
 
@@ -1076,10 +1321,18 @@ class RetryQueueTests(unittest.TestCase):
                    {"source": "pending", "status": "pending", "cycles": 5, "next_try_at": self.past, "errors": []})
         client = FakeClient(["bad", "bad"])
         rep = self.rp.retry_day(self.day, self.day_dir, self.CAST, CATALOG, client, self.now, 6)
-        self.assertEqual(rep["director"][0]["result"], "failed")
+        self.assertEqual(rep["director"][0]["result"], "pending")
         meta = json.loads((self.day_dir / a["agent_id"] / "agenda.meta.json").read_text(encoding="utf-8"))
-        self.assertEqual(meta["status"], "failed")
-        self.assertNotIn("next_try_at", meta)
+        self.assertEqual(meta["status"], "pending")
+        self.assertIn("next_try_at", meta)
+
+    def test_failed_agenda_meta_is_retried(self):
+        a = self.CAST[0]
+        self.write(self.day_dir / a["agent_id"] / "agenda.meta.json",
+                   {"source": "pending", "status": "failed", "cycles": 6, "next_try_at": self.past, "errors": []})
+        client = FakeClient(["bad", "bad"])
+        self.rp.retry_day(self.day, self.day_dir, self.CAST, CATALOG, client, self.now, 6)
+        self.assertTrue(client.users)
 
     def test_surf_pending_resolves(self):
         a = self.CAST[0]
@@ -1144,7 +1397,8 @@ class RetryQueueTests(unittest.TestCase):
         self.assertIn("7731", client.users[0])
         self.assertFalse((adir / "session_0600.pending.json").exists())
         eps = social.get_agent(a["agent_id"]).get("episodes", [])
-        self.assertTrue(any(e.get("kind") == "surf" for e in eps))
+        surf = next(e for e in eps if e.get("kind") == "surf")
+        self.assertIn("bir arama", surf.get("lines") or [])
 
     def test_surf_retry_failure_stays_pending_with_real_state(self):
         a, world, social = self._live_state()

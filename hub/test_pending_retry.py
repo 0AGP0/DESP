@@ -296,5 +296,223 @@ class LiveVisibilityServerTests(unittest.TestCase):
         self.assertIn("Surf: gelecek", [e["text"] for e in h["life_log"]])
 
 
+class DayPlanLockTests(unittest.TestCase):
+    AID = "desp-cast-01"
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.s = ls.LiveScheduler(
+            cast_path=FIXTURE, data_root=base, offline=True, budget_limit=1000,
+        )
+
+    def test_missing_today_agenda_does_not_replay_yesterday(self) -> None:
+        ydir = self.s.out_root / "2026-11-28" / self.AID
+        ydir.mkdir(parents=True, exist_ok=True)
+        yesterday = {
+            "day": "2026-11-28",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 540, "dur_min": 60, "intent": "disari", "atoms": ["yuru"], "ai": "none",
+                 "note": "Yağmurda yürüyüş"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        (ydir / "agenda.json").write_text(json.dumps(yesterday), encoding="utf-8")
+        today_agenda = self.s.out_root / "2026-11-29" / self.AID / "agenda.json"
+        if today_agenda.exists():
+            today_agenda.unlink()
+        self.s.agendas.pop(self.AID, None)
+        before = list(self.s.social.get_agent(self.AID).get("episodes") or [])
+        self.s.tick_now(datetime(2026, 11, 29, 10, 0))
+        after = list(self.s.social.get_agent(self.AID).get("episodes") or [])
+        new_today = [e for e in after if e not in before and e.get("day") == "2026-11-29"]
+        self.assertFalse(any("Yağmurda yürüyüş" in str(e.get("text") or "") for e in new_today))
+        self.assertIsNone(self.s.today_agenda(self.AID))
+        self.assertIsNone(self.s.device_sync_payload(self.AID, now=datetime(2026, 11, 29, 10, 0))["agenda"])
+        self.assertEqual(self.s._dm_agendas(), {})
+        httpd = srv_mod.create_server(self.s, host="127.0.0.1", port=0)
+        self.addCleanup(httpd.server_close)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.shutdown)
+        port = httpd.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/home?agent={self.AID}", timeout=5) as r:
+            home = json.loads(r.read())
+        self.assertEqual(home["now_doing"]["intent"], "wait")
+        self.assertEqual(home["now_doing"]["note"], "Bugünün planı bekleniyor")
+
+    def test_wait_day_pays_rent_and_freezes_needs(self) -> None:
+        ag = self.s.world.get_agent(self.AID)
+        ag["rent_due_in_days"] = 1
+        ag["money"] = 20000
+        ag["illness"] = 20
+        ag["sleep_debt_min"] = 40
+        hunger_before = ag["needs"]["hunger"]
+        pet = ag.get("pet")
+        pet_hunger = None if not isinstance(pet, dict) else pet.get("hunger")
+        money_before = int(ag["money"])
+        self.s.tick_now(datetime(2026, 11, 29, 11, 0))
+        ag = self.s.world.get_agent(self.AID)
+        rent = int(ag["rent_amount"])
+        self.assertEqual(int(ag["money"]), money_before - rent)
+        self.assertEqual(ag["needs"]["hunger"], hunger_before)
+        self.assertEqual(int(ag["illness"]), 20)
+        self.assertEqual(int(ag["sleep_debt_min"]), 40)
+        if pet_hunger is not None:
+            self.assertEqual(ag["pet"]["hunger"], pet_hunger)
+        eps = [e for e in self.s.social.get_agent(self.AID).get("episodes") or [] if e.get("day") == "2026-11-29"]
+        self.assertTrue(any(e.get("kind") == "rent" for e in eps))
+        self.assertFalse(any(e.get("kind") in {"meal", "work", "order", "pet", "surf", "dm"} for e in eps))
+        self.assertIsNone(self.s.world.apply_due_lived_actions(self.AID, "2026-11-29", 1439).get("pet_event"))
+        orders_before = list(ag.get("orders") or [])
+        self.s.world.apply_due_lived_actions(self.AID, "2026-11-29", 1439)
+        self.assertEqual(list(self.s.world.get_agent(self.AID).get("orders") or []), orders_before)
+
+    def test_late_plan_skips_missed_morning_and_starts_rest(self) -> None:
+        self.s.tick_now(datetime(2026, 11, 29, 14, 0))
+        wire = {
+            "day": "2026-11-29",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 480, "dur_min": 30, "intent": "uyanma", "atoms": ["kahve"], "ai": "none"},
+                {"start_min": 765, "dur_min": 40, "intent": "disari", "atoms": ["yuru"], "ai": "none",
+                 "note": "Oglen yuruyusu"},
+                {"start_min": 900, "dur_min": 50, "intent": "surf", "atoms": ["pc_surf"], "ai": "surf"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        adir = self.s.out_root / "2026-11-29" / self.AID
+        adir.mkdir(parents=True, exist_ok=True)
+        (adir / "agenda.json").write_text(json.dumps(wire), encoding="utf-8")
+        self.s.agendas[self.AID] = wire
+        self.s.current_minute = 840  # 14:00
+        self.s.activate_arrived_plan(self.AID, "2026-11-29", wire, 840)
+        self.s._record_agenda_progress("2026-11-29", 840)
+        eps = [e for e in self.s.social.get_agent(self.AID).get("episodes") or [] if e.get("day") == "2026-11-29"]
+        self.assertFalse(any("Oglen yuruyusu" in str(e.get("text") or e.get("note") or "") for e in eps))
+        self.assertFalse(any(int(e.get("minute") or 0) == 765 for e in eps))
+        self.assertEqual(self.s.world.get_agent(self.AID).get("sleep_applied_day"), "2026-11-29")
+        self.assertFalse((adir / "session_0765.json").exists())
+
+    def test_late_plan_minute_does_not_skip_next_morning(self) -> None:
+        self.s.tick_now(datetime(2026, 11, 29, 14, 0))
+        late = {
+            "day": "2026-11-29",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 900, "dur_min": 50, "intent": "dinlen", "atoms": ["dinlen"], "ai": "none",
+                 "note": "Aksam dinlenme"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        adir = self.s.out_root / "2026-11-29" / self.AID
+        adir.mkdir(parents=True, exist_ok=True)
+        (adir / "agenda.json").write_text(json.dumps(late), encoding="utf-8")
+        self.s.agendas[self.AID] = late
+        self.s.activate_arrived_plan(self.AID, "2026-11-29", late, 840)
+        nxt = {
+            "day": "2026-11-30",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 540, "dur_min": 40, "intent": "kahvalti", "atoms": ["ye_masa"], "ai": "none",
+                 "note": "Sabah kahvaltisi"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        ndir = self.s.out_root / "2026-11-30" / self.AID
+        ndir.mkdir(parents=True, exist_ok=True)
+        (ndir / "agenda.json").write_text(json.dumps(nxt), encoding="utf-8")
+        self.s.tick_now(datetime(2026, 11, 30, 0, 0))
+        self.s.tick_now(datetime(2026, 11, 30, 9, 30))
+        eps = [e for e in self.s.social.get_agent(self.AID).get("episodes") or [] if e.get("day") == "2026-11-30"]
+        breakfast = [e for e in eps if e.get("kind") == "yemek" and int(e.get("minute") or 0) == 540]
+        self.assertTrue(breakfast, msg=eps)
+        self.assertNotIn("yiyor", str(breakfast[0].get("text") or ""))
+
+    def test_yesterday_mastery_hours_close_even_if_today_waits(self) -> None:
+        ydir = self.s.out_root / "2026-11-28" / self.AID
+        ydir.mkdir(parents=True, exist_ok=True)
+        yesterday = {
+            "day": "2026-11-28",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 600, "dur_min": 180, "intent": "hobi", "atoms": ["kitap"], "ai": "none"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        (ydir / "agenda.json").write_text(json.dumps(yesterday), encoding="utf-8")
+        today = self.s.out_root / "2026-11-29" / self.AID / "agenda.json"
+        if today.exists():
+            today.unlink()
+        self.s.agendas[self.AID] = yesterday
+        ag = self.s.world.get_agent(self.AID)
+        ag["life_goal"] = {
+            "status": "active",
+            "kind": "mastery_project",
+            "title": "Kitap",
+            "why": "ustalik",
+            "progress": 0.0,
+            "target": {"atoms": ["kitap"], "hours_needed": 80.0, "hours_done": 0.0},
+        }
+        self.s.tick_now(datetime(2026, 11, 29, 0, 5))
+        done = float((self.s.world.get_agent(self.AID).get("life_goal") or {}).get("target", {}).get("hours_done") or 0)
+        self.assertGreater(done, 0.0)
+
+    def test_late_plan_skips_past_dm_sessions(self) -> None:
+        self.s.tick_now(datetime(2026, 11, 29, 14, 0))
+        wire = {
+            "day": "2026-11-29",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 480, "dur_min": 40, "intent": "kahvalti", "atoms": ["ye_masa"], "ai": "none"},
+                {"start_min": 600, "dur_min": 120, "intent": "hobi", "atoms": ["kitap"], "ai": "none"},
+                {"start_min": 900, "dur_min": 50, "intent": "dinlen", "atoms": ["dinlen"], "ai": "none"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        adir = self.s.out_root / "2026-11-29" / self.AID
+        adir.mkdir(parents=True, exist_ok=True)
+        (adir / "agenda.json").write_text(json.dumps(wire), encoding="utf-8")
+        self.s.agendas[self.AID] = wire
+        self.s.activate_arrived_plan(self.AID, "2026-11-29", wire, 840)
+        self.s.tick_now(datetime(2026, 11, 29, 14, 1))
+        self.assertIsNotNone(self.s.engine)
+        past = [
+            rec for rec in (self.s.engine.records or [])
+            if rec.get("agent_id") == self.AID and int(rec.get("minute") or 0) < 840
+        ]
+        queued = [
+            m for m, _seq, aid, trig in self.s.engine._queue
+            if aid == self.AID and trig == "base" and int(m) < 840
+        ]
+        self.assertEqual(past, [])
+        self.assertEqual(queued, [])
+
+    def test_restart_midday_keeps_blocks_finished_during_downtime(self) -> None:
+        wire = {
+            "day": "2026-11-29",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 720, "dur_min": 40, "intent": "dinlen", "atoms": ["dinlen"], "ai": "none",
+                 "note": "Ogle dinlenmesi"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        adir = self.s.out_root / "2026-11-29" / self.AID
+        adir.mkdir(parents=True, exist_ok=True)
+        (adir / "agenda.json").write_text(json.dumps(wire), encoding="utf-8")
+        self.s.tick_now(datetime(2026, 11, 29, 10, 0))
+        root = self.s.data_root
+        restarted = ls.LiveScheduler(cast_path=FIXTURE, data_root=root, offline=True, budget_limit=1000)
+        restarted.tick_now(datetime(2026, 11, 29, 15, 0))
+        eps = [e for e in restarted.social.get_agent(self.AID).get("episodes") or [] if e.get("day") == "2026-11-29"]
+        self.assertTrue(
+            any("Ogle dinlenmesi" in str(e.get("text") or e.get("note") or "") for e in eps),
+            msg=eps,
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

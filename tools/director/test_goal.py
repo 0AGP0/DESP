@@ -235,6 +235,7 @@ class GoalWorldTests(unittest.TestCase):
             agenda=fx.build("desk_bee", aid, day, ""), catalog=self.catalog,
         )
         self.assertTrue(res["goal_event"].get("completed"))
+        self.w.apply_due_lived_actions(aid, day, 1439, agenda=fx.build("desk_bee", aid, day, ""), catalog=self.catalog)
         uid = g["target"]["unique_id"]
         self.assertEqual(self.w.data["unique_items"].get(uid), aid)
         self.assertTrue(any(x["title"] == g["title"] for x in ag["completed_goals"]))

@@ -134,6 +134,7 @@
     sleep: "Uyuyor",
     nap: "Şekerleme yapıyor",
     sekerleme: "Şekerleme yapıyor",
+    wait: "Bugünün planı bekleniyor",
     surf: "İnternette geziniyor",
     night_surf: "Gece internette geziniyor",
     social: "Sosyalleşiyor",
@@ -349,8 +350,10 @@
 
   function sniffJournalKind(rawKind, title) {
     let kind = KIND_JOURNAL[rawKind] || "diger";
-    if (rawKind !== "agenda" && kind !== "diger") return kind;
     const t = String(title || "").toLocaleLowerCase("tr-TR");
+    if (/günlüğüne|günlük tut|günlük yaz/.test(t)) return "dusunce";
+    if (/sehpayı siliyor|sehpa sil|yatağı topl|masayı topl|lavaboyu sil|dolap ayık/.test(t)) return "bakim";
+    if (rawKind !== "agenda" && kind !== "diger") return kind;
     if (/uyu(du|maya|kuya)|uyku|yattı|yatağa geç|şekerleme|kestir/.test(t)) return "uyku";
     if (/yemek|kahvalt|öğle|akşam yedi|yed[iı]|salata|porsiyon|stoktan/.test(t)) return "yemek";
     if (/duş|banyo|diş|cilt|bakım/.test(t)) return "bakim";
@@ -554,6 +557,7 @@
     goal: "diger",
     crisis: "diger",
     mourning: "diger",
+    pet: "bakim",
     digest: "diger",
     weekly: "diger",
     yearly: "diger",
@@ -1276,6 +1280,16 @@
       : ndNote || (nd && doingAtoms.length ? doingAtoms.join(", ") : "");
 
     const career = mapCareer(home.career, ag);
+    if (career && home.last_work && typeof home.last_work === "object") {
+      const lw = home.last_work;
+      career.lastWork = {
+        day: lw.day || "",
+        hours: Number(lw.hours) || 0,
+        perf: Number(lw.perf_pct) || 0,
+        pay: Number(lw.earned_net) || 0,
+        title: lw.tier_title || "",
+      };
+    }
 
     const goalRaw = home.life_goal;
     const goalPending =
@@ -1343,7 +1357,12 @@
       }));
 
     const inventory = (home.orders || [])
-      .filter((o) => o && (o.status === "teslim" || o.status === "kullanıldı" || o.status === "satıldı"))
+      .filter((o) => {
+        if (!o) return false;
+        const food = String(o.kind || "") === "food" || String(o.id || "").startsWith("food-");
+        if (food) return false;
+        return o.status === "teslim" || o.status === "kullanıldı" || o.status === "satıldı";
+      })
       .map((o) => {
         const sinceIso =
           o.status === "satıldı"
@@ -1563,6 +1582,7 @@
       career,
       lifeGoal,
       needs,
+      needWatch: home.need_watch || { bad: 35, warn: 50 },
       sleep: mapSleep(home.sleep),
       gambling: {
         sessions: Number(gam.sessions) || 0,
@@ -1572,6 +1592,7 @@
       alerts: mapAlerts(home.alerts),
       thoughts: mapThoughts(home.thoughts),
       digest: home.digest ? censorIntimate(home.digest) : null,
+      digestDay: home.digest_day ? formatDayLabel(home.digest_day, today) : null,
       lifeLog,
       journal,
       needsTrend,
@@ -1687,7 +1708,7 @@
     });
   }
 
-  function mapThreads(threads, meId, names) {
+  function mapThreads(threads, meId, names, todayIso) {
     return (threads || []).map((th) => {
       const pair = th.pair || [];
       const peerId = pair.find((id) => id !== meId) || pair[0];
@@ -1697,17 +1718,21 @@
       const unread = msgs.some(
         (m) => m.to === meId && !m.read && m.author !== meId
       );
+      const lastDay = last && last.day ? formatDayLabel(last.day, todayIso) : "";
+      const lastClock = last && last.minute != null ? clockFromMinute(last.minute) : "";
       return {
         peer,
         unread: !!unread,
         channel: mapChannel(last && last.channel) || "telefon",
-        when: last
-          ? (last.minute != null ? clockFromMinute(last.minute) : "") || formatDayLabel(last.day)
-          : "",
+        when: [lastDay && lastDay !== "Bugün" ? lastDay : "", lastClock || lastDay]
+          .filter(Boolean)
+          .join(" · "),
         thread: msgs.map((m) => ({
           who: names[m.author] || m.author,
           text: censorIntimate(m.text || ""),
           t: clockFromMinute(m.minute),
+          day: m.day ? formatDayLabel(m.day, todayIso) : "",
+          dayKey: m.day || "",
           image_url:
             (m.attachment && m.attachment.status === "ok" && m.attachment.url) ||
             m.image_url ||
@@ -1780,9 +1805,15 @@
           : "";
       if (text) events.push({ kind: "haber", text, day: n.day || "" });
     });
-    /* Son günler: news dizisinden (weekly/daily dahil, eski→yeni) */
+    /* Son günler: kartlarda duran bugünün gazetesi ve bu haftanın olayı tekrarlanmaz */
+    const heroHeads = new Set(
+      [weekly && weekly.headline, daily && daily.headline]
+        .map((h) => String(h || "").trim().toLocaleLowerCase("tr-TR"))
+        .filter(Boolean)
+    );
     const recent = (news || [])
       .filter((n) => n && typeof n === "object" && (n.headline || n.body))
+      .filter((n) => !heroHeads.has(String(n.headline || "").trim().toLocaleLowerCase("tr-TR")))
       .slice(-7)
       .reverse()
       .map((n) => ({
@@ -1942,6 +1973,7 @@
       alerts: [],
       thoughts: [],
       digest: null,
+      digestDay: null,
       lifeLog: [],
       journal: [],
       surf: [],
@@ -2055,7 +2087,7 @@
         "/api/threads?agent=" + encodeURIComponent(primaryId)
       );
     } catch (_) {}
-    const dms = mapThreads(threadsBody.threads || [], primaryId, names);
+    const dms = mapThreads(threadsBody.threads || [], primaryId, names, todayIso);
 
     const meName = (home.agent && home.agent.name) || names[primaryId] || "";
     const stories = mapStoriesFromFeed(feed, meName);
@@ -2106,7 +2138,8 @@
     const dms = mapThreads(
       threadsBody.threads || [],
       agentId,
-      shared.names || {}
+      shared.names || {},
+      shared.todayIso
     );
     const meName =
       (home.agent && home.agent.name) ||

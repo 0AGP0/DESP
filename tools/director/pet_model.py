@@ -7,6 +7,7 @@ Aşamalar: yavru / yetişkin / yaşlı; yaşa bağlı veteriner; doğal ölüm; 
 """
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -147,7 +148,7 @@ def normalize_pet(raw: dict | None, day: str = "") -> dict | None:
     if not isinstance(raw, dict) or not raw.get("alive", True):
         return None if not isinstance(raw, dict) else raw
     pet = dict(raw)
-    species = str(pet.get("species") or "kedi")
+    species = str(pet.get("species") or "").strip()
     adopted = str(pet.get("adopted_day") or day or "")
     d = day or adopted
     pet.setdefault("species", species)
@@ -164,6 +165,92 @@ def normalize_pet(raw: dict | None, day: str = "") -> dict | None:
         pet["stage"] = stage_of(species, adopted, d)
         pet["lifespan_years"] = float(PET_CATALOG.get(species, {}).get("lifespan_years", 10))
     return pet
+
+
+def food_word(species: str) -> str:
+    """Balık ve tavşan mama yemez; günlük satırı türe uyar."""
+    if str(species or "").strip() in ("balık", "tavşan"):
+        return "Yem"
+    return "Mama"
+
+
+def food_note(name: str, species: str) -> str:
+    """Ekonomi satırı: kedi maması, balık yemi."""
+    who = str(name or "").strip() or "Evcil"
+    if food_word(species) == "Yem":
+        return f"{who} yemi"
+    return f"{who} maması"
+
+
+_SPECIES_WORDS = {
+    "kedi": ("kedi", "cat", "kitten"),
+    "köpek": ("köpek", "kopek", "dog", "puppy"),
+    "balık": ("balık", "balik", "fish"),
+    "tavşan": ("tavşan", "tavsan", "rabbit", "bunny"),
+}
+
+
+def living_pet(pet) -> dict | None:
+    if not isinstance(pet, dict) or not pet.get("alive", True):
+        return None
+    if not str(pet.get("species") or "").strip():
+        return None
+    return pet
+
+
+def text_invents_pet(text: str, pet) -> bool:
+    """Evcil türünü başka hayvana çevirmek veya yanlış yem sözcüğü kullanmak."""
+    p = living_pet(pet)
+    if not p:
+        return False
+    t = str(text or "").lower()
+    if not t:
+        return False
+    species = str(p.get("species") or "").strip()
+    for other, words in _SPECIES_WORDS.items():
+        if other == species:
+            continue
+        if any(re.search(rf"(^|[^a-zçğıöşü]){re.escape(w)}([^a-zçğıöşü]|$)", t) for w in words):
+            return True
+    if food_word(species) == "Yem" and re.search(r"(^|[^a-zçğıöşü])mama", t):
+        return True
+    return False
+
+
+def talk_invents_pet(
+    text: str,
+    own_pet=None,
+    peer_pets: list | None = None,
+    recent_texts: list | None = None,
+) -> bool:
+    if text_invents_pet(text, own_pet):
+        return True
+    blob_recent = " ".join(str(x or "") for x in (recent_texts or [])).lower()
+    current = str(text or "").lower()
+    for pet in peer_pets or []:
+        p = living_pet(pet)
+        if not p:
+            continue
+        name = str(p.get("name") or "").strip().lower()
+        named = bool(name) and (name in current or name in blob_recent)
+        if named and text_invents_pet(text, p):
+            return True
+    return False
+
+
+def prompt_label(pet) -> str | None:
+    """Sohbet ve özette ad ile tür birlikte görünsün."""
+    if not pet:
+        return None
+    if isinstance(pet, str):
+        return pet.strip() or None
+    if not isinstance(pet, dict):
+        return None
+    name = str(pet.get("name") or "").strip()
+    species = str(pet.get("species") or "").strip()
+    if name and species:
+        return f"{name} ({species})"
+    return name or species or None
 
 
 def summary_for_prompt(pet: dict | None, day: str = "") -> dict | None:

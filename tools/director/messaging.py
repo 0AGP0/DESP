@@ -32,7 +32,9 @@ sys.path.insert(0, str(HERE))
 import budget as bg  # noqa: E402
 import content_tone as ct  # noqa: E402
 import media_resolve as mr  # noqa: E402
+import need_policy as npol  # noqa: E402
 import personality as pers  # noqa: E402
+import pet_model as petm  # noqa: E402
 import run_director as rd  # noqa: E402
 import sleep_model as slm  # noqa: E402
 import social_state as ss  # noqa: E402
@@ -78,7 +80,11 @@ Kurallar (ihlal = reddedilir):
   (kısa görsel tarifi, TR/EN). Karşı taraf recent_with'te has_image=true görür.
   "Az sonra foto atarım / atıyorum şimdi" deyip image_query boş bırakmak YASAK —
   ya şimdi görseli gönder, ya görsel vaadi olmadan konuş.
-- "tone": "warm" | "neutral" | "cold" | "hurt".
+- "tone": "warm" | "neutral" | "cold" | "hurt". Bağ yüksek olsa da kişilik mesafeliyse her mesaj sıcak olmak zorunda değil.
+- Evcil türü state.pet ve adayların pet alanında yazar. Balığı kedi yapma. Balık veya tavşan için mama deme; yem de. Kedi ve köpek için mama doğru.
+- Eşya kargosu yalnız state.orders içindeki gerçek eşya siparişi için konuşulur. Listede yoksa kargo geldi deme. Yemek siparişi ayrıdır.
+- "Aleykümselam" yalnız "selamün aleyküm" karşılığıdır; günaydın, selam veya selamlar için kullanma.
+- Aynı gün ikinci kez aynı selamı veya birebir aynı cümleyi yazma.
 - "close_thread": konuşma doğal bittiyse true (örn. "sonra yazarım", "iyi geceler"), sürüyorsa false.
 - İsteğe bağlı: "open_loop_add" (takip edilecek kısa yeni konu, ≤80 kr), "open_loop_close" (kapanan açık konu),
   "image_query" (görsel gönderirken, ≤120 kr).
@@ -303,7 +309,8 @@ def build_prompt(day: str, minute: int, me: dict, candidates: list[dict], messag
                  pair_turns_today: dict[str, int], errors: list[str],
                  world_state: dict | None = None,
                  feed=None,
-                 replyable_ids: set[str] | None = None) -> str:
+                 replyable_ids: set[str] | None = None,
+                 peer_pets: dict | None = None) -> str:
     my_id = me["agent_id"]
     names = {c["agent_id"]: c.get("name", "") for c in candidates}
     names[my_id] = me.get("name", "")
@@ -359,6 +366,7 @@ def build_prompt(day: str, minute: int, me: dict, candidates: list[dict], messag
             "conflict": bool(p.get("conflict") and not (p.get("conflict") or {}).get("resolved_day")),
             "recent_summaries": [s.get("text", "") for s in p.get("summaries", [])[-3:]],
             "recent_post": recent_post,
+            "pet": petm.prompt_label((peer_pets or {}).get(cid)) if peer_pets else None,
             "recommended_today": cid in disc_picks,
             "turns_today": pair_turns_today.get(pk, 0),
             "turns_cap": MAX_TURNS_PER_PAIR_DAY,
@@ -396,7 +404,7 @@ def build_prompt(day: str, minute: int, me: dict, candidates: list[dict], messag
             "money": world_state.get("money", 12000),
             "debt": world_state.get("debt", 0),
             "savings_goal": (world_state.get("savings_goal") or {}).get("item"),
-            "pet": (world_state.get("pet") or {}).get("name"),
+            "pet": petm.prompt_label(world_state.get("pet")),
             "thoughts": [x.get("label", "") for x in (world_state.get("thoughts") or [])[-4:]],
             "age": world_state.get("age"),
             "life_stage": world_state.get("life_stage"),
@@ -446,6 +454,23 @@ def build_prompt(day: str, minute: int, me: dict, candidates: list[dict], messag
 
 # Fotoğraf/medya vaadi — "az sonra atıyorum" döngüsü (Jaccard kaçırır).
 # Türkçe iyelik/belirtme: fotoğrafını / fotoğrafı / görseli / resmi
+_ALEYKUM_RE = re.compile(
+    r"aleyk[uü]m\s*selam|aleykümselam|aleykumselam",
+    re.IGNORECASE,
+)
+_SELAMUN_RE = re.compile(
+    r"selam[uü]n\s*aleyk[uü]m|selamun\s*aleykum",
+    re.IGNORECASE,
+)
+
+
+def aleykum_misuse(text: str, incoming: str | None) -> bool:
+    """Aleykümselam yalnız karşı taraf selamün aleyküm dediyse geçerlidir."""
+    if not _ALEYKUM_RE.search(str(text or "")):
+        return False
+    return not _SELAMUN_RE.search(str(incoming or ""))
+
+
 PHOTO_TEASE_RE = re.compile(
     r"(?:foto(?:ğraf)?(?:u|yu|sü|sunu|ını|ini|unu|ünü)?|görsel(?:i|ini)?|resim(?:i|ini)?)\s*"
     r"(?:at(?:ar[ıi]m|ıyorum|aca[ğg][ıi]m)?|gönder(?:irim|iyorum|ece[ğg]im)?|"
@@ -477,6 +502,10 @@ def validate_actions(
     new_today: int = 0,
     active_peers_today: set[str] | None = None,
     pair_turns_today: dict[str, int] | None = None,
+    world_state: dict | None = None,
+    peer_pets: dict | None = None,
+    recent_texts: list[str] | None = None,
+    last_inbox_text: dict[str, str] | None = None,
 ) -> tuple[dict, list[str]]:
     errs: list[str] = []
     channel = obj.get("channel", "phone")
@@ -529,6 +558,24 @@ def validate_actions(
         if ct.refuses_minor_romantic(text):
             errs.append(f"actions[{i}]:minor_romantic_denied")
             continue
+        incoming = None
+        if isinstance(last_inbox_text, dict):
+            incoming = last_inbox_text.get(to)
+        if aleykum_misuse(text, incoming if typ == "reply" else None):
+            errs.append(f"actions[{i}]:aleykum_misuse")
+            continue
+        if world_state is not None:
+            import world_sim as ws
+            if ws.WorldState.claims_item_parcel(text) and not ws.WorldState.has_item_order(world_state):
+                errs.append(f"actions[{i}]:invented_order")
+                continue
+        peers = []
+        if isinstance(peer_pets, dict) and to in peer_pets:
+            peers.append(peer_pets.get(to))
+        own = (world_state or {}).get("pet") if world_state is not None else None
+        if petm.talk_invents_pet(text, own, peers, recent_texts):
+            errs.append(f"actions[{i}]:invented_pet")
+            continue
         if social is not None:
             rep = social.check_repetition(text, is_opening=(typ == "new"))
             if rep is not None:
@@ -543,6 +590,9 @@ def validate_actions(
         # Konuşma eylemi: foto vaadi varsa görsel de gelmeli (teslim edilemeyen cliffhanger yok)
         if is_photo_tease(text) and not image_query:
             errs.append(f"actions[{i}]:photo_promise_no_image")
+            continue
+        if image_query and petm.talk_invents_pet(image_query, own, peers, recent_texts):
+            errs.append(f"actions[{i}]:invented_pet")
             continue
 
         # Günlük sınırlar (§11.3)
@@ -656,6 +706,42 @@ class SessionEngine:
         # Restart: aynı günün işlenmiş oturumları ve sayaçları diskten gelir (LLM tekrar basılmaz).
         self._load_state()
 
+    def hydrate_agendas(
+        self,
+        agendas: dict[str, dict],
+        cast: list[dict] | None = None,
+        after_min: dict[str, int] | None = None,
+    ) -> int:
+        """Bugünün planı gelince eksik taban oturumları ekle. Gelişten önceki dakikalar yazılmaz.
+
+        Returns: yeni kuyruğa eklenen taban oturum sayısı.
+        """
+        added = 0
+        by_id = {c["agent_id"]: c for c in (cast or self.cast)}
+        for aid, agenda in (agendas or {}).items():
+            if not isinstance(agenda, dict):
+                continue
+            prev = self.agendas.get(aid)
+            self.agendas[aid] = agenda
+            # Yeni ajan veya daha önce boşken ilk kez ajanda geldi → taban oturumları
+            had_blocks = bool((prev or {}).get("blocks"))
+            if had_blocks:
+                continue
+            char = by_id.get(aid) or self.by_id.get(aid) or {"agent_id": aid, "traits": {}}
+            tr = self._effective_sociability(aid, char)
+            cut = int((after_min or {}).get(aid) or 0)
+            for m in base_sessions_for_day(aid, self.day, agenda, self.rng, tr):
+                if int(m) < cut:
+                    continue
+                key = self._session_key(m, aid, "base")
+                if key in self._processed:
+                    continue
+                if any(qm == m and qa == aid and qt == "base" for qm, _, qa, qt in self._queue):
+                    continue
+                self.schedule_session(m, aid, trigger="base")
+                added += 1
+        return added
+
     # ---- Günlük durum kalıcılığı (restart güvenli) ----
 
     @staticmethod
@@ -727,6 +813,14 @@ class SessionEngine:
         base = pers.life_axes(char.get("traits"))["sociability"]
         if self.world is not None:
             ag = self.world.get_agent(agent_id)
+            _sn = (ag.get("needs") or {}).get("social")
+            social_need = float(70 if _sn is None else _sn)
+            band = npol.band("social", social_need)
+            # Düşük sosyal ihtiyaç başlatmayı artırır; depresyon/uyku sonra keser.
+            if band in ("harm", "watch_bad"):
+                base = min(1.0, base + 0.18)
+            elif band == "watch_warn":
+                base = min(1.0, base + 0.08)
             dep = float(ag.get("depression", 0))
             base = max(0.05, base - (dep / 150.0))
             # Uyku borcu kademesi sosyal başlatmayı düşürür; çöküş günü neredeyse sessizlik (§13.3)
@@ -819,7 +913,10 @@ class SessionEngine:
             return {"agent_id": agent_id, "minute": minute, "trigger": trigger, "status": "skipped_budget",
                     "reason": "daily_budget_exhausted", "sent": 0}
 
-        candidates = [c for c in self.cast if c["agent_id"] != agent_id]
+        candidates = [
+            c for c in self.cast
+            if c["agent_id"] != agent_id and c["agent_id"] in self.agendas
+        ]
         candidate_ids = {c["agent_id"] for c in candidates}
 
         # Çift/günlük tavan: yasal hedef yoksa LLM çağırma (boşa 429/pending üretme)
@@ -860,6 +957,13 @@ class SessionEngine:
                 world_state=world_ag,
                 feed=self.feed,
                 replyable_ids=replyable_set,
+                peer_pets=(
+                    {
+                        cid: (self.world.get_agent(cid).get("pet") if self.world is not None else None)
+                        for cid in candidate_ids
+                    }
+                    if self.world is not None else None
+                ),
             )
             try:
                 raw = rd.llm_complete(self.client, SESSION_SYSTEM, user, "dm")
@@ -873,6 +977,23 @@ class SessionEngine:
                     new_today=self.new_today[agent_id],
                     active_peers_today=self.active_peers[agent_id],
                     pair_turns_today=self.pair_turns,
+                    world_state=world_ag,
+                    peer_pets=(
+                        {
+                            cid: (self.world.get_agent(cid).get("pet") if self.world is not None else None)
+                            for cid in candidate_ids
+                        }
+                        if self.world is not None else None
+                    ),
+                    recent_texts=[
+                        str(m.get("text") or "")
+                        for m in messages
+                        if m.get("author") == agent_id or m.get("to") == agent_id
+                    ][-12:],
+                    last_inbox_text={
+                        str(m.get("author")): str(m.get("text") or "")
+                        for m in inbox
+                    },
                 )
             except bg.BudgetExhaustedError:
                 budget_hit = True
@@ -924,7 +1045,14 @@ class SessionEngine:
             att = None
             if iq:
                 try:
-                    image_url = mr.resolve_image_url(iq, cache_path=self.media_cache_path)
+                    used = {
+                        str(m.get("image_url"))
+                        for m in load_all_messages(self.root)
+                        if m.get("image_url")
+                    }
+                    image_url = mr.resolve_image_url(
+                        iq, cache_path=self.media_cache_path, used_urls=used
+                    )
                 except Exception:
                     image_url = None
                 if image_url:
@@ -1021,6 +1149,17 @@ class SessionEngine:
                         )
                 except Exception:
                     pass
+            # Lived DM → needs.social (gönderen + alıcı); kullanıcı çubukta görsün
+            if self.world is not None:
+                try:
+                    self.world.apply_dm_need_credit(
+                        agent_id, self.day, tone=tone, role="sender",
+                    )
+                    self.world.apply_dm_need_credit(
+                        to_id, self.day, tone=tone, role="recipient",
+                    )
+                except Exception:
+                    pass
             if a["open_loop_add"]:
                 self.social.add_open_loop(agent_id, to_id, a["open_loop_add"])
             if a["open_loop_close"]:
@@ -1033,10 +1172,10 @@ class SessionEngine:
                 except Exception:
                     room = None
             ch = result.get("channel") or "phone"
-            peer_name = self._peer_display_name(to_id)
+            sender_name = self._peer_display_name(agent_id)
             self.social.add_episode(
                 agent_id, self.day, minute, "dm",
-                f"{peer_name}: {a['text']}",
+                f"{sender_name}: {a['text']}",
                 room=room,
                 channel=ch,
             )

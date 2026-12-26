@@ -164,11 +164,16 @@
     if (dead) return `background:hsl(${hue} 8% 62%)`;
     return `background:hsl(${hue} 48% 58%)`;
   }
-  /* NEED_BANDS SSOT ile aynı: bad=35, warn=50 (yüksek = iyi) */
+  /* watch SSOT: hub need_watch; yedek bad=35, warn=50 (yüksek = iyi) */
   function tone(n) {
     const v = Number(n) || 0;
-    if (v < 35) return "kotu";
-    if (v < 50) return "warn";
+    const w = (S && S.needWatch) || {};
+    const bad = Number(w.bad);
+    const warn = Number(w.warn);
+    const badTh = Number.isFinite(bad) ? bad : 35;
+    const warnTh = Number.isFinite(warn) ? warn : 50;
+    if (v < badTh) return "kotu";
+    if (v < warnTh) return "warn";
     return "iyi";
   }
   function moodPip() {
@@ -239,7 +244,7 @@
           <i class="live ${online ? "" : "off"}" aria-hidden="true"></i>
           ${esc(S.name)}
         </div>
-        <p class="top-doing">${esc(S.pending || S.doing === "Bekliyor" ? "Henüz güncellenmedi" : S.doing)}</p>
+        <p class="top-doing">${esc(S.doing === "Bugünün planı bekleniyor" ? "Bugünün planı bekleniyor" : (S.pending || S.doing === "Bekliyor" ? "Henüz güncellenmedi" : S.doing))}</p>
       </button>
       <div class="top-right">
         <span class="clock">${esc(S.gameClock || "")}</span>
@@ -355,6 +360,28 @@
     return `<p class="id-passions"><span class="lab">Sevdikleri</span> ${esc(p.join(" · "))}</p>`;
   }
 
+  function digestSummaryHtml() {
+    if (!S.digest) return "";
+    return `<section class="card status-sum" aria-label="Gün özeti">
+      <div class="lab">Gün özeti${S.digestDay ? " · " + esc(S.digestDay) : ""}</div>
+      <p class="j-digest-text">${esc(S.digest)}</p>
+    </section>`;
+  }
+
+  function sleepSummaryHtml() {
+    if (!S.sleep || S.sleep.efficiency == null) return "";
+    const pct = Math.max(0, Math.min(100, Math.round(Number(S.sleep.efficiency) * 100)));
+    return `<section class="card status-sum" aria-label="Uyku özeti">
+      <div class="lab">Uyku özeti</div>
+      <div class="status-sum-metric"><span>Verim</span><strong>${esc(pct)}</strong></div>
+      <div class="bar" aria-hidden="true"><i style="width:${esc(pct)}%"></i></div>
+    </section>`;
+  }
+
+  function daySummariesHtml() {
+    return digestSummaryHtml() + sleepSummaryHtml();
+  }
+
   /** Mobil sheet: kimlik + his (üst çubuk sheet’te yok). */
   function statusBodyHtml() {
     const ch = channelLab(S.channelNow);
@@ -362,9 +389,11 @@
     const thought = S.thoughts && S.thoughts[0] ? S.thoughts[0].label : null;
     const online = S.deviceOnline !== false;
     const whoDoing =
-      S.pending || S.doing === "Bekliyor"
-        ? "Henüz güncellenmedi"
-        : S.doing || "—";
+      S.doing === "Bugünün planı bekleniyor"
+        ? "Bugünün planı bekleniyor"
+        : S.pending || S.doing === "Bekliyor"
+          ? "Henüz güncellenmedi"
+          : S.doing || "—";
     const punch = punchLineOf();
 
     return `
@@ -380,7 +409,8 @@
       </div>
       ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
       ${moodletsHtml()}
-      <div class="needs" aria-label="Nasıl hissediyor">${needsTilesHtml()}</div>`;
+      <div class="needs" aria-label="Nasıl hissediyor">${needsTilesHtml()}</div>
+      ${daySummariesHtml()}`;
   }
 
   /** Masaüstü sağ: kısa kimlik + ihtiyaçlar. */
@@ -395,13 +425,20 @@
       ${identityChipsHtml(3)}
       ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
       ${moodletsHtml()}
-      <div class="needs" aria-label="İhtiyaçlar">${needsTilesHtml()}</div>`;
+      <div class="needs" aria-label="İhtiyaçlar">${needsTilesHtml()}</div>
+      ${daySummariesHtml()}`;
   }
 
-  function renderStatusBody() {
-    q("sheet-body").innerHTML = statusBodyHtml();
+  function renderStatusBody(opts) {
+    const keep = opts && opts.keepScroll;
+    const sheet = q("sheet-body");
     const desk = q("desk-status");
+    const sheetY = keep && sheet ? sheet.scrollTop : 0;
+    const deskY = keep && desk ? desk.scrollTop : 0;
+    if (sheet) sheet.innerHTML = statusBodyHtml();
     if (desk) desk.innerHTML = deskBodyHtml();
+    if (keep && sheet) sheet.scrollTop = sheetY;
+    if (keep && desk) desk.scrollTop = deskY;
     const sheetTitle = document.querySelector("#sheet .sheet-head h2");
     if (sheetTitle) sheetTitle.textContent = S.name || "Durum";
   }
@@ -421,10 +458,23 @@
         return pageSosyal();
       }
       const ch = channelLab(dm.channel);
+      let lastDay = "";
       const bubbles = (dm.thread || [])
         .map((m) => {
           const self = m.who === S.name;
-          return `<div class="msg ${self ? "self" : ""}"><div class="who">${esc(m.who)} · ${esc(m.t || "")}</div>${esc(m.text)}</div>`;
+          const rawImg = String(m.image_url || "").trim();
+          const imgOk = /^(https?:\/\/|\/(?!\/))/i.test(rawImg);
+          const img = imgOk
+            ? `<img class="msg-img" src="${esc(rawImg)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`
+            : "";
+          const dayKey = String(m.dayKey || m.day || "");
+          let sep = "";
+          if (dayKey && dayKey !== lastDay) {
+            lastDay = dayKey;
+            sep = `<div class="chat-day">${esc(m.day || dayKey)}</div>`;
+          }
+          const stamp = m.t || "";
+          return `${sep}<div class="msg ${self ? "self" : ""}"><div class="who">${esc(m.who)}${stamp ? " · " + esc(stamp) : ""}</div>${img}${esc(m.text)}</div>`;
         })
         .join("");
       return `
@@ -472,8 +522,8 @@
       .map((p) => {
         const likesLabel =
           p.likes_label ||
-          (window.DESP_API && typeof DESP_API.formatLikesLabel === "function"
-            ? DESP_API.formatLikesLabel(p.liked_by, p.likes)
+          (window.DESP_API && typeof window.DESP_API.formatLikesLabel === "function"
+            ? window.DESP_API.formatLikesLabel(p.liked_by, p.likes)
             : "");
         const preview = Array.isArray(p.comment_preview) ? p.comment_preview : [];
         const commentN = Number(p.comments) || preview.length;
@@ -545,6 +595,7 @@
         ? S.journal
         : (S.lifeLog || []).map((e) => ({
             day: "Bugün",
+            dayKey: "bugun",
             t: e.t,
             title: e.text,
             kind: e.kind,
@@ -569,9 +620,10 @@
     const groups = [];
     let cur = null;
     filtered.forEach((e) => {
+      const dayKey = e.dayKey || e.day || "Bugün";
       const day = e.day || "Bugün";
-      if (!cur || cur.day !== day) {
-        cur = { day, items: [] };
+      if (!cur || cur.key !== dayKey) {
+        cur = { key: dayKey, day, items: [] };
         groups.push(cur);
       }
       cur.items.push(e);
@@ -588,14 +640,14 @@
                 const isGez = e.kind === "gezinme" || lines.length > 2 || chat.length > 0;
                 const preview = [];
                 if (e.detail) preview.push(e.detail);
-                lines.slice(0, isGez ? 1 : 3).forEach((ln) => {
+                lines.slice(0, isGez ? 3 : 3).forEach((ln) => {
                   if (ln && ln !== title && !preview.includes(ln)) preview.push(ln);
                 });
                 const open = expandKey === key;
                 const extra =
                   open && isGez
                     ? `<div class="tl-extra">${lines
-                        .slice(preview.length ? 1 : 0)
+                        .slice(lines.filter((ln) => preview.includes(ln)).length)
                         .map((d) => `<div class="tl-detail">${esc(d)}</div>`)
                         .join("")}${chat
                         .map(
@@ -710,7 +762,11 @@
         })
         .join("");
       const owned = (S.inventory || []).filter(
-        (it) => it.status !== "satıldı" && it.status !== "satildi"
+        (it) =>
+          it.status !== "satıldı" &&
+          it.status !== "satildi" &&
+          it.kind !== "food" &&
+          !String(it.id || "").startsWith("food-")
       );
       const sold = (S.inventory || []).filter(
         (it) => it.status === "satıldı" || it.status === "satildi"
@@ -775,18 +831,27 @@
         ${S.savingsGoal ? `<div class="card"><div class="lab">Biriktirdiği · ${esc(S.savingsGoal.label)}</div>
           <div class="bar"><i style="width:${esc(S.savingsGoal.progress)}%"></i></div>
           <div style="margin-top:0.4rem;font-size:0.85rem;color:var(--mute)">Hedef ${esc(money(S.savingsGoal.target))}</div></div>` : ""}
-        ${orders ? `<div class="card"><div class="lab">Siparişleri</div>${orders}</div>` : ""}
-        ${
-          owned.length || sold.length
-            ? `<div class="card"><div class="lab">Eşyaları</div>${invRows || '<div class="inv-sub">Evde eşya yok</div>'}
+        <div class="card"><div class="lab">Siparişleri</div>${orders || '<div class="inv-sub">Yolda sipariş yok</div>'}</div>
+        ${(() => {
+          const kitchen = (S.foodStock || []).filter((e) => e && Number(e.portions) > 0);
+          if (!kitchen.length) return "";
+          const rows = kitchen
+            .map((e) => {
+              const n = Number(e.portions) || 0;
+              return `<div class="inv-row"><strong>${esc(e.item || "Yemek")}</strong><div class="inv-sub">${esc(
+                n === 1 ? "1 porsiyon" : n + " porsiyon"
+              )}</div></div>`;
+            })
+            .join("");
+          return `<div class="card"><div class="lab">Mutfakta</div>${rows}</div>`;
+        })()}
+        <div class="card"><div class="lab">Eşyaları</div>${invRows || '<div class="inv-sub">Evde eşya yok</div>'}
             ${
               sold.length
-                ? `<button type="button" class="tl-more" data-sold-toggle>${soldOpen ? "Satılanları gizle" : `Satılanlar (${sold.length})`}</button>
+                ? `<button type="button" class="tl-more" data-sold-toggle">${soldOpen ? "Satılanları gizle" : `Satılanlar (${sold.length})`}</button>
                    ${soldOpen ? soldRows : ""}`
                 : ""
-            }</div>`
-            : ""
-        }
+            }</div>
         ${pet}${past}
         <h2>Son harcamalar ve gelirler</h2>${rows || '<p class="empty">Henüz hareket yok</p>'}`;
     }
@@ -800,17 +865,42 @@
           : c.shift
             ? `${c.shift} vardiyası`
             : "";
+      const tiers = Array.isArray(c.tiers) ? c.tiers : [];
+      const nextTitle = c.level != null && tiers[c.level] ? tiers[c.level] : "";
+      const tierLine = tiers.length
+        ? `<div style="margin-top:0.55rem;color:var(--mute);font-size:0.85rem">${tiers
+            .map((tn, idx) => (idx + 1 === Number(c.level) ? `<strong>${esc(tn)}</strong>` : esc(tn)))
+            .join(" · ")}</div>`
+        : "";
+      const lw = c.lastWork;
+      const workLine = lw
+        ? `<div class="card"><div class="lab">Son iş günü</div>
+            <div>${esc(lw.hours)} saat · verim yüzde ${esc(lw.perf)}</div>
+            <div style="margin-top:0.3rem;color:var(--mute)">${esc(money(lw.pay))} kazandı</div>
+          </div>`
+        : "";
+      if (c.status === "unemployed" || c.status === "retired") {
+        return `${back}
+          <div class="card"><div class="lab">Mesleği</div>
+            <div style="font-weight:700;font-size:1.2rem">${esc(c.title || "İşsiz")}</div>
+            <div style="margin-top:0.35rem;color:var(--mute)">${esc(c.former ? "Önceki: " + c.former : "")}</div>
+          </div>
+          ${S.lifeGoal ? `<div class="card"><div class="lab">Hayatta peşinde olduğu</div><div style="font-weight:600">${esc(S.lifeGoal.label)}</div>
+            <div class="bar"><i style="width:${esc(S.lifeGoal.progress)}%"></i></div></div>` : ""}`;
+      }
       return `${back}
-        <div class="card"><div class="lab">Mesleği</div>
-          <div style="font-weight:700;font-size:1.2rem;letter-spacing:-0.02em">${esc(c.title || "Henüz belli değil")}</div>
-          <div style="margin-top:0.35rem;color:var(--mute)">${esc([c.employer, shiftLab].filter(Boolean).join(" · "))}</div>
+        <div class="card"><div class="lab">İşi</div>
+          <div style="font-weight:700;font-size:1.2rem;letter-spacing:-0.02em">${esc(c.roleTitle || c.title || "Henüz belli değil")}</div>
+          <div style="margin-top:0.35rem;color:var(--mute)">${esc([c.title && c.title !== c.roleTitle ? c.title : "", c.employer, shiftLab].filter(Boolean).join(" · "))}</div>
           ${c.description ? `<p style="margin:0.65rem 0 0;color:var(--mute)">${esc(c.description)}</p>` : ""}
           ${c.fitReason ? `<p style="margin:0.45rem 0 0;color:var(--mute)">${esc(c.fitReason)}</p>` : ""}
+          ${tierLine}
         </div>
-        <div class="card"><div class="lab">İşte ilerleme · ${esc(c.level != null ? `${c.level}. basamak` : "—")}</div>
-          <div class="bar"><i style="width:${pct}%"></i></div>
-          <div style="margin-top:0.4rem;font-size:0.85rem;color:var(--mute)">Bir sonraki basamağa yüzde ${pct}</div>
+        <div class="card"><div class="lab">Deneyim</div>
+          <div class="bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>
+          <div style="margin-top:0.4rem;font-size:0.85rem;color:var(--mute)">${esc(c.xp || 0)} / ${esc(c.next || 0)}${nextTitle ? " · sonraki unvan: " + esc(nextTitle) : ""}</div>
         </div>
+        ${workLine}
         ${S.lifeGoal ? `<div class="card"><div class="lab">Hayatta peşinde olduğu</div><div style="font-weight:600">${esc(S.lifeGoal.label)}</div>
           <div class="bar"><i style="width:${esc(S.lifeGoal.progress)}%"></i></div></div>` : ""}`;
     }
@@ -934,24 +1024,42 @@
     return `${back}<p class="empty">Bu bölüm henüz hazır değil.</p>`;
   }
 
+  function scrollPaneDmEnd(el) {
+    if (!el || !dmPeer) return;
+    const go = () => {
+      el.scrollTop = el.scrollHeight;
+    };
+    go();
+    requestAnimationFrame(go);
+    el.querySelectorAll(".msg-img").forEach((img) => {
+      if (!img.complete) img.addEventListener("load", go, { once: true });
+    });
+  }
+
   function renderPane(opts) {
     const el = q("pane");
     const keep = opts && opts.keepScroll;
+    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     const y = keep ? el.scrollTop : 0;
     let html = "";
     if (S.alive === false) html = pageAnit();
     else if (tab === "sosyal") html = pageSosyal();
     else if (tab === "bugun") html = pageBugun();
     else html = pageDaha();
-    el.innerHTML = `<div class="pane-anim">${html}</div>`;
-    el.scrollTop = keep ? y : 0;
+    el.innerHTML = `<div class="${keep ? "pane-keep" : "pane-anim"}">${html}</div>`;
+    if (dmPeer && (!keep || nearEnd)) {
+      scrollPaneDmEnd(el);
+    } else {
+      el.scrollTop = keep ? y : 0;
+    }
   }
 
-  function render() {
+  function render(opts) {
+    const keepScroll = !(opts && opts.resetScroll);
     renderTop();
     renderNav();
-    renderPane();
-    renderStatusBody();
+    renderPane({ keepScroll });
+    renderStatusBody({ keepScroll });
   }
 
   q("top").addEventListener("click", (e) => {
@@ -1092,7 +1200,7 @@
         castId = S.id || castId;
         if (peer && !(S.dms || []).some((d) => d.peer === peer)) dmPeer = null;
         if (!periodOverride) applySky(null);
-        render();
+        render({ keepScroll: true });
       },
       (err) => setHubError(err)
     );

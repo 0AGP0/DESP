@@ -179,6 +179,10 @@ class CalendarAndPetStressTests(unittest.TestCase):
             for d in range(2, 12):
                 day = f"2026-12-{d:02d}"
                 w.step_day("p", day, avg_needs=50, catalog=CATALOG)
+                w.apply_due_lived_actions(
+                    "p", day, 1439, catalog=CATALOG,
+                    agenda={"blocks": [{"start_min": 480, "dur_min": 60, "intent": "dinlen", "atoms": ["dinlen"]}]},
+                )
                 if ag.get("pet") is None:
                     death_day = day
                     break

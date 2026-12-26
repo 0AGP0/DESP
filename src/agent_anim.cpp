@@ -292,6 +292,7 @@ void agentApplyHubPoseHint(const char *pose) {
   // Hub yalnız ipucu; aksiyon kuyruğu doluysa dokunma
   if (!actionQueueEmpty()) return;
   if (!strcmp(pose, "uyu") || !strcmp(pose, "sleep") || !strcmp(pose, "lie")) {
+    if (roomViewGet() != DespRoom::Yatak && roomViewGet() != DespRoom::Salon) return;
     const SpotId sp =
         (roomViewGet() == DespRoom::Salon) ? SpotId::Sofa : SpotId::Bed;
     s.x = spotX(sp);
@@ -312,6 +313,7 @@ void agentApplyHubPoseHint(const char *pose) {
     return;
   }
   if (!strcmp(pose, "pc_surf")) {
+    if (roomViewGet() != DespRoom::Salon) return;
     s.x = spotX(SpotId::Desk);
     s.targetX = s.x;
     s.facing = spotFacing(SpotId::Desk);
@@ -324,6 +326,7 @@ void agentApplyHubPoseHint(const char *pose) {
     return;
   }
   if (!strcmp(pose, "tel_chat")) {
+    if (roomViewGet() != DespRoom::Salon) return;
     s.x = spotX(SpotId::Sofa);
     s.targetX = s.x;
     s.facing = spotFacing(SpotId::Sofa);

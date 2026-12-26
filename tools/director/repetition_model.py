@@ -4,6 +4,7 @@
 - DM 3-gram benzerliği (14 gün)
 - Ajanda atom dizisi benzerliği (7 gün)
 - Birebir aynı ajanda 3 gün üst üste → red
+- Son 3 günden herhangi biriyle atom imza Jaccard ≥ 0.85 → red
 - Sipariş kategori dağılımı (yoğunluk)
 - Açık konu yaşı
 - Director ipucu: son 3 günün özeti; aynısını yapma
@@ -193,6 +194,77 @@ def director_anti_repeat_hint(recent_days: list[dict]) -> str:
     return (
         "Son 3 günün ajanda özeti (aynısını yapma): " + joined
     )[:320]
+
+
+CLONE_SIM_DAYS = 3
+
+
+def reject_similar_agenda(history: list[dict], candidate: dict, today: str) -> str | None:
+    """Son 3 günden herhangi biriyle atom imza Jaccard ≥ eşik ise red."""
+    sig = agenda_atom_signature(candidate)
+    if not sig:
+        return None
+    cut = _day_cut(today, CLONE_SIM_DAYS)
+    best = 0.0
+    best_day = ""
+    for h in history:
+        day = str(h.get("day") or "")
+        if not day or day >= today or day < cut:
+            continue
+        other = h.get("signature") or []
+        s = jaccard_seq(list(sig), list(other))
+        if s > best:
+            best = s
+            best_day = day
+    if best >= AGENDA_SIM_THRESHOLD:
+        return f"agenda_similar:{best:.3f}:{best_day}"
+    return None
+
+
+def _note_key(note: str) -> str:
+    return " ".join(str(note or "").lower().split())
+
+
+def agenda_notes(agenda: dict | None) -> list[str]:
+    out: list[str] = []
+    if not isinstance(agenda, dict):
+        return out
+    for block in agenda.get("blocks") or []:
+        if not isinstance(block, dict):
+            continue
+        key = _note_key(block.get("note") or "")
+        if key:
+            out.append(key)
+    return out
+
+
+def reject_copied_notes(history: list[dict], candidate: dict, today: str) -> str | None:
+    """Dünkü notların çoğu aynen duruyorsa red."""
+    notes = set(agenda_notes(candidate))
+    if len(notes) < 3:
+        return None
+    cut = _day_cut(today, CLONE_SIM_DAYS)
+    for row in history or []:
+        day = str(row.get("day") or "")
+        if not day or day >= today or day < cut:
+            continue
+        prev = {_note_key(n) for n in (row.get("notes") or []) if _note_key(n)}
+        if not prev:
+            continue
+        copied = notes & prev
+        if len(copied) >= 3:
+            return f"agenda_copied_notes:{day}:{len(copied)}"
+    return None
+
+
+def reject_clone_agenda(history: list[dict], candidate: dict, today: str) -> str | None:
+    ident = reject_identical_agenda(history, candidate, today)
+    if ident:
+        return ident
+    copied = reject_copied_notes(history, candidate, today)
+    if copied:
+        return copied
+    return reject_similar_agenda(history, candidate, today)
 
 
 def reject_identical_agenda(history: list[dict], candidate: dict, today: str) -> str | None:

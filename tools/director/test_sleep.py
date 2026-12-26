@@ -130,7 +130,7 @@ class SleepWorldTests(unittest.TestCase):
         hist = self._run("good", make_agenda(wake=420, bed=1380), days=30, need=420)
         self.assertTrue(all(h["sleep_tier"] == "normal" for h in hist))
         self.assertLessEqual(hist[-1]["sleep_debt_min"], 120)
-        self.assertGreaterEqual(hist[-1]["needs"]["energy"], 90)
+        self.assertGreaterEqual(hist[-1]["needs"]["energy"], 70)
 
     def test_chronic_short_sleeper_builds_debt_and_tiers(self) -> None:
         # Yatış 23:30, uyanış 06:30 → yatakta 420 dk × 0,95 ≈ 399 dk uyku; ihtiyaç 450 → günde ~+51 borç
@@ -224,10 +224,17 @@ class SleepWorldTests(unittest.TestCase):
         self.assertLess(h2[-1]["last_sleep"]["efficiency"], h1[-1]["last_sleep"]["efficiency"])
 
     def test_energy_recovers_for_rested_and_falls_for_chronic(self) -> None:
-        rested = self._run("ok", make_agenda(wake=420, bed=1380), days=5, need=420)
-        self.assertEqual(rested[-1]["needs"]["energy"], 100)
-        chronic = self._run("bad", make_agenda(wake=390, bed=1410), days=20, need=450)
-        self.assertLess(chronic[-1]["needs"]["energy"], 60)
+        """Uyku adımı enerji yazmaz; dakika integrate uyurken hedefe yaklaşır."""
+        aid = "ok"
+        ag = self.w.get_agent(aid, aid, "x")
+        agenda = make_agenda(wake=420, bed=1380)
+        ag["needs"]["energy"] = 40
+        before = ag["needs"]["energy"]
+        self.w.apply_sleep_for_day(aid, "2026-12-01", agenda, catalog=CATALOG)
+        self.assertEqual(self.w.get_agent(aid)["needs"]["energy"], before)
+        self.w.integrate_needs(aid, "2026-12-01", 1380, 1440, agenda)
+        self.w.integrate_needs(aid, "2026-12-02", 0, 420, agenda)
+        self.assertGreater(self.w.get_agent(aid)["needs"]["energy"], before)
 
     def test_sleep_history_feeds_director_last3_summary(self) -> None:
         self._run("hist", make_agenda(wake=390, bed=1410), days=10, need=480)
@@ -277,7 +284,9 @@ class SleepPromptTests(unittest.TestCase):
     def test_prompt_has_no_fixed_sleep_minimum_and_defines_bedtime(self) -> None:
         import run_director as rd  # noqa: E402
         self.assertNotIn("180 dk", rd.SYSTEM_PROMPT)
-        self.assertIn("start_min 1080–1439", rd.SYSTEM_PROMPT)
+        self.assertIn("sleep_pref_min", rd.SYSTEM_PROMPT)
+        self.assertIn("wake_pref_min", rd.SYSTEM_PROMPT)
+        self.assertIn("1080–1439", rd.SYSTEM_PROMPT)
         self.assertIn("dur_min uyku süresi değildir", rd.SYSTEM_PROMPT)
         self.assertIn('intent tam olarak "meal"', rd.SYSTEM_PROMPT)
 

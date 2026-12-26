@@ -242,6 +242,11 @@ class IpipLifeWiredTests(unittest.TestCase):
         raw2["anger"] = 0.85
         self.assertEqual(pers.adjust_dm_tone("warm", raw2), "neutral")
         self.assertEqual(pers.adjust_dm_tone("cold", raw2), "hurt")
+        reserved = {k: 0.5 for k in pers.TRAIT_KEYS}
+        reserved["friendliness"] = 0.15
+        reserved["gregariousness"] = 0.15
+        reserved["cooperation"] = 0.3
+        self.assertEqual(pers.adjust_dm_tone("warm", reserved), "neutral")
         hint = pers.dm_tone_hint(raw)
         self.assertIn("uzlaşma", hint)
 

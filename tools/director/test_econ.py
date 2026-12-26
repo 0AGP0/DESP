@@ -183,6 +183,9 @@ class EconWorldTests(unittest.TestCase):
         ag["rent_amount"] = 5000
         day = "2026-12-01"
         self.w._step_food_and_rent(ag, day, fx.build("desk_bee", "pull", day, ""), [])
+        ag["_lived_minute"] = 480
+        self.w._pay_rent_lived(ag, day)
+        ag.pop("_lived_minute", None)
         self.assertTrue(any(x["kind"] == "invest_gain_tax" for x in ag["economy_log"]))
 
 

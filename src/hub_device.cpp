@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "action_queue.h"
 #include "agenda.h"
 #include "agent_anim.h"
 #include "events.h"
@@ -63,10 +64,14 @@ uint32_t s_apCoolUntilMs = 0;
 DespRoom s_wantRoom = DespRoom::Hol;
 bool s_wantRoomSet = false;
 char s_hbPose[12] = "idle";
+char s_pendingPose[12] = "";
+DespRoom s_pendingPoseRoom = DespRoom::Hol;
+bool s_pendingPoseRoomSet = false;
+char s_awayLabel[24] = "";
 bool s_doorAckFood = false;
 bool s_doorAckParcel = false;
-const uint32_t kSyncMs = 15000;
-const uint32_t kHbMs = 20000;
+const uint32_t kSyncMs = 4000;
+const uint32_t kHbMs = 8000;
 const uint32_t kWifiRetryMs = 30000;  // STA retry; arada radyo yükü
 const uint32_t kSoftApReopenMs = 15UL * 60UL * 1000UL;  // ~15 dk STA yok → SoftAP kurtarma (doc SSOT; 24sa değil — ısı)
 const uint32_t kPortalWifiProbeMs = 60UL * 1000UL;  // portaldayken kayıtlı Wi-Fi'yi her 60 sn dene
@@ -597,13 +602,49 @@ void stepRoomTransit() {
     s_wantRoomSet = false;
     return;
   }
-  // T9: oda→oda yalnız Hol üzerinden
-  if (cur != DespRoom::Hol && s_wantRoom != DespRoom::Hol) {
-    roomViewSet(DespRoom::Hol);
+  // Ölüm sahnesi anında; canlı geçiş Hol üzerinden yürür
+  if (roomViewDeadFloor()) {
+    if (cur != DespRoom::Hol && s_wantRoom != DespRoom::Hol) {
+      roomViewSet(DespRoom::Hol);
+      return;
+    }
+    roomViewSet(s_wantRoom);
+    s_wantRoomSet = false;
     return;
   }
-  roomViewSet(s_wantRoom);
-  s_wantRoomSet = false;
+  if (!actionQueueEmpty()) return;
+  agendaWalkTowardRoom((uint8_t)s_wantRoom);
+}
+
+void applyPendingPose() {
+  if (!s_pendingPose[0]) return;
+  if (!actionQueueEmpty()) return;
+  if (s_wantRoomSet && roomViewGet() != s_wantRoom) return;
+  if (s_pendingPoseRoomSet && roomViewGet() != s_pendingPoseRoom) return;
+  const DespRoom here = roomViewGet();
+  if ((!strcmp(s_pendingPose, "uyu") || !strcmp(s_pendingPose, "sleep")) &&
+      here != DespRoom::Yatak) {
+    return;
+  }
+  if ((!strcmp(s_pendingPose, "pc_surf") || !strcmp(s_pendingPose, "tel_chat")) &&
+      here != DespRoom::Salon) {
+    return;
+  }
+  agentApplyHubPoseHint(s_pendingPose);
+  s_pendingPose[0] = 0;
+  s_pendingPoseRoomSet = false;
+}
+
+void notePendingPose(const char *pose, DespRoom room, bool roomSet) {
+  if (!pose || !pose[0]) {
+    s_pendingPose[0] = 0;
+    s_pendingPoseRoomSet = false;
+    return;
+  }
+  strncpy(s_pendingPose, pose, sizeof(s_pendingPose) - 1);
+  s_pendingPose[sizeof(s_pendingPose) - 1] = 0;
+  s_pendingPoseRoom = room;
+  s_pendingPoseRoomSet = roomSet;
 }
 
 void applySync(JsonDocument &doc) {
@@ -651,6 +692,9 @@ void applySync(JsonDocument &doc) {
   roomViewSetDeadFloor(false);
   s_pendingName = false;
   roomViewSetPendingName(false);
+
+  const char *gday = doc["game_day"] | "";
+  if (gday[0]) agendaSetHubDay(gday);
 
   JsonVariantConst gminVar = doc["game_minute"];
   int minute = gminVar.isNull() ? (int)gameClockMinutes() : gminVar.as<int>();
@@ -716,7 +760,7 @@ void applySync(JsonDocument &doc) {
         if (pose[0]) {
           strncpy(s_hbPose, pose, sizeof(s_hbPose) - 1);
           s_hbPose[sizeof(s_hbPose) - 1] = 0;
-          agentApplyHubPoseHint(pose);
+          notePendingPose(pose, chosen, haveRoom);
           haveTlPose = true;
         }
         break;
@@ -752,6 +796,7 @@ void applySync(JsonDocument &doc) {
     haveRoom = true;
     strncpy(s_hbPose, "away", sizeof(s_hbPose) - 1);
     s_hbPose[sizeof(s_hbPose) - 1] = 0;
+    notePendingPose(nullptr, DespRoom::Hol, false);
     // Türkçe yer etiketi (OLED)
     const char *lab = place;
     if (!strcmp(place, "market")) lab = "Market";
@@ -760,13 +805,19 @@ void applySync(JsonDocument &doc) {
     else if (!strcmp(place, "park")) lab = "Park";
     else if (!strcmp(place, "eczane")) lab = "Eczane";
     else if (!place[0]) lab = "";
-    roomViewSetAway(true, lab);
+    strncpy(s_awayLabel, lab, sizeof(s_awayLabel) - 1);
+    s_awayLabel[sizeof(s_awayLabel) - 1] = 0;
+    // Hol'e yürüyene kadar karakter görünsün; kapıda kaybolsun
+    if (roomViewGet() == DespRoom::Hol && actionQueueEmpty()) {
+      roomViewSetAway(true, s_awayLabel);
+    }
     if (place[0]) {
       snprintf(s_status, sizeof(s_status), "disari:%s", place);
     } else {
       strncpy(s_status, "disari", sizeof(s_status) - 1);
     }
   } else {
+    s_awayLabel[0] = 0;
     roomViewSetAway(false, nullptr);
   }
 
@@ -774,13 +825,14 @@ void applySync(JsonDocument &doc) {
   if (!away && hintPose[0]) {
     strncpy(s_hbPose, hintPose, sizeof(s_hbPose) - 1);
     s_hbPose[sizeof(s_hbPose) - 1] = 0;
-    agentApplyHubPoseHint(hintPose);
     if (!haveRoom && !strcmp(hintPose, "uyu")) {
       chosen = DespRoom::Yatak;
       haveRoom = true;
     }
+    notePendingPose(hintPose, chosen, haveRoom);
   } else if (!away && !hintPose[0] && !haveTlPose && strcmp(s_hbPose, "dead") != 0) {
     strncpy(s_hbPose, "idle", sizeof(s_hbPose) - 1);
+    notePendingPose(nullptr, DespRoom::Hol, false);
   }
 
   if (haveRoom) requestRoom(chosen);
@@ -917,6 +969,11 @@ void hubDeviceUpdate() {
   }
 
   stepRoomTransit();
+  applyPendingPose();
+  if (s_hubAway && roomViewGet() == DespRoom::Hol && actionQueueEmpty() &&
+      !roomViewAway()) {
+    roomViewSetAway(true, s_awayLabel);
+  }
 
   const uint32_t now = millis();
   if (!s_jobInFlight) {

@@ -123,17 +123,19 @@ class HubIntegrationTests(unittest.TestCase):
         self.assertEqual(st, 200)
         html = raw.decode("utf-8")
         self.assertIn("DESP", html)
-        self.assertIn("/web/app.html", html)
-        self.assertIn("/web/lab/", html)
-        # K9: sipariş/ilişki formu yok
-        self.assertNotIn("<form", html.lower())
-        self.assertNotIn('type="submit"', html.lower())
+        self.assertIn("Giriş", html)
         st, live = self._get("/web/app.html")
         self.assertEqual(st, 200)
         live_html = live.decode("utf-8")
         self.assertIn("api-map.js", live_html)
-        self.assertIn("sade-ray.js", live_html)
-        self.assertIn("ray.css", live_html)
+        self.assertIn("canli.js", live_html)
+        self.assertIn("canli.css", live_html)
+        st, canli = self._get("/web/lab/canli.js")
+        self.assertEqual(st, 200)
+        canli_js = canli.decode("utf-8").lower()
+        # K9: takip ekranında sipariş/ilişki formu yok
+        self.assertNotIn("<form", canli_js)
+        self.assertNotIn("type=\"submit\"", canli_js)
         st, cmap = self._get("/web/api-map.js")
         self.assertEqual(st, 200)
         self.assertIn("DESP_API", cmap.decode("utf-8"))
@@ -414,6 +416,77 @@ class HubIntegrationTests(unittest.TestCase):
             self.assertEqual(calls[0]["args"][6], pq.DEFAULT_MAX_CYCLES)
         finally:
             rp.retry_day = old
+
+    def test_canli_digest_sleep_on_status_panel(self):
+        st, canli = self._get("/web/lab/canli.js")
+        self.assertEqual(st, 200)
+        canli_src = canli.decode("utf-8")
+        self.assertIn("daySummariesHtml", canli_src)
+        bugun = canli_src.split("function pageBugun()")[1].split("function pageDaha()")[0]
+        self.assertNotIn("Gün özeti", bugun)
+        self.assertNotIn("Uyku özeti", bugun)
+        desk = canli_src.split("function deskBodyHtml()")[1].split("function renderStatusBody")[0]
+        sheet = canli_src.split("function statusBodyHtml()")[1].split("function deskBodyHtml")[0]
+        self.assertIn("daySummariesHtml", desk)
+        self.assertIn("daySummariesHtml", sheet)
+
+    def test_home_sleep_summary_hidden_until_wake(self):
+        """Uyku özeti sonuçtur: gece penceresinde /api/home sızdırmaz."""
+        self.sched.tick_now(datetime(2026, 11, 29, 0, 30))
+        st, raw = self._get("/api/home?agent=desp-cast-01")
+        self.assertEqual(st, 200)
+        night = json.loads(raw)
+        self.assertIsNone(night.get("sleep"))
+        self.sched.tick_now(datetime(2026, 11, 29, 9, 15))
+        st, raw = self._get("/api/home?agent=desp-cast-01")
+        self.assertEqual(st, 200)
+        day = json.loads(raw)
+        self.assertIn("sleep", day)
+        if day["sleep"]:
+            self.assertIsNotNone(day["sleep"].get("efficiency"))
+
+    def test_device_sync_without_today_plan_sends_null_agenda(self):
+        aid = "desp-cast-01"
+        self.sched.agendas.pop(aid, None)
+        p = self.sched.out_root / self.sched.current_day / aid / "agenda.json"
+        if p.exists():
+            p.unlink()
+        y = self.sched.out_root / "2026-11-28" / aid
+        y.mkdir(parents=True, exist_ok=True)
+        (y / "agenda.json").write_text(json.dumps({
+            "day": "2026-11-28", "agent_id": aid,
+            "blocks": [{"start_min": 600, "dur_min": 60, "intent": "is", "atoms": ["pc_surf"], "ai": "none"}],
+        }), encoding="utf-8")
+        payload = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 10, 0))
+        self.assertIsNone(payload["agenda"])
+        self.assertEqual(payload["game_day"], "2026-11-29")
+
+    def test_firmware_boot_does_not_load_nvs_plan(self):
+        src = (ROOT / "src" / "agenda.cpp").read_text(encoding="utf-8")
+        begin = src.split("void agendaBegin()", 1)[1].split("void agendaUpdate()", 1)[0]
+        self.assertNotIn("loadAgendaNvs", begin)
+        self.assertIn("clearToEmpty", begin)
+        clock = (ROOT / "src" / "game_clock.cpp").read_text(encoding="utf-8")
+        self.assertIn("agendaClearFromHub", clock)
+
+    def test_firmware_out_intent_and_walk_transit(self):
+        agenda = (ROOT / "src" / "agenda.cpp").read_text(encoding="utf-8")
+        self.assertIn('!strcmp(intent, "out")', agenda)
+        self.assertIn("agendaWalkTowardRoom", agenda)
+        hub = (ROOT / "src" / "hub_device.cpp").read_text(encoding="utf-8")
+        self.assertIn("agendaWalkTowardRoom", hub)
+        transit = hub.split("void stepRoomTransit()", 1)[1].split("void applyPendingPose()", 1)[0]
+        live = transit.split("if (roomViewDeadFloor())", 1)[0]
+        self.assertNotIn("roomViewSet(", live)
+        care = (ROOT / "src" / "oled_care.cpp").read_text(encoding="utf-8")
+        self.assertIn("return 0;", care)
+        view = (ROOT / "src" / "room_view.cpp").read_text(encoding="utf-8")
+        self.assertIn("oledCareSetDim", view)
+
+    def test_firmware_sync_is_faster_than_quarter_minute(self):
+        hub = (ROOT / "src" / "hub_device.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("kSyncMs = 15000", hub)
+        self.assertIn("kSyncMs = 4000", hub)
 
 
 if __name__ == "__main__":

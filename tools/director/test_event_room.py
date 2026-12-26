@@ -113,8 +113,10 @@ class WorldEventCodeTests(unittest.TestCase):
         ag["money"] = 90000
         t = pers.normalize_traits({"risk_tolerance": 1.0, "impulsivity": 1.0, "spending_drive": 1.0})
         for i in range(1, 15):
-            res = self.w.step_day("e1", f"2026-12-{i:02d}", traits=t, catalog=CATALOG)
-            for e in res["events"]:
+            day = f"2026-12-{i:02d}"
+            res = self.w.step_day("e1", day, traits=t, catalog=CATALOG)
+            self.w.apply_due_lived_actions("e1", day, 1439, traits=t, catalog=CATALOG)
+            for e in res.get("events") or []:
                 self.assertNotIn(" ", e, e)  # host cümlesi yok
                 self.assertNotIn("birim", e)
         econ = self.w.get_agent("e1").get("economy_log") or []

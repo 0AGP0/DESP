@@ -53,6 +53,18 @@ def bump(item: dict, now: datetime, errors: list[str], max_cycles: int = DEFAULT
     return out
 
 
+def bump_agenda(item: dict, now: datetime, errors: list[str]) -> dict:
+    """Ajanda denemesi: cycles artar, failed olmaz; 720 dk tavanında yeniden dener."""
+    cycles = int(item.get("cycles", 1)) + 1
+    return {
+        **item,
+        "status": "pending",
+        "cycles": cycles,
+        "last_errors": errors,
+        "next_try_at": iso(now + timedelta(minutes=backoff_minutes(cycles))),
+    }
+
+
 def defer_infra(item: dict, now: datetime, errors: list[str], wait_min: int = 30) -> dict:
     """Altyapı/kota: cycles artmaz, failed olmaz; sonra tekrar dene."""
     return {

@@ -79,6 +79,35 @@ class MediaModelTests(unittest.TestCase):
         self.assertEqual(ag["media"]["book"]["title"], "Cam Rıhtım")
         self.assertIn("Gölge Kıyıların Haritası", llm.calls[1]["user"]["avoid"]["books"])
 
+    def test_repeated_music_title_is_not_kept(self) -> None:
+        """Dünkü şarkı adı yeniden gelirse o kayıt yazılmaz."""
+        llm = _FakeLlm([
+            {"music": {"title": "Puslu Camlar Arkasından", "artist": "Kuzey Rüzgarları", "genre": "indie"}},
+            {"music": {"title": "Sabah Camı", "artist": "Kuzey Rüzgarları", "genre": "indie"}},
+        ])
+        ag = {
+            "name": "Haldun",
+            "media": {
+                "music": {"title": "Puslu Camlar Arkasından", "artist": "Kuzey Rüzgarları", "day": "2026-12-10"},
+                "recent_music": [
+                    {"title": "Puslu Camlar Arkasından", "artist": "Kuzey Rüzgarları", "day": "2026-12-10"},
+                ],
+                "daily_details": {"day": "2026-12-11"},
+                "media_gen_day": "2026-12-10",
+            },
+        }
+        res = medm.ensure_media_for_agenda(
+            ag, "2026-12-11", self._agenda(["muzik"]), self._char(), "", llm
+        )
+        self.assertNotEqual((ag.get("media") or {}).get("music", {}).get("day"), "2026-12-11")
+        self.assertNotEqual(res.get("status"), "ok")
+        res2 = medm.ensure_media_for_agenda(
+            ag, "2026-12-11", self._agenda(["muzik"]), self._char(), "", llm
+        )
+        self.assertEqual(res2.get("status"), "ok")
+        self.assertEqual(ag["media"]["music"]["title"], "Sabah Camı")
+        self.assertEqual(ag["media"]["music"]["day"], "2026-12-11")
+
     def test_music_and_series_detail(self) -> None:
         ag = {
             "media": {
@@ -165,15 +194,21 @@ class MediaModelTests(unittest.TestCase):
             w = ws.WorldState(Path(td) / "w.json")
             ag = w.get_agent("a1", "Defne", "desk_bee")
             ag["money"] = 10000
-            # Düzenli karakter 3 porsiyon paket söyler: 1 yer, 2 stoğa
+            # Düzenli karakter 3 porsiyon paket söyler; kurye gelmeden yemez
+            ag["_meal_order_minute"] = 720
             r1 = w.consume_or_order_meal(
                 "a1", "2026-12-11", "oglen_yemegi",
                 meal_name="Mercimek çorbası", restaurant="Köşe Lokantası",
                 traits={"orderliness": 0.75},
             )
-            self.assertEqual(r1["mode"], "order_stock")
-            self.assertEqual(r1["portions_left"], 2)
-            self.assertEqual(len(ag["food_stock"]), 1)
+            ag.pop("_meal_order_minute", None)
+            self.assertEqual(r1["mode"], "order_delivery")
+            self.assertEqual(ag["food_stock"], [])
+            self.assertNotEqual(ag.get("meal_fed_day"), "2026-12-11")
+            w.advance_orders_to_door("a1", "2026-12-11", 765)
+            w.ack_door_take("a1", "2026-12-11", food=True, minute=765)
+            self.assertEqual(ag.get("meal_fed_day"), "2026-12-11")
+            self.assertEqual(sum(int(e.get("portions") or 0) for e in ag["food_stock"]), 2)
 
             # Sonraki öğün stoktan gider (0 ₺)
             r2 = w.consume_or_order_meal("a1", "2026-12-11", "aksam_yemegi", traits={"orderliness": 0.75})

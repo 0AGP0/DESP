@@ -11,8 +11,16 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
+import sys
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
+
+_DIR = Path(__file__).resolve().parent
+if str(_DIR) not in sys.path:
+    sys.path.insert(0, str(_DIR))
+import repetition_model as rpm  # noqa: E402
 
 # Yaşam dokunuş eksenleri (hikâye değil — denge sözlüğü)
 AXIS_KEYS = (
@@ -76,6 +84,9 @@ Kurallar:
 - tier=daily → küçük günlük gazete (yerel/şehir/dijital gündem).
 - tier=weekly → daha büyük haftalık olay; şehirde herkes hisseder.
 - headline ≤80 karakter, body ≤220 karakter, Türkçe.
+- Açık haftalık olay varsa günlük gazete onunla çelişmesin: bitmiş gibi yazma, tersine çevirme. Olay sürüyorsa devamını veya mahalledeki izini yaz. Kriz sürerken "sona erdi" veya "anlaşmaya varıldı" yazma.
+- recent_headlines içindeki başlığı veya aynı olayı aynı cümleyle tekrar etme. Yeni bir gelişme yoksa başka bir mahalle haberi yaz.
+- Hava takvimdeki haliyle kalsın; kar varken güneşli deme.
 - axes: habere uygun yaşam dokunuşu öner (yoksa boş {} gönder).
   Anahtarlar: mood (-8..8 tam sayı), social/rest/spend/work/outdoor (0..0.2 float),
   prices (bool), market ("bull"|"bear"|null), net (bool).
@@ -421,6 +432,60 @@ def touch_chips(effects: dict | None) -> list[str]:
     if effects.get("outage_days"):
         chips.append("Bağlantı zor")
     return chips[:4]
+
+
+_WEEKLY_ONGOING = re.compile(
+    r"grev|kriz|direniş|direnis|kepenk|uzlaşamad|uzlasamad|anlaşamad|anlasamad",
+    re.IGNORECASE,
+)
+_WEEKLY_ENDED = re.compile(
+    r"sona erdi|anlaşmaya var|anlasmaya var|tatlı son|tatli son|tam kapasite|geri getirdi",
+    re.IGNORECASE,
+)
+
+
+def news_contradicts_open_weekly(headline: str, body: str, weekly: dict | None) -> bool:
+    """Açık haftalık kriz sürerken günlük gazete olayı bitmiş yazamaz."""
+    if not isinstance(weekly, dict):
+        return False
+    weekly_text = f"{weekly.get('headline') or ''} {weekly.get('body') or ''}"
+    daily_text = f"{headline or ''} {body or ''}"
+    weekly_ongoing = bool(_WEEKLY_ONGOING.search(weekly_text)) and not bool(_WEEKLY_ENDED.search(weekly_text))
+    daily_ended = bool(_WEEKLY_ENDED.search(daily_text))
+    return weekly_ongoing and daily_ended
+
+
+def headline_repeats(headline: str, recent: list) -> bool:
+    """Aynı günlük başlık yeniden yayımlanmasın."""
+    want = " ".join(str(headline or "").lower().split())
+    if not want:
+        return False
+    for row in recent or []:
+        if not isinstance(row, dict):
+            continue
+        got = " ".join(str(row.get("headline") or "").lower().split())
+        if got and got == want:
+            return True
+    return False
+
+
+NEWS_STORY_SIM = 0.72
+
+
+def news_repeats_story(headline: str, body: str, recent: list) -> bool:
+    """Aynı olayın birkaç kelimesi değişmiş hali yeni haber sayılmaz."""
+    if headline_repeats(headline, recent):
+        return True
+    blob = f"{headline or ''} {body or ''}".strip()
+    if not blob:
+        return False
+    for row in recent or []:
+        if not isinstance(row, dict):
+            continue
+        other = f"{row.get('headline') or ''} {row.get('body') or ''}".strip()
+        if other and rpm.ngram_similarity(blob, other) >= NEWS_STORY_SIM:
+            return True
+    return False
 
 
 def parse_llm_news(obj: dict) -> dict[str, Any] | None:

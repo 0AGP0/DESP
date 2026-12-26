@@ -55,11 +55,50 @@ ACTIVITY_KIND = {
     "out": "out", "sleep": "sleep", "nap": "sleep", "leisure": "fun",
 }
 
+# Günlük yazmak eğlence değil; ev toparlamak da öyle.
+_THOUGHT_ATOMS = frozenset({"gunluk", "hikaye_yaz"})
+_TIDY_ATOMS = frozenset({
+    "sehpa_sil", "sehpa", "yatak_topla", "masa_topla", "lavabo_temizle",
+    "gardrop_ayikla", "komodin", "dolap",
+})
+
+
+def episode_kind_for(activity: str, atoms: list[str]) -> str:
+    atom_set = {str(a) for a in atoms if a}
+    if atom_set & _THOUGHT_ATOMS:
+        return "thought"
+    if atom_set and atom_set <= _TIDY_ATOMS:
+        return "bakim"
+    return ACTIVITY_KIND.get(activity, "agenda")
+
 
 def _bid(day: str, aid: str, block: dict) -> str:
     if block.get("block_id"):
         return str(block["block_id"])
     return agm.block_id_for(day, aid, int(block.get("start_min") or 0))
+
+
+def surf_step_lines(pack: dict | None) -> list[str]:
+    """Gezinme paketindeki adımlar; günlük satırı olarak yazılır."""
+    out: list[str] = []
+    if not isinstance(pack, dict):
+        return out
+    for line in (pack.get("surf_lines") or [])[:6]:
+        t = str(line or "").strip()
+        if t:
+            out.append(t)
+    return out
+
+
+def load_surf_step_lines(out_root: Path, day: str, aid: str, start_min: int) -> list[str]:
+    sp = Path(out_root) / day / aid / f"session_{int(start_min):04d}.json"
+    if not sp.is_file():
+        return []
+    try:
+        pack = json.loads(sp.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return surf_step_lines(pack if isinstance(pack, dict) else None)
 
 
 def _episode_ref(block_id: str) -> str:
@@ -80,6 +119,7 @@ def execute_due_blocks(
     social: Any,
     catalog: dict[str, dict],
     out_root: Path,
+    arrived_min: dict[str, int] | None = None,
 ) -> bool:
     """Gerçekleşen bloklar için mutasyon + episode. True = bir şey yazıldı."""
     changed = False
@@ -113,9 +153,19 @@ def execute_due_blocks(
                 continue
             if s < 0 or s > minute:
                 continue
+            if arrived_min and aid in arrived_min:
+                dur = int(b.get("dur_min", 30) or 30)
+                if s + dur <= int(arrived_min[aid]):
+                    continue
             bid = _bid(day, aid, b)
             ref = _episode_ref(bid)
             if ref in seen or bid in seen_bids:
+                # Sabah yazılmış gezinme satırı adımları boş kalmış olabilir.
+                if b.get("ai") == "surf":
+                    steps = load_surf_step_lines(out_root, day, aid, s)
+                    if steps and hasattr(social, "fill_episode_lines"):
+                        if social.fill_episode_lines(aid, day, bid, steps):
+                            changed = True
                 continue
 
             activity = agm.activity_of(b, catalog)
@@ -132,11 +182,21 @@ def execute_due_blocks(
             blk_note = str(b.get("note") or "").strip()[:140]
             daily = (ag_w.get("media") or {}).get("daily_details") or {}
             meal_changed = False
+            meal_mode = ""
             if activity == "meal":
-                slot = (
-                    "kahvalti" if intent == "kahvalti" or s < 660
-                    else ("oglen_yemegi" if intent == "oglen_yemegi" or s < 960 else "aksam_yemegi")
-                )
+                # Intent SSOT; saat yalnız serbest "meal"/yemek için
+                if intent in ("kahvalti",):
+                    slot = "kahvalti"
+                elif intent in ("oglen_yemegi", "oglen"):
+                    slot = "oglen_yemegi"
+                elif intent in ("aksam_yemegi", "aksam"):
+                    slot = "aksam_yemegi"
+                elif s < 660:
+                    slot = "kahvalti"
+                elif s < 960:
+                    slot = "oglen_yemegi"
+                else:
+                    slot = "aksam_yemegi"
                 m_name = ""
                 rest_name = ""
                 if daily.get("day") == day:
@@ -145,7 +205,13 @@ def execute_due_blocks(
                         else ("lunch" if slot == "oglen_yemegi" else "dinner")
                     ) or ""
                     rest_name = daily.get("restaurant") or ""
-                ag_w["_meal_order_minute"] = int(s)
+                # Sipariş damgası: blok hâlâ sürüyorsa plan saati; kaçırılmışsa şimdi
+                try:
+                    dur = int(b.get("dur_min") or 0)
+                except (TypeError, ValueError):
+                    dur = 0
+                order_min = int(s) if int(s) <= int(minute) else int(minute)
+                ag_w["_meal_order_minute"] = order_min
                 meal_res = world.consume_or_order_meal(
                     aid, day, slot, meal_name=m_name, restaurant=rest_name,
                     traits=by_id[aid].get("traits"),
@@ -153,6 +219,7 @@ def execute_due_blocks(
                 ag_w.pop("_meal_order_minute", None)
                 ep_lines.extend(meal_res.get("lines") or [])
                 meal_changed = True
+                meal_mode = str(meal_res.get("mode") or "")
 
             if daily.get("day") == day and activity == "work" and daily.get("work_focus"):
                 focus = medm._collapse_repeat_words(str(daily["work_focus"]))
@@ -175,16 +242,7 @@ def execute_due_blocks(
                         pass
             elif b.get("ai") == "surf" and activity == "leisure":
                 # Ayrı gezinme episode içeriği
-                sp = out_root / day / aid / f"session_{s:04d}.json"
-                if sp.is_file():
-                    try:
-                        pack = json.loads(sp.read_text(encoding="utf-8"))
-                        for line in (pack.get("surf_lines") or [])[:6]:
-                            t = str(line or "").strip()
-                            if t:
-                                ep_lines.append(t)
-                    except (OSError, json.JSONDecodeError):
-                        pass
+                ep_lines.extend(load_surf_step_lines(out_root, day, aid, s))
 
             # Günlük performans: day_summary ayrı episode (son work bloğunda bir kez tetik)
             if activity == "work" and last_work_bid == bid:
@@ -193,7 +251,7 @@ def execute_due_blocks(
                     day_ref = f"day_work:{day}"
                     if day_ref not in seen:
                         social.add_episode(
-                            aid, day, minute, "is",
+                            aid, day, int(s) if int(s) <= int(minute) else int(minute), "is",
                             f"Günlük performans: %{ws_sum.get('perf_pct', 100)} · "
                             f"{ws_sum.get('hours', 0)} sa · +{ws_sum.get('earned_net', 0)} ₺",
                             room=ws.room_for_block(b, catalog),
@@ -237,6 +295,14 @@ def execute_due_blocks(
             else:
                 text = "Etkinlik"
 
+            if meal_mode == "order_delivery":
+                said = next((ln for ln in ep_lines if str(ln).startswith("Dışardan söyledi")), "")
+                text = said or "Dışarıdan yemek söyledi"
+            elif meal_mode == "stock":
+                ate = next((ln for ln in ep_lines if str(ln).startswith("Stoktan yedi")), "")
+                if ate:
+                    text = ate
+
             # Tekrarlayan / başlıkla aynı satırları at
             cleaned: list[str] = []
             title_l = text.casefold()
@@ -254,9 +320,11 @@ def execute_due_blocks(
             ep_lines = cleaned
 
             room = ws.room_for_block(b, catalog) or ws.room_for_minute(agenda, s, catalog)
-            kind = ACTIVITY_KIND.get(activity, "agenda")
+            kind = episode_kind_for(activity, raw_atoms)
+            # Yaşanan saat: blok kendi dakikasında yazılır; hub geriden gelse de yığılmaz.
+            stamp = int(s) if int(s) <= int(minute) else int(minute)
             social.add_episode(
-                aid, day, s, kind, text, room=room, ref=ref, lines=ep_lines or None,
+                aid, day, stamp, kind, text, room=room, ref=ref, lines=ep_lines or None,
                 block_id=bid,
                 parent_block_id=bid if surf_child else None,
             )

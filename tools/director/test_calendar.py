@@ -192,7 +192,22 @@ class CalendarWorldTests(unittest.TestCase):
         self.assertTrue(cal["daily_bulletin"]["news_pending"])
         self.assertEqual(cal.get("news"), [])
 
-        client = FakeClient()
+        class TwoNews(FakeClient):
+            def complete(self, system: str, prompt: str) -> str:
+                self.calls += 1
+                if self.calls == 1:
+                    return json.dumps({
+                        "headline": "Sis Ağı'nda gece festivali",
+                        "body": "Ev-içi sakinler sanal fenerlerle kutlama yaptı.",
+                        "axes": {"mood": 6, "social": 0.1},
+                    }, ensure_ascii=False)
+                return json.dumps({
+                    "headline": "Mahalle fırını sabah erken açıldı",
+                    "body": "Sıcak ekmek kuyruğu kısa sürdü.",
+                    "axes": {"mood": 2},
+                }, ensure_ascii=False)
+
+        client = TwoNews()
         res2 = self.w.generate_world_news("2026-12-07", client)
         cal = self.w._calendar()
         self.assertEqual(res2["status"], "published")
@@ -225,6 +240,128 @@ class CalendarWorldTests(unittest.TestCase):
         self.assertNotIn("market_force", daily["effects"])
         self.assertNotIn("outage_days", daily["effects"])
         self.assertFalse(self.w._calendar().get("outage"))
+
+    def test_daily_news_rejects_repeated_headline(self) -> None:
+        self.w.ensure_world_day("2026-12-08")
+        cal = self.w._calendar()
+        cal["news"] = [{
+            "day": "2026-12-07",
+            "tier": "daily",
+            "headline": "Simitçi krizinde şok: Tezgâhlar tamamen boş kaldı",
+            "body": "Tezgâhlar açılmadı.",
+        }]
+        cal["weekly_event"] = {
+            "day": "2026-12-07", "tier": "weekly", "news_pending": False,
+            "headline": "Simitçi grevi", "body": "Grev sürüyor.", "effects": {},
+        }
+        self.w.data["calendar"] = cal
+        client = FakeClient({
+            "headline": "Simitçi krizinde şok: Tezgâhlar tamamen boş kaldı",
+            "body": "Sabah yine tezgâh yok.",
+            "axes": {},
+        })
+        res = self.w.generate_world_news("2026-12-08", client)
+        self.assertEqual(res["status"], "pending")
+        self.assertTrue(self.w._calendar()["daily_bulletin"]["news_pending"])
+
+    def test_daily_news_rejects_near_copy_of_yesterday(self) -> None:
+        """Aynı olayın birkaç kelimesi değişmiş hali yeni haber sayılmaz."""
+        self.w.ensure_world_day("2026-12-08")
+        cal = self.w._calendar()
+        cal["news"] = [{
+            "day": "2026-12-07",
+            "tier": "daily",
+            "headline": "Kar altında simit kuyruğu: Fırınlar açılır açılmaz tükendi",
+            "body": "Günlerdir süren krizin ardından sıcak simit kokusuyla uyanan sokaklarda, kar yağışına rağmen uzun kuyruklar oluştu. Esnaf stokların tükendiğini belirtti.",
+        }]
+        self.w.data["calendar"] = cal
+        client = FakeClient({
+            "headline": "Kar altında simit kuyruğu: Fırınlar açılır açılmaz yine tükendi",
+            "body": "Günlerdir süren krizin ardından sıcak simit kokusuyla uyanan sokaklarda, kar yağışına rağmen uzun kuyruklar oluştu. Esnaf stokların yine tükendiğini belirtti.",
+            "axes": {},
+        })
+        res = self.w.generate_world_news("2026-12-08", client)
+        self.assertEqual(res["status"], "pending")
+        self.assertTrue(self.w._calendar()["daily_bulletin"]["news_pending"])
+
+        self.w.ensure_world_day("2026-12-08")
+        cal = self.w._calendar()
+        cal["daily_bulletin"]["news_pending"] = True
+        cal["news"] = [{
+            "day": "2026-12-07",
+            "tier": "daily",
+            "headline": "Kar altında simit kuyruğu: Fırınlar açılır açılmaz tükendi",
+            "body": "Günlerdir süren krizin ardından sıcak simit kokusuyla uyanan sokaklarda, kar yağışına rağmen uzun kuyruklar oluştu. Esnaf stokların tükendiğini belirtti.",
+        }]
+        self.w.data["calendar"] = cal
+        fresh = FakeClient({
+            "headline": "Mahalle kütüphanesi gece açık kaldı",
+            "body": "Sınav haftasında öğrenciler geç saate kadar salonda çalıştı. Görevli kapıyı gece yarısından sonra kilitledi.",
+            "axes": {},
+        })
+        ok = self.w.generate_world_news("2026-12-08", fresh)
+        self.assertEqual(ok["status"], "published")
+
+    def test_daily_news_cannot_end_open_weekly_crisis(self) -> None:
+        """Açık haftalık kriz sürerken günlük gazete olayı bitmiş yazamaz."""
+        self.assertTrue(
+            calm.news_contradicts_open_weekly(
+                "Simitçi krizinde tatlı son: Fırıncılar anlaşmaya varıldı",
+                "Günlerdir süren simitçi grevi sona erdi.",
+                {
+                    "headline": "Simitçi krizinde şok: Tezgâhlar tamamen boş kaldı",
+                    "body": "Günlerdir süren simitçi grevinde taraflar uzlaşamadı.",
+                },
+            )
+        )
+        self.w.ensure_world_day("2026-12-08")
+        cal = self.w._calendar()
+        cal["weekly_event"] = {
+            "day": "2026-12-07", "tier": "weekly", "news_pending": False,
+            "headline": "Simitçi krizinde şok: Tezgâhlar tamamen boş kaldı",
+            "body": "Günlerdir süren simitçi grevinde taraflar uzlaşamadı.",
+            "effects": {},
+        }
+        self.w.data["calendar"] = cal
+        client = FakeClient({
+            "headline": "Simitçi krizinde tatlı son: Fırıncılar anlaşmaya varıldı",
+            "body": "Günlerdir süren simitçi grevi sona erdi.",
+            "axes": {},
+        })
+        res = self.w.generate_world_news("2026-12-08", client)
+        self.assertEqual(res["status"], "pending")
+        self.assertEqual(res.get("reason"), "contradicts_weekly")
+        self.assertTrue(self.w._calendar()["daily_bulletin"]["news_pending"])
+
+    def test_daily_news_prompt_keeps_open_weekly_event(self) -> None:
+        self.w.ensure_world_day("2026-12-07")
+        cal = self.w._calendar()
+        cal["weekly_event"] = {
+            "day": "2026-12-07",
+            "tier": "weekly",
+            "news_pending": False,
+            "headline": "Simit tezgâhları boş",
+            "body": "Grev altıncı gününde, tezgâhlar kapalı.",
+            "effects": {},
+        }
+        self.w.data["calendar"] = cal
+        self.w.ensure_world_day("2026-12-08")
+
+        class Rec(FakeClient):
+            def __init__(self):
+                super().__init__()
+                self.prompts = []
+
+            def complete(self, system: str, prompt: str) -> str:
+                self.prompts.append(prompt)
+                return super().complete(system, prompt)
+
+        client = Rec()
+        res = self.w.generate_world_news("2026-12-08", client)
+        self.assertEqual(res["status"], "published")
+        joined = "\n".join(client.prompts)
+        self.assertIn("Simit tezgâhları boş", joined)
+        self.assertIn("çelişmesin", calm.NEWS_SYSTEM)
 
     def test_guidance_includes_weekend_and_season(self) -> None:
         snap = {

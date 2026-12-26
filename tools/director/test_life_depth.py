@@ -128,7 +128,12 @@ class PetLifecycleTests(unittest.TestCase):
         ag["money"] = 0
         ag["depression"] = 80
         for d in range(2, 8):
-            self.w.step_day("p1", f"2026-12-{d:02d}", avg_needs=60, traits=t, catalog=CATALOG)
+            day = f"2026-12-{d:02d}"
+            self.w.step_day("p1", day, avg_needs=60, traits=t, catalog=CATALOG)
+            self.w.apply_due_lived_actions(
+                "p1", day, 1439, traits=t, catalog=CATALOG,
+                agenda={"blocks": [{"start_min": 480, "dur_min": 60, "intent": "dinlen", "atoms": ["dinlen"]}]},
+            )
             if ag["pet"] is None:
                 break
         self.assertIsNone(ag["pet"])
@@ -143,6 +148,107 @@ class PetLifecycleTests(unittest.TestCase):
     def test_natural_death_chance_ramps(self) -> None:
         self.assertEqual(petm.natural_death_chance("balık", "2026-01-01", "2026-01-20"), 0.0)
         self.assertGreater(petm.natural_death_chance("balık", "2026-01-01", "2026-04-01"), 0.0)
+
+    def test_missing_species_is_not_invented_as_cat(self) -> None:
+        pet = petm.normalize_pet({"name": "Mırnav", "alive": True, "adopted_day": "2026-12-01"})
+        self.assertNotEqual(pet.get("species"), "kedi")
+        ag = self.w.get_agent("p1", "Ada")
+        ag["money"] = 20000
+        ag["pet"] = {"name": "Mırnav", "species": "balık", "alive": True, "adopted_day": "2026-12-01", "hunger": 80, "affection": 70}
+        import random
+        self.w._step_pet(ag, "2026-12-02", pers.normalize_traits({}), random.Random(1), [])
+        self.assertEqual(ag["pet"]["species"], "balık")
+        care = next(
+            e for e in (ag.get("_day_rich_events") or [])
+            if str(e.get("ref") or "").startswith("pet_care")
+        )
+        joined = " ".join(care.get("lines") or [])
+        self.assertNotIn("Mama", joined)
+        self.assertIn("Yem", joined)
+        econ = [
+            row for row in (ag.get("economy_log") or [])
+            if row.get("kind") == "pet_food"
+        ]
+        self.assertTrue(econ)
+        note = str(econ[-1].get("note") or "")
+        self.assertIn("yemi", note.lower())
+        self.assertNotIn("mama", note.lower())
+        self.assertNotIn("mamai", note.lower())
+
+    def test_cat_food_economy_note_says_mamasi(self) -> None:
+        """Kedi bakımı ekonomide mama diye yazılır; bozuk ek kullanılmaz."""
+        ag = self.w.get_agent("p1", "Ada")
+        ag["money"] = 20000
+        ag["pet"] = {
+            "name": "Pamuk", "species": "kedi", "alive": True,
+            "adopted_day": "2026-12-01", "hunger": 80, "affection": 70,
+        }
+        import random
+        self.w._step_pet(ag, "2026-12-02", pers.normalize_traits({}), random.Random(1), [])
+        econ = [
+            row for row in (ag.get("economy_log") or [])
+            if row.get("kind") == "pet_food"
+        ]
+        self.assertTrue(econ)
+        note = str(econ[-1].get("note") or "")
+        self.assertIn("maması", note.lower())
+        self.assertNotIn("mamai", note.lower())
+
+    def test_prompts_keep_pet_species(self) -> None:
+        """Ad tek başına türü söylemez; sohbet ve özet türü de görmeli."""
+        import messaging as msg
+        import session_writer as sw
+
+        self.w.adopt_pet("p1", "2026-12-01", "balık", name="Mırnav")
+        state = self.w.agent_prompt_state("p1", day="2026-12-02")
+        social = ss.SocialState(Path(self.tmp.name) / "s.json")
+        me = {"agent_id": "p1", "name": "Haldun", "traits": {}}
+        dm = msg.build_prompt(
+            "2026-12-02", 720, me, [{"agent_id": "p2", "name": "Refik", "blurb": ""}],
+            [], {"blocks": []}, social, True, {}, [], world_state=state,
+        )
+        surf = sw.build_prompt(
+            "surf", me, "2026-12-02",
+            {"start_min": 600, "dur_min": 40, "intent": "leisure", "ai": "surf", "atoms": ["pc_surf"]},
+            "", None, CATALOG, [], world_state=state,
+        )
+        summary = ms_sum.build_summary_prompt(
+            "2026-12-02", me, [], [], social, [], world_state=state,
+        )
+        for prompt in (dm, surf, summary):
+            self.assertIn("Mırnav", prompt)
+            self.assertIn("balık", prompt)
+        self.assertIn("yem de", ms_sum.SUMMARY_SYSTEM)
+        self.assertIn("kediye çevirme", ms_sum.SUMMARY_SYSTEM)
+
+        captured = []
+
+        class Rec:
+            def complete(self, system: str, prompt: str) -> str:
+                captured.append(prompt)
+                return json.dumps({"title": "Bir yıl", "chapter": "Balıkla geçen yıl."}, ensure_ascii=False)
+
+        ms_sum.generate_year_chapter(
+            social, "p1", "2026-12-02", 31, me, Rec(), None, world_state=state,
+        )
+        self.assertTrue(captured)
+        self.assertIn("Mırnav (balık)", captured[0])
+
+    def test_digest_rejects_fish_called_cat_or_mama(self) -> None:
+        social = ss.SocialState(Path(self.tmp.name) / "digest.json")
+        me = {"agent_id": "p1", "name": "Haldun", "traits": {}}
+        bad = json.dumps({
+            "digest": "Mırnav yine mamasına burun kıvırdı, klasik kedi gibi takıldı.",
+            "bond_notes": {},
+            "pair_summaries": {},
+        }, ensure_ascii=False)
+        client = FakeClient([bad, bad])
+        res = ms_sum.summarize_agent_day(
+            "2026-12-06", me, [], [], social, client, None,
+            world_state={"pet": {"name": "Mırnav", "species": "balık", "alive": True}},
+        )
+        self.assertNotEqual(res.get("status"), "done")
+        self.assertFalse(social.get_digest("p1", ""))
 
 
 class BondConflictTests(unittest.TestCase):
@@ -206,6 +312,14 @@ class BondConflictTests(unittest.TestCase):
         self.assertEqual(p["relationship_title"], "gece sohbet sırdaşları")
 
 
+class ShortRepeatTests(unittest.TestCase):
+    def test_identical_short_greeting_is_repetitive(self) -> None:
+        self.assertEqual(
+            ss.is_repetitive("Günaydın Refik!", ["Günaydın Refik!"]),
+            "Günaydın Refik!",
+        )
+
+
 class RepetitionTests(unittest.TestCase):
     def test_ngram_and_identical_agenda(self) -> None:
         msgs = [
@@ -229,6 +343,29 @@ class RepetitionTests(unittest.TestCase):
         ]
         rej = rpm.reject_identical_agenda(hist, agenda, "2026-12-03")
         self.assertIsNotNone(rej)
+        near = {
+            "blocks": [
+                {"intent": "work", "atoms": ["pc_is"]},
+                {"intent": "meal", "atoms": ["ye_masa"]},
+                {"intent": "sleep", "atoms": ["uyu"]},
+                {"intent": "fun", "atoms": ["dizi"]},
+            ]
+        }
+        base_sig = rpm.agenda_atom_signature(agenda)
+        # Jaccard 3/4 = 0.75 < 0.85 → benzerlik reddi yok; birebir değil
+        sim_hist = [{"day": "2026-12-02", "fingerprint": "aaaa", "signature": base_sig}]
+        self.assertIsNone(rpm.reject_similar_agenda(sim_hist, near, "2026-12-03"))
+        clone = {
+            "blocks": [
+                {"intent": "work", "atoms": ["pc_is"]},
+                {"intent": "meal", "atoms": ["ye_masa"]},
+                {"intent": "sleep", "atoms": ["uyu"]},
+            ]
+        }
+        # aynı imza → Jaccard 1.0
+        self.assertIsNotNone(rpm.reject_similar_agenda(sim_hist, clone, "2026-12-03"))
+        self.assertTrue(str(rpm.reject_clone_agenda(sim_hist, clone, "2026-12-03")).startswith("agenda_similar")
+                        or rpm.reject_identical_agenda(sim_hist, clone, "2026-12-03"))
         hint = rpm.director_anti_repeat_hint([
             {"day": "2026-12-01", "signature_preview": "work→meal"},
             {"day": "2026-12-02", "signature_preview": "work→meal"},

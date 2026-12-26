@@ -8,6 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import agenda_model as agm  # noqa: E402
+import need_policy as npol  # noqa: E402
 import personality as pers  # noqa: E402
 import sleep_model as slm  # noqa: E402
 import validate_agenda as va  # noqa: E402
@@ -42,13 +44,12 @@ class NeedsPolicyTests(unittest.TestCase):
                 _block("meal", ["ye_masa"], 630, 30),
             ]
         }
-        self.w.get_agent(self.aid)["food_stock"] = [
-            {"item": "çorba", "portions": 1, "restaurant": "X"}
-        ]
-        before = dict(self.w.get_agent(self.aid)["needs"])
+        ag = self.w.get_agent(self.aid)
+        ag["meal_fed_credit"] = 1
+        before = dict(ag["needs"])
         self.w.integrate_needs(self.aid, "2026-12-15", 600, 660, agenda, catalog=CATALOG)
-        after = self.w.get_agent(self.aid)["needs"]
-        # Öğün doyurduğu için hunger artmalı (yalnız iş olsaydı düşerdi)
+        after = ag["needs"]
+        # Öğün credit ile doyurduğu için hunger artmalı (yalnız iş olsaydı düşerdi)
         self.assertGreater(after["hunger"], before["hunger"])
 
     def test_meal_fed_day_does_not_satiate_later_meal(self) -> None:
@@ -61,13 +62,49 @@ class NeedsPolicyTests(unittest.TestCase):
         self.w.integrate_needs(self.aid, "2026-12-15", 710, 740, agenda, catalog=CATALOG)
         self.assertLess(self.w.get_agent(self.aid)["needs"]["hunger"], 50)
 
-    def test_meal_with_stock_raises_hunger(self) -> None:
+    def test_meal_stock_alone_does_not_raise_hunger(self) -> None:
+        """Integrate stok peek etmez — stok yalnız executor/hard relief düşürür."""
         ag = self.w.get_agent(self.aid)
         ag["food_stock"] = [{"item": "pilav", "portions": 1}]
+        ag["meal_fed_credit"] = 0
         ag["needs"]["hunger"] = 50
         agenda = {"blocks": [_block("meal", ["ye_masa"], 710, 30)]}
         self.w.integrate_needs(self.aid, "2026-12-15", 710, 740, agenda, catalog=CATALOG)
-        self.assertGreater(self.w.get_agent(self.aid)["needs"]["hunger"], 50)
+        self.assertLess(ag["needs"]["hunger"], 50)
+        self.assertEqual(ag["food_stock"][0]["portions"], 1)
+
+    def test_meal_credit_raises_hunger(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["food_stock"] = []
+        ag["meal_fed_credit"] = 1
+        ag["needs"]["hunger"] = 50
+        agenda = {"blocks": [_block("meal", ["ye_masa"], 710, 30)]}
+        self.w.integrate_needs(self.aid, "2026-12-15", 710, 740, agenda, catalog=CATALOG)
+        self.assertGreater(ag["needs"]["hunger"], 50)
+        self.assertEqual(int(ag.get("meal_fed_credit") or 0), 0)
+
+    def test_critical_bladder_backdates_timer(self) -> None:
+        """Mesane ≤10 ve since yoksa süre geriye yazılır → aynı tick'te çözülebilir."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["bladder"] = 0
+        ag["age"] = 30
+        agenda = {"blocks": [_block("sleep", ["uyu"], 1100, 300)]}
+        ag["_needs_asleep"] = True
+        ag.pop("bladder_hard_since_abs", None)
+        ag.pop("bladder_hard_relieved", None)
+        ag.pop("bladder_sleep_resolved", None)
+        ag.pop("bladder_sleep_hold", None)
+
+        class _Toilet:
+            def random(self) -> float:
+                return 0.08
+
+        applied = self.w.apply_body_interrupt_relief(
+            self.aid, "2026-12-15", 1125, agenda=agenda,
+            sleep_bladder_rng=_Toilet(),  # type: ignore[arg-type]
+        )
+        self.assertEqual(applied, ["bladder_night_toilet"])
+        self.assertGreater(ag["needs"]["bladder"], 40)
 
     def test_sleep_bladder_hold_until_morning(self) -> None:
         ag = self.w.get_agent(self.aid)
@@ -112,6 +149,8 @@ class NeedsPolicyTests(unittest.TestCase):
         self.assertGreater(ag["needs"]["bladder"], 50)
         ids = [t["id"] for t in ag.get("thoughts") or []]
         self.assertIn("bladder_night", ids)
+        rich = ag.get("_day_rich_events") or []
+        self.assertTrue(any(e.get("ref") == "bladder_night_toilet:2026-12-15" for e in rich))
         evs = self.w.body_events_for(self.aid, "2026-12-15", 1125, agenda=agenda)
         # aynı tick'te tekrar resolve yok; night toilet zaten relieved —
         # body_events bir sonraki çağrıda hard basmaz (relieved). İlk çağrıda
@@ -239,6 +278,268 @@ class NeedsPolicyTests(unittest.TestCase):
         self.assertIsNotNone(d)
         # Taban yatış (≥1100) sonrası → küçük pencere, hunger sıçraması yok
         self.assertLess(abs(d["delta"]["hunger"]), 10)
+
+    def test_hunger_hard_relief_clears_hysteresis_and_can_reenter(self) -> None:
+        """Stoksuz hard relief veto-üstü çıkar; band dışına çıkınca kilit açılır."""
+        import need_policy as npol
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["hunger"] = 0
+        ag["food_stock"] = []
+        ag["_needs_asleep"] = False
+        ag["hunger_hard_since_abs"] = ws._abs_min("2026-12-15", 600) - 20
+        agenda = {"blocks": [_block("is", ["pc_surf"], 600, 240)]}
+        applied = self.w.apply_body_interrupt_relief(self.aid, "2026-12-15", 700, agenda=agenda)
+        self.assertIn("hunger_hard_relief", applied)
+        self.assertGreater(ag["needs"]["hunger"], npol.VETO_CLEAR_ABOVE)
+        self.assertTrue(ag.get("hunger_hard_relieved"))
+        applied2 = self.w.apply_body_interrupt_relief(self.aid, "2026-12-15", 701, agenda=agenda)
+        self.assertNotIn("hunger_hard_relief", applied2)
+        self.assertFalse(ag.get("hunger_hard_relieved"))
+        ag["needs"]["hunger"] = 0
+        applied3 = self.w.apply_body_interrupt_relief(self.aid, "2026-12-15", 720, agenda=agenda)
+        self.assertIn("hunger_hard_relief", applied3)
+
+    def test_hunger_hard_relief_does_not_add_meal_credit(self) -> None:
+        """Hard relief hunger boost'u öğün kredisi üretmez (çift doyurma yok)."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["hunger"] = 0
+        ag["food_stock"] = [{"item": "çorba", "portions": 1}]
+        ag["_needs_asleep"] = False
+        ag["meal_fed_credit"] = 0
+        ag["hunger_hard_since_abs"] = ws._abs_min("2026-12-15", 600) - 20
+        agenda = {"blocks": [_block("is", ["pc_surf"], 600, 240)]}
+        applied = self.w.apply_body_interrupt_relief(self.aid, "2026-12-15", 700, agenda=agenda)
+        self.assertIn("hunger_hard_relief", applied)
+        self.assertEqual(int(ag.get("meal_fed_credit") or 0), 0)
+        self.assertEqual(ag["food_stock"], [])
+
+    def test_bladder_stale_relieved_does_not_block(self) -> None:
+        """Veto içinde kalan bladder_hard_relieved yeni relief'i engellemez."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["bladder"] = 0
+        ag["_needs_asleep"] = False
+        ag["bladder_hard_relieved"] = True
+        ag["bladder_hard_since_abs"] = ws._abs_min("2026-12-15", 600) - 20
+        agenda = {"blocks": [_block("hobi", ["kitap"], 600, 240)]}
+        applied = self.w.apply_body_interrupt_relief(self.aid, "2026-12-15", 700, agenda=agenda)
+        self.assertIn("bladder_hard_relief", applied)
+        self.assertGreater(ag["needs"]["bladder"], 50)
+
+    def test_away_blocks_hard_relief(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["presence"] = "away"
+        ag["needs"]["hunger"] = 0
+        ag["needs"]["bladder"] = 0
+        ag["_needs_asleep"] = False
+        ag["hunger_hard_since_abs"] = ws._abs_min("2026-12-15", 600) - 20
+        ag["bladder_hard_since_abs"] = ws._abs_min("2026-12-15", 600) - 20
+        agenda = {"blocks": [_block("is", ["pc_surf"], 600, 240)]}
+        applied = self.w.apply_body_interrupt_relief(self.aid, "2026-12-15", 700, agenda=agenda)
+        self.assertEqual(applied, [])
+        self.assertEqual(ag["needs"]["hunger"], 0)
+
+    def test_order_cheap_feeds(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        # Normal menüye yetmez, ucuz menüye yeter
+        ag["money"] = int(ws.MEAL_COST_CHEAP) + 5
+        ag["rent_due_in_days"] = 7
+        ag["food_stock"] = []
+        ag["meal_fed_credit"] = 0
+        res = self.w.consume_or_order_meal(self.aid, "2026-12-15", "oglen_yemegi")
+        self.assertEqual(res["mode"], "order_cheap")
+        self.assertGreaterEqual(int(ag.get("meal_fed_credit") or 0), 1)
+        self.assertEqual(ag.get("meal_fed_day"), "2026-12-15")
+
+    def test_food_order_not_treated_as_inventory_item(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["last_sim_day"] = "2026-12-16"
+        ag["orders"] = [{
+            "id": "food-x",
+            "kind": "food",
+            "item": "Pilav",
+            "shop": "Lokanta",
+            "price": 220,
+            "status": "teslim",
+            "delivered_day": "2026-12-15",
+        }]
+        ag["debt"] = 2500
+        ag["money"] = 50
+        self.w._queue_inventory_lived(ag, "2026-12-16")
+        self.assertIsNone(ag.get("_item_use_pending"))
+        sale = ag.get("_distress_sale_pending")
+        self.assertTrue(sale is None or sale.get("id") != "food-x")
+
+    def test_integrate_with_empty_agenda_moves_needs(self) -> None:
+        """Ajandasız/gece varsayılanı: needs donmaz."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["hunger"] = 80
+        before = ag["needs"]["hunger"]
+        self.w.integrate_needs(self.aid, "2026-12-15", 600, 720, {"blocks": []}, catalog=CATALOG)
+        self.assertNotEqual(ag["needs"]["hunger"], before)
+
+    def test_is_meal_block_ssot(self) -> None:
+        self.assertTrue(agm.is_meal_block(_block("yemek", [], 700, 30)))
+        self.assertTrue(agm.is_meal_block(_block("hobi", ["atistir"], 700, 30)))
+        self.assertFalse(agm.is_meal_block(_block("hobi", ["kitap"], 700, 30)))
+
+    def test_meal_soon_boundary_and_unfeedable(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["money"] = 0
+        ag["food_stock"] = []
+        ag["meal_fed_credit"] = 0
+        agenda = {"blocks": [_block("meal", ["ye_masa"], 735, 25)]}
+        # 31 dk önce — ufuk dışı
+        self.assertFalse(self.w._meal_soon(agenda, 703, ag=ag, day="2026-12-15"))
+        # 30 dk içinde ama parasız/stoksuz — erteleme yok
+        self.assertFalse(self.w._meal_soon(agenda, 710, ag=ag, day="2026-12-15"))
+        ag["money"] = 500
+        self.assertTrue(self.w._meal_soon(agenda, 710, ag=ag, day="2026-12-15"))
+
+    def test_harm_minutes_linear_crossing(self) -> None:
+        # 50'den -0.1/dk ile 30 eşiğine 200 dk'da iner; harm yalnız son 0?
+        # start=50, th=30, rate=-0.1 → cross at (30-50)/(-0.1)=200; below only after
+        self.assertEqual(npol.harm_minutes(50, -0.1, 100, 30), 0.0)
+        self.assertEqual(npol.harm_minutes(50, -0.1, 250, 30), 50.0)
+        self.assertEqual(npol.harm_minutes(20, -0.1, 60, 30), 60.0)
+        self.assertEqual(npol.harm_minutes(20, 0.2, 100, 30), 50.0)
+
+    def test_neglect_not_overcounted_on_long_segment(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["hunger"] = 50  # harm <30
+        ag["need_track_day"] = "2026-12-15"
+        ag["neglect_min"] = {k: 0 for k in npol.NEED_KEYS}
+        ag["need_min"] = {k: 100 for k in npol.NEED_KEYS}
+        agenda = {"blocks": [_block("is", ["pc_surf"], 600, 360)]}
+        self.w.integrate_needs(self.aid, "2026-12-15", 600, 960, agenda, catalog=CATALOG)
+        # 50 + (-0.08*work?)*360 — iş rate hunger -0.08 → 50-28.8=21.2; cross 30 at (30-50)/(-0.08)=250
+        # harm minutes ≈ 360-250 = 110, not full 360
+        neglect = int((ag.get("neglect_min") or {}).get("hunger") or 0)
+        self.assertLess(neglect, 200)
+        self.assertGreater(neglect, 50)
+
+    def test_relief_emits_body_event(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["hunger"] = 0
+        ag["food_stock"] = []
+        ag["money"] = 0
+        ag["_needs_asleep"] = False
+        ag["hunger_hard_since_abs"] = ws._abs_min("2026-12-15", 600) - 20
+        agenda = {"blocks": [_block("is", ["pc_surf"], 600, 240)]}
+        evs = self.w.body_events_for(self.aid, "2026-12-15", 700, agenda=agenda)
+        self.assertTrue(any(e.get("kind") == "hunger_hard" for e in evs))
+        self.assertGreater(ag["needs"]["hunger"], npol.VETO_CLEAR_ABOVE)
+
+    def test_kapida_food_preferred_on_hunger_hard(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["hunger"] = 0
+        ag["food_stock"] = []
+        ag["money"] = 0
+        ag["_needs_asleep"] = False
+        ag["presence"] = "home"
+        ag["hunger_hard_since_abs"] = ws._abs_min("2026-12-15", 600) - 20
+        ag["orders"] = [{
+            "id": "food-kapida",
+            "kind": "food",
+            "item": "Pilav",
+            "shop": "X",
+            "status": "kapida",
+            "price": 220,
+        }]
+        agenda = {"blocks": [_block("is", ["pc_surf"], 600, 240)]}
+        applied = self.w.apply_body_interrupt_relief(self.aid, "2026-12-15", 700, agenda=agenda)
+        self.assertIn("hunger_hard_relief", applied)
+        self.assertEqual(ag["orders"][0]["status"], "yendi")
+        self.assertEqual(ag["food_stock"], [])  # porsiyon yenmiş
+        self.assertGreaterEqual(ag["needs"]["hunger"], 55)
+
+    def test_market_unpaid_no_stock(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["money"] = 0
+        ag["last_sim_day"] = "2026-12-15"
+        ag["food_stock"] = []
+        agenda = {
+            "blocks": [{
+                "intent": "out",
+                "atoms": ["out_market"],
+                "start_min": 700,
+                "dur_min": 40,
+                "place": "market",
+            }]
+        }
+        self.w.settle_out_costs(self.aid, "2026-12-15", agenda, minute=740)
+        self.assertEqual(ag["food_stock"], [])
+
+    def test_veto_exit_clears_since(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["hunger"] = 50
+        ag["hunger_hard_since_abs"] = 999
+        ag["_needs_asleep"] = False
+        agenda = {"blocks": [_block("is", ["pc_surf"], 600, 240)]}
+        self.w.apply_body_interrupt_relief(self.aid, "2026-12-15", 700, agenda=agenda)
+        self.assertIsNone(ag.get("hunger_hard_since_abs"))
+
+    def test_dm_need_credit_warm_sender_and_recipient(self) -> None:
+        """Lived DM aynı tick'te social (+fun) doldurur; alıcı scale ile."""
+        peer = "np2"
+        sender = self.w.get_agent(self.aid)
+        recip = self.w.get_agent(peer, "Peer", "socialite")
+        sender["needs"]["social"] = 20
+        sender["needs"]["fun"] = 40
+        recip["needs"]["social"] = 20
+        recip["needs"]["fun"] = 40
+        day = "2026-12-17"
+        rs = self.w.apply_dm_need_credit(self.aid, day, tone="warm", role="sender")
+        rr = self.w.apply_dm_need_credit(peer, day, tone="warm", role="recipient")
+        self.assertTrue(rs["applied"])
+        self.assertEqual(rs["social"], npol.DM_SOCIAL_BY_TONE["warm"]["social"])
+        self.assertEqual(rs["fun"], npol.DM_SOCIAL_BY_TONE["warm"]["fun"])
+        self.assertEqual(sender["needs"]["social"], 20 + rs["social"])
+        self.assertEqual(sender["days_without_social"], 0)
+        expect_r_s = int(round(npol.DM_SOCIAL_BY_TONE["warm"]["social"] * npol.DM_SOCIAL_RECIPIENT_SCALE))
+        expect_r_f = int(round(npol.DM_SOCIAL_BY_TONE["warm"]["fun"] * npol.DM_SOCIAL_RECIPIENT_SCALE))
+        self.assertEqual(rr["social"], expect_r_s)
+        self.assertEqual(rr["fun"], expect_r_f)
+        self.assertEqual(recip["needs"]["social"], 20 + expect_r_s)
+
+    def test_dm_need_credit_day_cap(self) -> None:
+        """Spam günlük tavanı aşamaz; fun da kotaya göre kısalır."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["social"] = 10
+        ag["needs"]["fun"] = 10
+        day = "2026-12-17"
+        total_s = 0
+        while True:
+            r = self.w.apply_dm_need_credit(self.aid, day, tone="warm", role="sender")
+            if not r["applied"]:
+                self.assertTrue(r.get("capped"))
+                break
+            total_s += r["social"]
+            if total_s > npol.DM_SOCIAL_DAY_CAP + 20:
+                self.fail("cap aşılmamalıydı")
+        self.assertLessEqual(total_s, npol.DM_SOCIAL_DAY_CAP)
+        self.assertLessEqual(int(ag.get("dm_social_credit") or 0), npol.DM_SOCIAL_DAY_CAP)
+        # Yeni gün kotayı sıfırlar
+        r2 = self.w.apply_dm_need_credit(self.aid, "2026-12-18", tone="warm", role="sender")
+        self.assertTrue(r2["applied"])
+        self.assertGreater(r2["social"], 0)
+
+    def test_dm_need_credit_hurt_fun_penalty(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["social"] = 50
+        ag["needs"]["fun"] = 50
+        r = self.w.apply_dm_need_credit(self.aid, "2026-12-17", tone="hurt", role="sender")
+        self.assertTrue(r["applied"])
+        self.assertEqual(r["social"], npol.DM_SOCIAL_BY_TONE["hurt"]["social"])
+        self.assertEqual(r["fun"], npol.DM_SOCIAL_BY_TONE["hurt"]["fun"])
+        self.assertEqual(ag["needs"]["fun"], 50 + npol.DM_SOCIAL_BY_TONE["hurt"]["fun"])
+
+    def test_dm_need_credit_dead_skipped(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["alive"] = False
+        ag["needs"]["social"] = 10
+        r = self.w.apply_dm_need_credit(self.aid, "2026-12-17", tone="warm", role="sender")
+        self.assertFalse(r["applied"])
+        self.assertEqual(ag["needs"]["social"], 10)
 
 
 if __name__ == "__main__":

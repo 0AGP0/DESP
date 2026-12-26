@@ -34,7 +34,7 @@ systemctl enable desp-hub >/dev/null
 systemctl restart desp-hub
 
 TOKEN_VAL="$(sed -n 's/^DESP_HUB_TOKEN=//p' "$ENV_FILE")"
-for _ in $(seq 1 20); do
+for _ in $(seq 1 45); do
   if curl -sf -H "Authorization: Bearer $TOKEN_VAL" http://127.0.0.1:8080/api/health >/dev/null; then
     echo "Hub ayakta (token ile sağlık OK)."
     exit 0

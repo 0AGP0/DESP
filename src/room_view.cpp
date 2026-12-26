@@ -313,6 +313,8 @@ bool roomViewBegin() {
 void roomViewUpdate() {
   if (!s_ok) return;
   oledCareUpdate();
+  const bool sleeping = !s_away && agentGet().pose == AgentPose::Lie;
+  oledCareSetDim(s_room, s_away || sleeping);
   const uint32_t now = millis();
   // Portal / statik ekranlar nadir çiz; Presence ~20 FPS (akıcı yürüme/idle)
   const uint32_t minFrameMs =

@@ -65,7 +65,7 @@
 
   function tone(n) {
     const v = Number(n) || 0;
-    if (v < 30) return "kotu";
+    if (v < 35) return "kotu";
     if (v < 50) return "warn";
     return "iyi";
   }

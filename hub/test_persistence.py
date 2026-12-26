@@ -235,7 +235,7 @@ class StartDayIdempotencyTests(unittest.TestCase):
         seed_agenda(s, DAY, aid)
         s.start_day(DAY)
         ag = s.world.get_agent(aid)
-        self.assertEqual(ag["income_applied_day"], DAY)
+        # Gelir yaşanan iş dakikasında uygulanır (start_day yalnız niyet); uyku hâlâ gün başı
         self.assertEqual(ag["sleep_applied_day"], DAY)
         snap = json.dumps({k: ag[k] for k in ("money", "debt", "economy_log", "sleep_debt_min", "last_sleep", "orders")},
                           sort_keys=True)
@@ -261,10 +261,13 @@ class StartDayIdempotencyTests(unittest.TestCase):
         ag1 = s1.world.get_agent(aid)
         money, log = ag1["money"], json.dumps(ag1["economy_log"])
         debt_min, last_sleep = ag1["sleep_debt_min"], json.dumps(ag1["last_sleep"])
+        hunger1 = int(ag1["needs"]["hunger"])
 
         s2 = make_sched(self.root)
         self.assertEqual(s2.current_day, DAY)
         self.assertIsNone(s2.engine)
+        # Aynı gün resume: start_day dakikayı sıfırlamaz (needs 00:00 replay yok)
+        self.assertEqual(s2.current_minute, s1.current_minute)
         s2.tick_now(datetime(2026, 11, 29, 9, 30))
         self.assertIsNotNone(s2.engine)  # engine None + aynı gün → yeniden kurulur
         ag2 = s2.world.get_agent(aid)
@@ -272,6 +275,42 @@ class StartDayIdempotencyTests(unittest.TestCase):
         self.assertEqual(json.dumps(ag2["economy_log"]), log)
         self.assertEqual(ag2["sleep_debt_min"], debt_min)
         self.assertEqual(json.dumps(ag2["last_sleep"]), last_sleep)
+        # 09:00→09:30 küçük dilim; gün başından yeniden entegre edilmemiş olmalı
+        self.assertLess(abs(int(ag2["needs"]["hunger"]) - hunger1), 25)
+
+    def test_same_day_start_day_preserves_minute(self):
+        s = make_sched(self.root)
+        aid = "desp-cast-01"
+        seed_agenda(s, DAY, aid)
+        s.start_day(DAY)
+        s.current_minute = 555
+        s._save_scheduler_state()
+        s.engine = None
+        s.start_day(DAY)
+        self.assertEqual(s.current_minute, 555)
+
+    def test_sticky_minute_restart_does_not_reintegrate(self):
+        """Sticky current_minute + restart: needs imleci aynı dilimi ikinci kez basmaz."""
+        s1 = make_sched(self.root)
+        aid = "desp-cast-01"
+        seed_agenda(s1, DAY, aid)
+        s1.tick_now(datetime(2026, 11, 29, 10, 0))  # 600
+        social_after = int(s1.world.get_agent(aid)["needs"]["social"])
+        self.assertEqual(s1.needs_integ_day, DAY)
+        self.assertEqual(s1.needs_integ_min, 600)
+        s1._save_scheduler_state()
+
+        s2 = make_sched(self.root)
+        self.assertEqual(s2.needs_integ_min, 600)
+        # Sticky saat: diskte / bellekte eski dakikaya düşmüş gibi
+        s2.current_minute = 330
+        before = int(s2.world.get_agent(aid)["needs"]["social"])
+        self.assertEqual(before, social_after)
+        s2.tick_now(datetime(2026, 11, 29, 10, 15))  # 615 — 330→615 replay olmamalı
+        after = int(s2.world.get_agent(aid)["needs"]["social"])
+        # ~15 dk sosyal decay (~0.6); 330→615 catch-up (~10+ puan) değil
+        self.assertLess(abs(after - before), 5)
+        self.assertEqual(s2.needs_integ_min, 615)
 
 
 class CurrentDayPersistTests(unittest.TestCase):
@@ -315,6 +354,27 @@ class CurrentDayPersistTests(unittest.TestCase):
         (self.root / "scheduler_state.json").write_text("{x", encoding="utf-8")
         s = make_sched(self.root)
         self.assertIsNone(s.current_day)
+
+    def test_plan_arrived_min_survives_restart(self):
+        """Geç gelen plan dakikası restart'ta silinmesin; DM/surf o andan sonrası kalsın."""
+        s1 = make_sched(self.root)
+        s1.tick_now(datetime(2026, 11, 29, 9, 0))
+        s1._plan_arrived_min["desp-cast-01"] = 540
+        s1._save_scheduler_state()
+        saved = json.loads((self.root / "scheduler_state.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved.get("plan_arrived_min", {}).get("desp-cast-01"), 540)
+
+        s2 = make_sched(self.root)
+        self.assertEqual(s2._plan_arrived_min.get("desp-cast-01"), 540)
+
+    def test_genesis_boot_saves_scheduler_state_without_error(self):
+        """İlk boot wipe kaydı plan varış haritası yokken düşmesin."""
+        s = ls.LiveScheduler(data_root=self.root, offline=True, budget_limit=400)
+        log = (self.root / "hub.log").read_text(encoding="utf-8") if (self.root / "hub.log").exists() else ""
+        self.assertNotIn("scheduler_state_save_err", log)
+        st = json.loads((self.root / "scheduler_state.json").read_text(encoding="utf-8"))
+        self.assertEqual(st.get("plan_arrived_min"), {})
+        self.assertEqual(s._plan_arrived_min, {})
 
 
 class _CountClient:

@@ -110,6 +110,9 @@ def retry_day(
         if agenda_p.exists() or not meta_p.exists():
             continue
         item = _load(meta_p)
+        if item.get("status") == "failed" and not agenda_p.exists():
+            item["status"] = "pending"
+            item.setdefault("next_try_at", pq.iso(now))
         if item.get("status") != "pending":
             continue
         if not pq.is_due(item, now):
@@ -137,7 +140,7 @@ def retry_day(
             if m.get("infra") or m.get("reason") == "infra_deferred":
                 new = pq.defer_infra(item, now, m.get("errors", []))
             else:
-                new = pq.bump(item, now, m.get("errors", []), max_cycles)
+                new = pq.bump_agenda(item, now, m.get("errors", []))
             _save(meta_p, {**new, "day": day, "reason": m.get("reason")})
             rep["director"].append({"agent_id": aid, "result": new["status"], "cycles": new["cycles"]})
 
@@ -191,10 +194,12 @@ def retry_day(
                         bid = block.get("block_id") or agm.block_id_for(
                             day, aid, int(block.get("start_min", 0))
                         )
+                        import block_executor as be
                         social.add_episode(
                             aid, day, int(block.get("start_min", 0)), "surf", hud,
                             room=room, channel="pc",
                             block_id=bid, ref=f"surf:{bid}",
+                            lines=be.surf_step_lines(pack) or None,
                         )
                 rep["surf"].append({"file": pend_p.name, "result": "resolved"})
             else:

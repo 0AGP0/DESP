@@ -128,6 +128,33 @@ class WebAdversarialTests(unittest.TestCase):
         self.assertIn("p.hud_line", amap)
         self.assertIn("surf_lines", amap)
 
+    def test_past_day_surf_pack_reaches_home(self) -> None:
+        """Günlük yaşam boyu; dünkü gezinme adımları da ev yükünde olmalı."""
+        aid = "desp-cast-01"
+        past = "2026-11-28"
+        adir = self.sched.out_root / past / aid
+        adir.mkdir(parents=True, exist_ok=True)
+        (adir / "session_0700.json").write_text(
+            json.dumps({
+                "kind": "surf",
+                "hud_line": "Dünkü forum",
+                "surf_lines": ["dünkü ilan", "dünkü yorum"],
+                "day": past,
+            }, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        self.sched.social.add_episode(
+            aid, past, 700, "surf", "Dünkü forum",
+            channel="pc", block_id=f"{past}:{aid}:700", ref=f"surf:{past}:{aid}:700",
+        )
+        st, raw = self._get(f"/api/home?agent={aid}")
+        self.assertEqual(st, 200)
+        home = json.loads(raw)
+        days = {p.get("day") for p in home["surf_packs"]}
+        self.assertIn(past, days)
+        past_pack = next(p for p in home["surf_packs"] if p.get("day") == past)
+        self.assertIn("dünkü ilan", past_pack.get("surf_lines") or [])
+
     def test_api_map_now_trend_surf_detail_order(self) -> None:
         """Şimdi (başlangıç/bitiş), ihtiyaç eğilimi, gezinme adımları + sohbet, yeni→eski sıra, gün başı."""
         out = self._run_node(API_NODE_PRELUDE + r"""
@@ -167,6 +194,22 @@ if (!m.journal[0].pending || m.journal[0].lines !== null) throw new Error("bekle
 if (m.journal[3].t !== "Gün başı") throw new Error("gün başı etiketi " + m.journal[3].t);
 if (m.lifeLog.length !== 4 || m.lifeLog[0].pending !== true) throw new Error("az önce bugün/üstte " + JSON.stringify(m.lifeLog));
 if (m.surf !== undefined) throw new Error("eski surf alanı kalmış");
+const pastHome = {
+  agent: home.agent, now_doing: home.now_doing, needs: home.needs,
+  life_log: [
+    { day: "2026-12-06", minute: 700, kind: "surf", text: "Dünkü forum", ref: "",
+      lines: ["dünkü ilan", "dünkü yorum"] },
+    { day: "2026-12-06", minute: 800, kind: "feed", text: "Paylaştı: Bugün uzun bir yürüyüş yaptım ve marketten ekmek aldım, dönüşte komşuya uğradım.", channel: "pc", ref: "" },
+  ],
+  surf_packs: [],
+  memory_timeline: [],
+};
+const pastMap = A.mapHome(pastHome, ctx);
+const pastSurf = pastMap.journal.find((j) => j.title === "Dünkü forum");
+if (!pastSurf || pastSurf.lines.length !== 2) throw new Error("eski gezinme adımı " + JSON.stringify(pastSurf));
+const share = pastMap.journal.find((j) => /Paylaştı:/.test(j.title || ""));
+if (!share || share.kind === "gezinme") throw new Error("paylaşım gezinme sanıldı " + JSON.stringify(share));
+if (!/komşuya uğradım/.test(share.title)) throw new Error("paylaşım kısaldı " + share.title);
 if (T.some((t) => /akışa sızmamalı/.test(t))) throw new Error("digest/weekly journal'a sızdı");
 console.log("ok");
 """)
@@ -449,11 +492,26 @@ m = A.mapHome(home({ orders: [
   { status: "teslim", item: "Kupa", day: "2026-12-05", delivered_day: "2026-12-06", placement: "oda" },
   { status: "kullanıldı", item: "Kitap", day: "2026-12-01", placement: "dolap" },
   { status: "satıldı", item: "Saat", day: "2026-11-30", sold_day: "2026-12-04" },
+  { id: "food-2026-12-07-a-1", kind: "food", status: "teslim", item: "Kahvaltı tabağı", day: "2026-12-07", delivered_day: "2026-12-07" },
 ] }), ctx);
 if (m.orders.length !== 1 || m.orders[0].item !== "Lamba" || m.orders[0].status !== "yolda") throw new Error("orders " + JSON.stringify(m.orders));
 if (m.orders[0].place !== "Kapı önü") throw new Error("teslim noktası TR: " + m.orders[0].place);
 if (m.inventory.length !== 3) throw new Error("envanter " + m.inventory.length);
+if (m.inventory.some((it) => it.item === "Kahvaltı tabağı")) throw new Error("yemek eşyada");
 if (m.inventory[0].place !== "Oda") throw new Error("yerleşim");
+m = A.mapHome(home({ orders: [
+  { status: "kapida", item: "Kitaplık", day: "2026-12-07", delivery_spot: "HolDis", price: 900 },
+] }), ctx);
+if (m.orders.length !== 1 || m.orders[0].status !== "kapıda bekliyor") throw new Error("kapıdaki sipariş " + JSON.stringify(m.orders));
+const dm = A.mapThreads([{
+  pair: ["a", "b"],
+  messages: [
+    { author: "a", to: "b", text: "dün", day: "2026-12-06", minute: 21 * 60 + 10 },
+    { author: "b", to: "a", text: "bugün", day: "2026-12-07", minute: 14 * 60 + 5 },
+  ],
+}], "a", { a: "Ada", b: "Bora" }, "2026-12-07")[0];
+if (dm.thread[0].day !== "6 Aralık 2026" || dm.thread[1].day !== "Bugün") throw new Error("dm gün " + JSON.stringify(dm.thread));
+if (dm.thread[0].dayKey !== "2026-12-06") throw new Error("dm gün anahtarı");
 
 /* career unemployed / retired / employed */
 const tn = ["Çırak", "Uzman", "Usta", "Baş", "Zirve"];
@@ -465,6 +523,12 @@ m = A.mapHome(home({ agent: ag({ retired: true }), career: null }), ctx);
 if (!m.career || m.career.status !== "retired") throw new Error("retired bayrağı, kariyer null");
 m = A.mapHome(home({ career: { status: "employed", title: "Editör", employer: "Kurum", shift: "gece", tier: 2, tier_names: tn, xp: 90 } }), ctx);
 if (m.career.status !== "employed" || m.career.title !== "Uzman" || m.career.next !== 180 || m.career.xp !== 90) throw new Error(JSON.stringify(m.career));
+if (m.career.roleTitle !== "Editör") throw new Error("iş adı " + m.career.roleTitle);
+m = A.mapHome(home({
+  career: { status: "employed", title: "Editör", employer: "Kurum", shift: "gece", tier: 2, tier_names: tn, xp: 90 },
+  last_work: { day: "2026-12-07", hours: 6.5, perf_pct: 88, earned_net: 420, tier_title: "Uzman" },
+}), ctx);
+if (!m.career.lastWork || m.career.lastWork.hours !== 6.5 || m.career.lastWork.pay !== 420) throw new Error("son iş " + JSON.stringify(m.career.lastWork));
 if (A.mapHome(home({ career: { status: "pending", title: "", pending_reason: "llm" } }), ctx).career !== null) throw new Error("pending kariyer");
 
 /* thought id → TR sözlük */
@@ -713,6 +777,125 @@ console.log("ok");
         self.assertIn("MSG_QUIET", amap)
         self.assertIn("token=", amap)
         self.assertIn("401", amap)
+
+    def test_wait_intent_label(self) -> None:
+        out = self._run_node(API_NODE_PRELUDE + r"""
+const A = window.DESP_API;
+const ag = {
+  agent_id: "a", name: "Mira", alive: true, current_room: "Salon", money: 100, debt: 0,
+  invested: 0, rent_due_in_days: 5, rent_amount: 50, health: 80, mood: 70, depression: 0,
+  depression_stage: "none", vitality: 60, illness: 0, age: 34, life_stage: "yetişkin",
+  retired: false, life_satisfaction: 60, device_online: true,
+};
+const ctx = { todayIso: "2026-12-07", nowMin: 600, names: {} };
+const home = {
+  agent: ag, archetype: "night_owl", blurb: "x",
+  descriptors: ["çok gece kuşu"],
+  now_doing: { intent: "wait", ai: "none", atoms: [], room: "Salon", note: "Bugünün planı bekleniyor" },
+  needs: { hunger: 80, energy: 70, hygiene: 60, fun: 50, social: 40 },
+  traits: { sociability: 0.8 }, thoughts: [], orders: [], life_log: [], economy_log: [],
+};
+const m = A.mapHome(home, ctx);
+if (m.doing !== "Bugünün planı bekleniyor") throw new Error("wait " + m.doing);
+const canli = fs.readFileSync("lab/canli.js", "utf8");
+if (!canli.includes("Bugünün planı bekleniyor")) throw new Error("canli wait copy missing");
+if (canli.includes('S.doing === "Bugünün planı bekleniyor" ? "Henüz güncellenmedi"')) {
+  throw new Error("wait copy rewritten");
+}
+if (canli.includes("orders ? `<div class=\"card\"><div class=\"lab\">Siparişleri</div>")) {
+  throw new Error("boş sipariş kartı gizleniyor");
+}
+if (!canli.includes("Yolda sipariş yok")) throw new Error("boş sipariş metni yok");
+if (!canli.includes("Evde eşya yok")) throw new Error("boş eşya metni yok");
+if (canli.includes("Bir sonraki basamağa yüzde")) throw new Error("iş ilerlemesi hâlâ yüzde");
+if (!canli.includes("Deneyim")) throw new Error("deneyim sayısı yok");
+if (!canli.includes("lines.slice(0, isGez ? 3 : 3)")) throw new Error("gezinme adımları kapalı önizlemede tek satır");
+console.log("ok");
+""")
+        self.assertIn("ok", out)
+
+    def test_world_archive_skips_current_slots(self) -> None:
+        """Bugünün gazetesi ve bu haftanın olayı Son günler'de ikinci kez durmasın."""
+        out = self._run_node(API_NODE_PRELUDE + r"""
+const A = window.DESP_API;
+const world = {
+  weather: { label: "Kar · -1°C" },
+  weekly_event: {
+    tier: "weekly", day: "2026-12-21",
+    headline: "Simitçi krizinde şok: Tezgâhlar tamamen boş kaldı",
+    body: "Grev sürüyor.",
+  },
+  daily_bulletin: {
+    tier: "daily", day: "2026-12-25",
+    headline: "Kar altında simit kuyruğu: Fırınlar açılır açılmaz tükendi",
+    body: "Kuyruklar oluştu.",
+  },
+  news: [
+    { day: "2026-12-21", tier: "weekly", headline: "Simitçi krizinde şok: Tezgâhlar tamamen boş kaldı", body: "Grev sürüyor." },
+    { day: "2026-12-24", tier: "daily", headline: "Simit kokusu sokaklara döndü", body: "Fırınlar açıldı." },
+    { day: "2026-12-25", tier: "daily", headline: "Kar altında simit kuyruğu: Fırınlar açılır açılmaz tükendi", body: "Kuyruklar oluştu." },
+  ],
+};
+const m = A.mapWorld(world);
+const texts = (m.recentNews || []).map((n) => n.text || "");
+if (texts.some((t) => t.includes("Kar altında simit kuyruğu"))) throw new Error("bugünün gazetesi arşivde " + JSON.stringify(texts));
+if (texts.some((t) => t.includes("Simitçi krizinde şok"))) throw new Error("haftalık olay arşivde " + JSON.stringify(texts));
+if (!texts.some((t) => t.includes("Simit kokusu sokaklara döndü"))) throw new Error("dün haberi kayboldu " + JSON.stringify(texts));
+if (!m.dailyBulletin || m.dailyBulletin.headline.indexOf("Kar altında") < 0) throw new Error("gazete kartı yok");
+if (!m.weeklyEvent || m.weeklyEvent.headline.indexOf("Simitçi") < 0) throw new Error("haftalık kart yok");
+console.log("ok");
+""")
+        self.assertIn("ok", out)
+
+    def test_pet_care_journal_kind_is_bakim(self) -> None:
+        """Evcil bakımı günlükte Diğer değil Bakım görünür."""
+        out = self._run_node(API_NODE_PRELUDE + r"""
+const A = window.DESP_API;
+const ctx = { todayIso: "2026-12-14", nowMin: 960, names: {} };
+const home = {
+  agent: { agent_id: "a", name: "Ada", alive: true },
+  now_doing: { intent: "leisure", ai: "none", atoms: [], room: "Salon" },
+  needs: { hunger: 70, energy: 70, hygiene: 70, fun: 50, social: 40 },
+  life_log: [
+    { day: "2026-12-14", minute: 430, kind: "pet", text: "Mırnav ile ilgilendi", lines: ["Yem −25 ₺ · yavru"], ref: "pet_care:2026-12-14" },
+  ],
+  surf_packs: [],
+  memory_timeline: [],
+};
+const m = A.mapHome(home, ctx);
+const row = m.journal.find((j) => /Mırnav/.test(j.title));
+if (!row || row.kind !== "bakim") throw new Error("evcil tür " + JSON.stringify(row));
+console.log("ok");
+""")
+        self.assertIn("ok", out)
+
+    def test_diary_and_tidy_journal_kinds(self) -> None:
+        """Eski eğlence satırı bile günlük yazmayı düşünce, sehpa silmeyi bakım gösterir."""
+        out = self._run_node(API_NODE_PRELUDE + r"""
+const A = window.DESP_API;
+const ctx = { todayIso: "2026-12-07", nowMin: 960, names: {} };
+const home = {
+  agent: { agent_id: "a", name: "Ada", alive: true },
+  now_doing: { intent: "leisure", ai: "none", atoms: [], room: "Yatak" },
+  needs: { hunger: 70, energy: 70, hygiene: 70, fun: 50, social: 40 },
+  life_log: [
+    { day: "2026-12-07", minute: 1100, kind: "fun", text: "Günün hislerini ve düşüncelerini günlüğüne not ediyor", ref: "" },
+    { day: "2026-12-07", minute: 900, kind: "fun", text: "Ekrandan başını kaldırıp gözlerini dinlendiriyor ve sehpayı siliyor", ref: "" },
+    { day: "2026-12-07", minute: 800, kind: "fun", text: "Kulaklığını takıp müzik dinliyor", ref: "" },
+  ],
+  surf_packs: [],
+  memory_timeline: [],
+};
+const m = A.mapHome(home, ctx);
+const diary = m.journal.find((j) => /günlüğüne/.test(j.title));
+const tidy = m.journal.find((j) => /sehpayı/.test(j.title));
+const music = m.journal.find((j) => /müzik/.test(j.title));
+if (!diary || diary.kind !== "dusunce") throw new Error("günlük " + JSON.stringify(diary));
+if (!tidy || tidy.kind !== "bakim") throw new Error("sehpa " + JSON.stringify(tidy));
+if (!music || music.kind !== "eglence") throw new Error("müzik " + JSON.stringify(music));
+console.log("ok");
+""")
+        self.assertIn("ok", out)
 
 
 RAY_NODE_PRELUDE = r"""

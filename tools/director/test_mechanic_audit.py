@@ -96,6 +96,7 @@ class _Harness:
         ag = self.w.get_agent(aid, "Denetim", "socialite")
         ag["money"] = money
         ag["career"] = slr.harness_career_for(aid, self.t, "AUDIT")
+        ag["last_sim_day"] = "2026-12-10"
         self.prev: dict | None = None
 
     def close(self) -> None:
@@ -109,8 +110,15 @@ class _Harness:
         w.step_day(aid, day_s, traits=t, agenda=self.prev, social_contacts_today=2,
                    catalog=CATALOG, bonds={}, skip_sleep=True)
         w.apply_sleep_for_day(aid, day_s, agenda, catalog=CATALOG, chronotype=float(t["chronotype"]))
-        w.apply_deferred_impulse_spend(aid, day_s, traits=t, rng_seed=f"{day_s}|{aid}|impulse")
-        income = w.apply_work_income(aid, agenda, traits=t, day=day_s)
+        income = 0
+        for m in range(0, 1440, 10):
+            lived = w.apply_due_lived_actions(aid, day_s, m, agenda=agenda, traits=t, catalog=CATALOG)
+            if lived.get("income"):
+                income = int(lived["income"])
+        lived_end = w.apply_due_lived_actions(aid, day_s, 1439, agenda=agenda, traits=t, catalog=CATALOG)
+        if lived_end.get("income"):
+            income = int(lived_end["income"])
+        w.take_rich_events(aid)
         # BlockExecutor parity: meal bloklarında stok/sipariş (meal_fed_day / stock)
         for b in (agenda or {}).get("blocks") or []:
             if agm.activity_of(b, CATALOG) != "meal":
@@ -120,10 +128,18 @@ class _Harness:
                 s = int(b.get("start_min") or 0)
             except (TypeError, ValueError):
                 s = 0
-            slot = (
-                "kahvalti" if intent == "kahvalti" or s < 660
-                else ("oglen_yemegi" if intent == "oglen_yemegi" or s < 960 else "aksam_yemegi")
-            )
+            if intent in ("kahvalti",):
+                slot = "kahvalti"
+            elif intent in ("oglen_yemegi", "oglen"):
+                slot = "oglen_yemegi"
+            elif intent in ("aksam_yemegi", "aksam"):
+                slot = "aksam_yemegi"
+            elif s < 660:
+                slot = "kahvalti"
+            elif s < 960:
+                slot = "oglen_yemegi"
+            else:
+                slot = "aksam_yemegi"
             ag = w.get_agent(aid)
             ag["_meal_order_minute"] = s
             w.consume_or_order_meal(aid, day_s, slot, traits=t)
@@ -185,11 +201,22 @@ class FoodMechanicTests(_MechanicCase):
         self.assertEqual(int(h.w.get_agent(h.aid)["money"]), before - 2 * unit)
 
     def test_named_meals_restore_hunger_when_fed(self) -> None:
-        """kahvalti/aksam: BlockExecutor consume → meal_fed/stock → needs hunger toparlanır.
-        order_delivery yalnız (stoksuz) doyurmaz; harness consume parity ile fed olur."""
-        h = self.make(traits={"orderliness": 0.7}, money=20000)  # bulk → order_stock (1 yedi)
-        h.day(_meal_agenda(60, ("kahvalti", "aksam_yemegi")), DAY0)
-        self.assertGreaterEqual(h.w.get_agent(h.aid)["needs"]["hunger"], 50)
+        """Öğün: kurye kapıya gelince yenir; aynı gün açlık toparlanır."""
+        h = self.make(traits={"orderliness": 0.7}, money=20000)
+        agenda = _meal_agenda(60, ("oglen_yemegi", "aksam_yemegi"))
+        h.day(agenda, DAY0)
+        before = None
+        after = None
+        for m in range(0, 1440, 10):
+            h.w.apply_due_lived_actions(h.aid, DAY0, m, agenda=agenda, traits=h.t, catalog=CATALOG)
+            h.w.integrate_needs(h.aid, DAY0, max(0, m - 10), m, agenda, traits=h.t, catalog=CATALOG)
+            if m == 580:
+                before = int(h.w.get_agent(h.aid)["needs"]["hunger"])
+            if m == 600:
+                after = int(h.w.get_agent(h.aid)["needs"]["hunger"])
+        self.assertEqual(h.w.get_agent(h.aid).get("meal_fed_day"), DAY0)
+        self.assertIsNotNone(before)
+        self.assertGreater(after, before)
 
     def test_broke_character_cannot_eat_without_money_or_stock(self) -> None:
         """Kontrol: parası ve yemek stoğu olmayan ajan öğün bloğunda doyamaz; açlığı düşer."""
@@ -366,9 +393,15 @@ class ReflectionTests(_MechanicCase):
         aid = "audit-1"
         w.get_agent(aid, "Denetim", "socialite")
         sch = SimpleNamespace(
-            agendas={}, by_id={aid: {"agent_id": aid}}, world=w, social=soc,
+            agendas={}, by_id={aid: {"agent_id": aid, "life_started": True}}, world=w, social=soc,
             catalog=CATALOG, out_root=Path(tmp.name) / "out",
+            _plan_arrived_min={},
         )
+        sch._agenda_for = lambda agent_id: sch.agendas.get(agent_id)
+        sch._effective_agendas = lambda: {
+            a: sch.agendas[a] for a in sch.agendas if w.get_agent(a).get("alive")
+        }
+        sch.living_cast = lambda: [sch.by_id[aid]]
         fired = None
         for i in range(6):
             day = f"2026-12-{11 + i:02d}"
@@ -384,7 +417,7 @@ class ReflectionTests(_MechanicCase):
 
 class InventoryJournalStampTests(_MechanicCase):
     def test_order_arrival_and_use_not_midnight_gun_basi(self) -> None:
-        """Kargo/kullanım step_day'de işlenir ama episode ~08:00 — gece yarısı 'Gün başı' olmaz."""
+        """Kargo varış dakikasında, kullanım uyanık sabahta; gece yarısı damgası yok."""
         h = self.make(money=20000)
         ag = h.w.get_agent(h.aid)
         ag["orders"] = [{
@@ -393,13 +426,23 @@ class InventoryJournalStampTests(_MechanicCase):
         }]
         ag["orders"].append({
             "id": "o2", "item": "Kitap", "shop": "Dükkân", "price": 400,
-            "status": "yolda", "day": DAY0,
+            "status": "yolda", "day": DAY0, "ordered_min": 600, "eta_min": 45,
         })
-        wres = h.w.step_day(h.aid, DAY1, traits=h.t, agenda=None, skip_sleep=True)
-        rich = [e for e in (wres.get("rich_events") or []) if e.get("kind") == "order"]
+        lived_ag = {"blocks": [{"start_min": 480, "dur_min": 60, "intent": "dinlen", "atoms": ["dinlen"]}]}
+        h.w.step_day(h.aid, DAY1, traits=h.t, agenda=lived_ag, skip_sleep=True)
+        h.w.apply_due_lived_actions(h.aid, DAY1, 5, agenda=lived_ag, traits=h.t)
+        rich_night = h.w.take_rich_events(h.aid)
+        self.assertFalse(any(e.get("kind") == "order" and int(e.get("minute") or 0) == 0 for e in rich_night))
+        h.w.apply_due_lived_actions(h.aid, DAY1, 1439, agenda=lived_ag, traits=h.t)
+        rich = [e for e in h.w.take_rich_events(h.aid) if e.get("kind") == "order"]
         self.assertTrue(rich)
-        for e in rich:
-            self.assertEqual(int(e.get("minute") or 0), 480, msg=e)
+        used = [e for e in rich if str(e.get("ref") or "").startswith("used:")]
+        self.assertTrue(used)
+        for e in used:
+            self.assertGreater(int(e.get("minute") or 0), 0, msg=e)
+        arrived = [e for e in rich if str(e.get("ref") or "").startswith("at_door:")]
+        # Önceki gün 10:45 varışı kaçtıysa yakalama bugünün başında değil, kendi ETA kuralında
+        self.assertTrue(arrived or ag["orders"][1]["status"] == "kapida")
 
 
 if __name__ == "__main__":

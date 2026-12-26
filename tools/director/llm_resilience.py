@@ -81,6 +81,8 @@ def classify_http(code: int, body: str = "", headers: dict | None = None) -> Kin
         return "auth"
     if code == 400:
         return "bad_request"
+    if code == 402:
+        return "daily_quota"
     if code == 408:
         return "timeout"
     if code == 429:

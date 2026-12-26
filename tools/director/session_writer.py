@@ -16,8 +16,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import content_tone as ct  # noqa: E402
 import personality as pers  # noqa: E402
+import pet_model as petm  # noqa: E402
 import run_director as rd  # noqa: E402
 import validate_session as vs  # noqa: E402
+import world_sim as wsim  # noqa: E402
 
 MAX_SESSIONS_PER_DAY = 5
 MAX_ATTEMPTS = 2
@@ -32,6 +34,8 @@ Kurallar (ihlal = reddedilir):
 - Fiziki buluşma, mekan, randevu, "kahveye gel", "yarın buluşalım" YASAK. Agent'lar sadece internet üzerinden konuşur.
 - Karakterin arketipini, özelliklerini ve dünkü hafızasını (digest) yansıtsın. Her agent farklı yazar.
 - Türkçe yaz. Kısa, gündelik, doğal.
+- Eşya kargosu yalnız state.orders içindeki gerçek eşya siparişi için yazılır. Yoksa kargo uydurma.
+- Evcil türü state.pet içinde yazar. Balığı kedi yapma. Balık veya tavşan için mama deme; yem de.
 - Yalnızca JSON döndür.
 
 Surf için: {"hud_line": "<=40 karakter özet", "surf_lines": ["<=80 karakter", ... 3-6 adet]}
@@ -85,7 +89,8 @@ def build_prompt(
             "money": world_state.get("money", 12000),
             "debt": world_state.get("debt", 0),
             "savings_goal": (world_state.get("savings_goal") or {}).get("item"),
-            "pet": (world_state.get("pet") or {}).get("name"),
+            "pet": petm.prompt_label(world_state.get("pet")),
+            "orders": wsim.WorldState.orders_for_prompt(world_state, day),
         }
         # L6: surf/chat dünya haberi ve kesinti bağlamı
         world = world_state.get("world") if isinstance(world_state.get("world"), dict) else None
@@ -156,6 +161,16 @@ def generate(
                 raw = rd.parse_json_object(rd.llm_complete(client, SESSION_SYSTEM, user, "session"))
                 pack = normalize(raw, kind, character, day, block, peer)
                 errs = vs.validate(pack)
+                if world_state is not None and not errs:
+                    blob = " ".join(
+                        [str(pack.get("hud_line") or "")]
+                        + [str(x) for x in (pack.get("surf_lines") or [])]
+                        + [str(t.get("text") or "") for t in (pack.get("chat_turns") or []) if isinstance(t, dict)]
+                    )
+                    if wsim.WorldState.claims_item_parcel(blob) and not wsim.WorldState.has_item_order(world_state):
+                        errs = ["invented_order"]
+                    elif petm.talk_invents_pet(blob, world_state.get("pet")):
+                        errs = ["invented_pet"]
             except Exception as exc:  # ağ / json / şema → fallback
                 errs = [f"exc:{type(exc).__name__}:{exc}"]
             if not errs:

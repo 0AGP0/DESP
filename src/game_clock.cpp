@@ -1,11 +1,14 @@
 #include "game_clock.h"
 
+#include "agenda.h"
+
 namespace {
 
 uint32_t s_lastMs = 0;
 uint32_t s_gameMs = 0;  // gece yarısından itibaren oyun ms
 uint16_t s_lastLoggedHour = 255;
 uint8_t s_timeScale = 1;
+uint16_t s_lastMin = 0;
 
 constexpr uint32_t kDayMs = 24UL * 60UL * 60UL * 1000UL;
 
@@ -17,6 +20,7 @@ void gameClockBegin() {
   s_lastMs = millis();
   s_lastLoggedHour = 255;
   s_timeScale = 1;
+  s_lastMin = gameClockMinutes();
   char buf[8];
   gameClockFormat(buf, sizeof(buf));
   Serial.printf("DESP CLOCK boot %s scale=%ux\n", buf, (unsigned)s_timeScale);
@@ -27,6 +31,7 @@ void gameClockSetMinutes(uint16_t minutes) {
   s_gameMs = (uint32_t)minutes * 60UL * 1000UL;
   s_lastMs = millis();
   s_lastLoggedHour = 255;
+  s_lastMin = minutes;
 }
 
 void gameClockSetTimeScale(uint8_t scale) {
@@ -44,6 +49,12 @@ void gameClockUpdate() {
   s_lastMs = now;
   s_gameMs += dt * (uint32_t)s_timeScale;
   if (s_gameMs >= kDayMs) s_gameMs %= kDayMs;
+
+  const uint16_t minNow = gameClockMinutes();
+  if (minNow < s_lastMin && agendaHasPlan()) {
+    agendaClearFromHub();
+  }
+  s_lastMin = minNow;
 
   const uint8_t h = gameClockHour();
   if (h != s_lastLoggedHour) {

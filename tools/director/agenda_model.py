@@ -25,6 +25,9 @@ def is_work_intent(intent: str | None) -> bool:
     return s in WORK_INTENTS or s.startswith("work")
 
 MEAL_ATOMS = frozenset({"ye_masa", "atistir"})
+MEAL_INTENTS = frozenset({
+    "meal", "kahvalti", "oglen", "oglen_yemegi", "aksam", "aksam_yemegi", "yemek",
+})
 BATH_ATOMS = frozenset({
     "tuvalet", "yika", "dus", "dis_fircala", "cilt_bakim", "tirnak_kes", "lavabo_temizle",
 })
@@ -70,6 +73,21 @@ _INTENT_ACTIVITY: dict[str, str] = {
 }
 
 
+def is_meal_block(block: dict | None) -> bool:
+    """Öğün SSOT (catalog yok): intent veya ye_masa/atistir atomu.
+
+    needs / meal_soon / session aynı kümeyi kullanır; catalog Eat tod'u
+    yalnızca activity_of zenginleştirmesinde kalır.
+    """
+    if not isinstance(block, dict):
+        return False
+    intent = str(block.get("intent") or "").strip().lower()
+    if intent in MEAL_INTENTS:
+        return True
+    atoms = block.get("atoms") if isinstance(block.get("atoms"), list) else []
+    return bool(MEAL_ATOMS & {str(a) for a in atoms if a})
+
+
 def block_id_for(day: str, agent_id: str, start_min: int) -> str:
     return f"{day}:{agent_id}:{int(start_min)}"
 
@@ -86,9 +104,7 @@ def infer_activity(block: dict, catalog: dict[str, dict] | None = None) -> str:
         return "sleep"
     if NAP_ATOMS & atom_set or intent in ("nap", "kestir"):
         return "nap"
-    if MEAL_ATOMS & atom_set or intent in (
-        "meal", "kahvalti", "oglen", "oglen_yemegi", "aksam", "aksam_yemegi", "yemek",
-    ):
+    if is_meal_block({"intent": intent, "atoms": atoms}):
         return "meal"
     if (atom_set and atom_set.issubset(BATH_ATOMS)) or intent in ("bath", "banyo", "bakim", "hygiene"):
         return "bath"

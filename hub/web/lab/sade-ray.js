@@ -786,8 +786,8 @@
           const preview = f.comment_preview || [];
           const likesLabel =
             f.likes_label ||
-            (window.DESP_API && typeof DESP_API.formatLikesLabel === "function"
-              ? DESP_API.formatLikesLabel(f.liked_by, f.likes)
+            (window.DESP_API && typeof window.DESP_API.formatLikesLabel === "function"
+              ? window.DESP_API.formatLikesLabel(f.liked_by, f.likes)
               : f.likes
                 ? `${f.likes} kişi beğendi`
                 : "");
@@ -946,6 +946,8 @@
     function orderStatus(st) {
       const map = {
         yolda: ["yolda", "Yolda"],
+        kapida: ["kapida", "Kapıda"],
+        "kapıda bekliyor": ["kapida", "Kapıda"],
         siparis: ["siparis", "Sipariş"],
         sipariş: ["siparis", "Sipariş"],
         teslim: ["teslim", "Teslim"],
@@ -1100,7 +1102,7 @@
           `<button type="button" class="eco-filter ${ecoFilter === id ? "on" : ""}" data-ecofilter="${id}">${esc(lab)}</button>`
       ).join("");
       const orders = (S.orders || [])
-        .filter((o) => !o.status || o.status === "yolda" || o.status === "siparis" || o.status === "sipariş")
+        .filter((o) => !o.status || o.status === "yolda" || o.status === "siparis" || o.status === "sipariş" || o.status === "kapida" || o.status === "kapıda bekliyor")
         .map((o) => {
           const [stKey, stLab] = orderStatus(o.status);
           const place = o.place && o.place !== "—" ? ` · ${o.place}` : "";

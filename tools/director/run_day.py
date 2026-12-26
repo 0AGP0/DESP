@@ -117,7 +117,8 @@ def surf_agent(entry: dict, wire: dict, day: str, digest: str, catalog: dict, cl
         (agent_dir / name).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         out.append({"file": name, "kind": "surf", "source": smeta["source"], "attempts": smeta["attempts"],
                     "reason": smeta.get("reason"), "errors": smeta["errors"],
-                    "hud_line": pack.get("hud_line", "") if pack else ""})
+                    "hud_line": pack.get("hud_line", "") if pack else "",
+                    "start_min": int(block.get("start_min") or 0)})
     return out
 
 
@@ -190,6 +191,7 @@ def main() -> int:
                 elif rev.get("decision") == "kal":
                     social.add_episode(aid, args.day, 0, "career", "", ref="career_stay")
         social.add_world_events(aid, args.day, wres.get("events"))
+        social.add_rich_events(aid, args.day, wres.get("rich_events"))
         if wres.get("died"):
             world.notify_death_to_peers(aid, args.day, social)
         if wres.get("crisis_eligible"):
@@ -260,39 +262,24 @@ def main() -> int:
         if p.exists():
             agendas[aid] = json.loads(p.read_text(encoding="utf-8"))
             social.record_agenda_history(aid, args.day, agendas[aid])
-            world.apply_work_income(aid, agendas[aid], traits=e.get("traits"), day=args.day)
-            for cev in world.consume_career_events(aid):
-                kind = cev.get("kind")
-                if kind == "promotion":
-                    social.add_wall_post(aid, args.day, "career_promotion", str(cev.get("title") or ""))
-                    social.add_episode(aid, args.day, 0, "career", str(cev.get("title") or ""), ref="career_promotion")
-                elif kind == "fired":
-                    social.add_episode(aid, args.day, 0, "career", "", ref="career_fired")
-                elif kind == "hired":
-                    social.add_wall_post(aid, args.day, "career_hired", str(cev.get("title") or ""))
-                    social.add_episode(aid, args.day, 0, "career", str(cev.get("title") or ""), ref="career_hired")
-            # Uyku muhasebesi + ertelenmiş kumar/lüks (hub live_scheduler ile aynı sıra)
+            # Uyku muhasebesi gece; kumar/lüks/iş ücreti yaşanan yürüyüşte
             sleep_ev = world.apply_sleep_for_day(
                 aid, args.day, agendas[aid], catalog=catalog,
                 chronotype=float((e.get("traits") or {}).get("chronotype", 0.5)),
             )
             social.add_world_events(aid, args.day, sleep_ev)
-            impulse = world.apply_deferred_impulse_spend(
-                aid, args.day, traits=e.get("traits"), rng_seed=f"{args.day}|{aid}|impulse",
-            )
-            if impulse.get("events"):
-                social.add_world_events(aid, args.day, impulse["events"])
+            social.add_rich_events(aid, args.day, world.take_rich_events(aid))
             ag_now = world.get_agent(aid)
             if ag_now.get("savings_goal") is None and client is not None and ws.should_try_shop(
                 aid, args.day, float(pers.life_axes(e.get("traits")).get("spending_drive", 0.5))
             ):
-                ord_res = world.generate_ai_order(aid, args.day, e, social.get_digest(aid, e.get("digest", "")), client, budget)
-                if ord_res.get("status") == "ordered":
-                    social.add_episode(aid, args.day, 0, "order", str(ord_res["order"]["item"]), ref="order_placed")
-                    social.add_wall_post(aid, args.day, "order", str(ord_res["order"]["item"]))
-                elif ord_res.get("status") == "goal_set":
+                ord_res = world.generate_ai_order(
+                    aid, args.day, e, social.get_digest(aid, e.get("digest", "")), client, budget, defer=True,
+                )
+                if ord_res.get("status") == "goal_set":
                     g = ord_res["savings_goal"]
-                    social.add_episode(aid, args.day, 0, "goal", str(g["item"]), ref=f"savings_goal_set:{int(g['target_price'])}")
+                    wake = world.lived_wake_minute(ag_now, args.day, agendas[aid], e.get("traits"))
+                    social.add_episode(aid, args.day, wake, "goal", str(g["item"]), ref=f"savings_goal_set:{int(g['target_price'])}")
     world.save()
 
     # B) Surf (paralel, dünya/ruh hali bağlı)
@@ -312,7 +299,9 @@ def main() -> int:
             for s in s_list:
                 if s.get("hud_line"):
                     world.apply_surf_feedback(aid, args.day, s["hud_line"])
-                    social.add_episode(aid, args.day, 0, "surf", s["hud_line"])
+                    social.add_episode(
+                        aid, args.day, int(s.get("start_min") or 0), "surf", s["hud_line"],
+                    )
     world.save()
 
     # B2) K10 Pending kurtarma turu (geçici 503/429 yüzünden bekleyen Director/Surf varsa)
@@ -332,20 +321,55 @@ def main() -> int:
                 ap = day_dir / aid / "agenda.json"
                 if aid not in agendas and ap.exists():
                     agendas[aid] = json.loads(ap.read_text(encoding="utf-8"))
-                    world.apply_work_income(aid, agendas[aid], traits=e.get("traits"), day=args.day)
                     results[aid]["director"]["source"] = "llm"
                 adir = day_dir / aid
                 if adir.exists():
                     rebuilt = []
                     for sp in sorted(adir.glob("session_*.json")):
                         if sp.name.endswith(".pending.json"):
-                            rebuilt.append({"file": sp.name, "kind": "surf", "source": "pending", "hud_line": ""})
+                            rebuilt.append({"file": sp.name, "kind": "surf", "source": "pending", "hud_line": "",
+                                            "start_min": int(sp.name[8:12]) if sp.name[8:12].isdigit() else 0})
                         else:
                             pk = json.loads(sp.read_text(encoding="utf-8"))
-                            rebuilt.append({"file": sp.name, "kind": "surf", "source": "llm", "hud_line": pk.get("hud_line", "")})
+                            rebuilt.append({"file": sp.name, "kind": "surf", "source": "llm", "hud_line": pk.get("hud_line", ""),
+                                            "start_min": int(sp.name[8:12]) if sp.name[8:12].isdigit() else 0})
                     if rebuilt:
                         results[aid]["sessions"] = rebuilt
         world.save()
+
+    # Yaşanan gün yürüyüşü: hub tick ile aynı kapı
+    for e in alive_cast:
+        aid = e["agent_id"]
+        wire = agendas.get(aid)
+        for minute in range(0, 1440):
+            world.apply_due_lived_actions(
+                aid, args.day, minute, agenda=wire,
+                traits=e.get("traits"), catalog=catalog,
+            )
+            social.add_rich_events(aid, args.day, world.take_rich_events(aid))
+        entry = e
+        for cev in world.consume_career_events(aid):
+            kind = cev.get("kind")
+            stamp = world.lived_due_minutes(
+                world.get_agent(aid), args.day, wire, entry.get("traits"), catalog,
+            ).get("income", 0)
+            if kind == "promotion":
+                social.add_wall_post(aid, args.day, "career_promotion", str(cev.get("title") or ""))
+                social.add_episode(aid, args.day, int(stamp), "career", str(cev.get("title") or ""), ref="career_promotion")
+            elif kind == "fired":
+                social.add_episode(aid, args.day, int(stamp), "career", "", ref="career_fired")
+            elif kind == "hired":
+                social.add_wall_post(aid, args.day, "career_hired", str(cev.get("title") or ""))
+                social.add_episode(aid, args.day, int(stamp), "career", str(cev.get("title") or ""), ref="career_hired")
+        shop_orders = [
+            o for o in (world.get_agent(aid).get("orders") or [])
+            if o.get("day") == args.day and o.get("kind") != "food"
+        ]
+        if shop_orders:
+            social.add_wall_post(aid, args.day, "order", str(shop_orders[-1].get("item") or ""))
+    world.save()
+    social.save()
+
     sessions_dir = day_dir / "sessions"
     engine = msg.SessionEngine(
         day=args.day,

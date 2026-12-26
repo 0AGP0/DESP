@@ -157,7 +157,7 @@ Her modül aynı şablonda. **“Sonra bakarız” yok.**
 | **İş** | Ajandayı yakmadan fizyoloji/event enjekte et |
 | **Kanıt** | GOAP/utility interrupt; gerçek insan planı tuvaleti yazmaz; Sims motif hard curves |
 | **Sinyaller** | `bladder_hard`, `hunger_hard` (öğün uzaksa), `door_event`, (ileride) `vitality_crisis` |
-| **Politika** | Bath: `go→toilet→wash→leave` kilitli. Eat: meal bloğu / yakındaki öğün varsa **ertele**. Door: Hol+Take. |
+| **Politika** | Bath: `go→toilet→wash→leave` kilitli. Eat: yakın/süren **ve doyurulabilir** öğün (`need_policy.MEAL_SOON_MIN` + stok/kredi/kapı/para) varsa **ertele**. Veto eşikleri `need_policy` (hunger ≤22, bladder ≤25). Door: Hol+Take. |
 | **Sahip** | Hub `body_events` → cihaz `agendaRequestBath/EatFromHub` / kapı ArriveNow |
 | **Kırılma** | Hub yokken yeni interrupt üretilmez (K12); yalnız son plan oynar |
 | **Kabul** | Bath leave asla `wash=0` ile bitmez; meal defer hub’da |
@@ -173,7 +173,7 @@ Her modül aynı şablonda. **“Sonra bakarız” yok.**
 | **Kanıt** | Generative Agents daily plan; maliyet → 1 call/day; CitySim mandatory→meal→leisure |
 | **Girdi** | character + memory_digest (≤800 token) + catalog ids + world snapshot + seed(`agent_id|date`) |
 | **Çıktı** | `DespDayAgenda` JSON |
-| **Pipeline** | Prompt → LLM → **Validator** (katalog id, öğün≥2, uyku bloğu, her blok tek odada (§10.1), süre toplamı 480–1080 dk (§10.2) → imzala → cihaza push. Yeniden deneme 1 kez; hâlâ hata → `pending` (K10, sahte plan yazılmaz) |
+| **Pipeline** | Prompt → LLM → **Validator** (katalog id, öğün≥2, uyku bloğu, kişilik yatış/uyanış penceresi, her blok tek odada (§10.1), süre toplamı 480–1080 dk (§10.2) → klon kapısı (birebir 3 gün + Jaccard ≥ 0.85) → imzala → cihaza push. Yeniden deneme 1 kez; hâlâ hata → `pending` (K10, sahte plan yazılmaz) |
 | **Sahip** | Hub job `director.run_daily`; cihaz sadece alır |
 | **Kırılma** | Validator fail → retry 1; yine fail → `pending`; kuyruk daha sonra yeniden dener (K10) |
 | **Kabul** | Aynı karakter iki günde farklı plan (seed+bellek); iki karakter aynı günde farklı dağılım |
@@ -377,9 +377,12 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 |------|-------|
 | Oyun saati | Final ölçek 1× (gerçek saat); DEV hız `gameClockSetTimeScale` |
 | Gün | 0–1439 dk; ajanda blokları bu aralıkta |
-| İhtiyaç | Hub SSOT (`world_sim`); cihaz skor tutmaz |
-| Kesici | Hub `bladder_hard` / `hunger_hard` → sync `body_events`. Uykuda mesane: kişi×sağlık zar → gece tuvalet (OLED bath) / nadir kaza (hijyen−) / tut (sabah uyanık relief) |
-| Öğün / erteleme | Hub politikası; cihaz yalnız inject oynatır |
+| İhtiyaç | Hub SSOT (`world_sim` dakika `integrate_needs` + lived credit); cihaz skor tutmaz. Politika: `need_policy.py` — **watch** (UI 35/50), **harm** (gün faturası; dilimde lineer geçen dakika), **veto** (yalnız hunger/bladder kesici). **DM credit:** her gönderilen mesaj `apply_dm_need_credit` ile gönderen+alıcı `needs.social` (+hafif fun) doldurur; ton tablosu + günlük tavan `DM_SOCIAL_DAY_CAP`. **İmleç:** `scheduler_state.needs_integ_*` monoton — sticky `current_minute` / restart aynı dilimi ikinci kez entegre etmez. **Tick sırası:** kapı → blok mutasyonu (öğün `consume`/fed) → `integrate_needs` → kesici → tek `world.save` (öğün fed restart’ta kaybolmasın) |
+| Saatler | Dakika: gövde + veto. Gün: `neglect_hours` harm bandında birikir; `step_day` gece yarısı anlık needs ile hastalık yazmaz. Plan: Director `need_day` yavaş özet (dün min, harm saat, veto sayısı); ham `needs` yok; 1 LLM/gün |
+| Enerji | Çubuğu yalnız `integrate_needs` yazar. `_step_sleep` borç/`sleep_tier` günceller; `needs.energy` yazmaz. Enerji harm saatleri izlenir; hastalık birincil `sleep_tier` (enerji veto yok) |
+| Kesici | Hub `bladder_hard` / `hunger_hard` → sync `body_events` (relief uygulandığında da sinyal). Uykuda mesane: kişi×sağlık zar → gece tuvalet (OLED bath) / nadir kaza (hijyen−) / tut (sabah uyanık relief). Mesane hastalık sayacına girmez |
+| Öğün / erteleme | Yakın **ve doyurulabilir** öğün varsa `hunger_hard` ertelenir; integrate stok peek etmez — doyurma tek yazar executor/`consume_or_order_meal`/hard relief (`meal_fed_credit` / `meal_session_fed`). Cihaz yalnız inject oynatır |
+| Uyku penceresi | Mutlak 18:00–23:59 yetmez. Yatış `sleep_pref_min` ± 90; ilk blok `wake_pref_min` ± 90. Tercih: chronotype + yaş + vardiya (`sleep_model.rhythm_prefs`) |
 
 ### 10.3 Sosyal (K4, K8)
 
@@ -396,7 +399,8 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 | Başarısız oturum (K10) | LLM çağrısı 2 denemede de düşerse oturum boş geçer: mesaj yazılmaz, gelen kutusu okunmamış kalır ve bir sonraki oturumda yine görülür. Ayrı kuyruk gerekmez. Sahte içerik üretilmez |
 | Kalıcılık | `state/threads/<a>__<b>.json`: mesajlar (`id, day, minute, author, to, channel, text, read`). Gelen kutusu = `to == me && !read`. Tüm geçmiş sonraki günlere taşınır (K7) |
 | Maliyet bütçesi | Günlük LLM isteği ≤ 400 (ücretsiz RPD 500'ün altında, §11.5). Bütçe dolunca oturumlar atlanır (K10). 7 agent için beklenen ~110–120 istek/gün (+ feed ≤14) |
-| DM başlatma | Yeni konuşmayı **host** tetikler: sosyal ihtiyaç, yalnızlık süresi, bond ve günlük sınır (≤2 yeni konuşma/agent/gün). LLM kime yazacağını ve ne yazacağını seçer; hedef yalnız aday listesinden (tüm diğer Desp'ler) |
+| DM başlatma | Yeni konuşmayı **host** tetikler: `needs.social` bandı (düşükse başlatma artar), kişilik sosyalliği, yalnızlık, bond, depresyon/uyku keseri ve günlük sınır (≤2 yeni konuşma/agent/gün). LLM kime yazacağını ve ne yazacağını seçer; hedef yalnız aday listesinden (tüm diğer Desp'ler) |
+| DM → ihtiyaç | Mesaj yazılınca (new/reply) aynı tick: gönderen + alıcı `needs.social` credit (`need_policy.DM_SOCIAL_BY_TONE`); warm/neutral thought `social_good`. Ajanda `tel_chat` rate ayrı (ortam); çift şişirme günlük tavanla sınırlı. Hurt/cold hâlâ mood cezası yazar |
 | Grup | Yok. v1 kapsamı dışı (ürün kilidi: yalnız 1:1 DM, tek global grup yok) |
 
 ### 10.4 Ekonomi, dünya, sipariş (M9 — 1 Ara 2026 onaylı Kasım ölçeği)
@@ -429,7 +433,9 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 | Alan | Karar |
 |------|-------|
 | Ham episode | 30 oyun günü saklanır; sonra yalnız digest/reflection |
-| Digest | ≤ 500 karakter / gün; Director’a ≤ 800 token |
+| Günlük yazımı | Yaşam olayı anında `_push_rich` kuyruğuna yazılır. Hub/run_day kuyruğu episode’a boşaltır (`take_rich_events`). Ekonomi defteri para içindir; günlük ondan türetilmez. Restart yalnız bekleyen kuyruğu yazar. |
+| Yaşanan saat | Episode `(gün, dakika)` = mutasyon dakikası. Para, dünya durumu ve günlük aynı dakikada değişir. K11 yalnız gelecek dakikayı gizler. Uyuyan karakter gündüz eylemi yapmaz. Gece yarısı `step_day` yalnız takvim muhasebesi + niyet kuyruğu yapar (özet, yaş, kira vadesi, hastalık günü, uyku borcu, piyasa). Evcil, lüks, kumar, sipariş, kira ödemesi, ilaç, dışarı harcama, iş ücreti `apply_due_lived_actions` ile uyanık dakikada işlenir. Kargo dünya olayıdır: varış dakikasında `kapida`; kapıdan alma uyanık/ack anıdır. Kaçan eylemler kendi vade dakikasında yakalanır. 17 Aralık canlı geçmişi yeniden yazılmaz. |
+| Digest | ≤ 500 karakter / gün; Director’a ≤ 800 token. Canlı Durum panelinde (masaüstü sağ / mobil Durum) “Gün özeti” kartı; Günlük akış satırı değil. |
 | Bond notu | Kişi başına ≤ 3 cümle |
 | Retrieval | Son 5 episode + ilgili 3 bond notu (peer/chat bağlamı) |
 | Cihaz | Yalnız son gün özeti + mood byte (NVS) |
@@ -455,7 +461,7 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 
 ### 10.8 Web uygulaması (tek takip yüzeyi, K2)
 
-**Durum:** Canlı panel `hub/web/app.html` (API → `api-map.js` → sade-ray). **Onaylı yön / lab:** `hub/web/lab/sade-ray.html` — ikon ray (Menü yok); Ana = bakış HUD (şimdi + kimlik şeridi + ihtiyaç); Kariyer = kimlik (GARP + `fit_reason`) + meslek; Profil = yumruk/çipler (arketip hero değil); Günlük = özet+uyku+gezinme+anlar; **DESP** = akış+yazışma; liste/slider yok; ajanda UI’da yok; Türkçe; koyu krom.
+**Durum:** Canlı panel `hub/web/app.html` (API → `api-map.js` → `lab/canli.js`). **Onaylı yön / lab:** `hub/web/lab/sade-ray.html` — ikon ray (Menü yok); Ana = bakış HUD (şimdi + kimlik şeridi + ihtiyaç); Kariyer = kimlik (GARP + `fit_reason`) + meslek; Profil = yumruk/çipler (arketip hero değil); Günlük = özet+uyku+gezinme+anlar; **DESP** = akış+yazışma; liste/slider yok; ajanda UI’da yok; Türkçe; koyu krom.
 
 **Kişisel vs ortak:** Hayat (durum, günlük, anı, ekonomi, kariyer, hedef, evcil, sipariş…) ve yazışmalar bağlı Desp’e özeldir. Paylaşımlar ve Dünya ortaktır. Cast geneli sayaçlar kişisel chrome’da yok.
 
@@ -640,7 +646,7 @@ K9: kullanıcı yalnız izler. Tek istisna kurulumdaki isim formudur (§10.7).
 
 **Durum: L1 tamamlandı (çevrimdışı + canlı hub).** Kod: `tools/director/sleep_model.py`, `world_sim._step_sleep`, `messaging` gece dilimi, `validate_agenda` (uyku + öğün atomu). Testler: `test_sleep.py` 29. Canlı: sleep probe + advers 2× hub günü (`live_hub_day_probe.py`, 2026-12-03): Director 7/7×2, uyku muhasebesi aktif, digest'te ham ID yok. Hub `tick_now` K10 retry `pq.DEFAULT_MAX_CYCLES` düzeltmesi.
 
-**Karar AI'da:** Director yatış saatini (`sleep` bloğunun `start_min`'i, pencere 18:00–23:59) ve uyanış saatini (ertesi günün ilk bloğu) kendisi seçer. Sabit "8 saat" yok; validator minimum uyku süresi istemez. Doğrulayıcı yalnızca yapısal kural koyar: gün tek `sleep` bloğuyla biter, `start+dur ≤ 1440`.
+**Karar AI'da:** Director yatış ve uyanışı `guidance.sleep_pref_min` / `wake_pref_min` ± 90 dk içinde seçer; mutlak güvenlik 18:00–23:59 kalır. Gece vardiyası kendi `sleep_pref`ini kullanır. Sabit "8 saat" yok; validator minimum uyku süresi istemez. Yapısal kural: gün tek `sleep` bloğuyla biter, `start+dur ≤ 1440`.
 
 **Hesap (host):**
 - `time_in_bed = (1440 − dünkü_yatış) + bugünkü_uyanış`, [0, 960] ile sınırlı. İlk gün borç hesaplanmaz.
@@ -794,7 +800,7 @@ K9: kullanıcı yalnız izler. Tek istisna kurulumdaki isim formudur (§10.7).
 - **Hafıza:** günlük digest → haftalık özet (host rollup, Pazar) → **yıllık bölüm** (doğum günü, 1 LLM çağrısı, ≤400 karakter, K10). Retrieval: son digest + son 2 haftalık + son yıllık bölüm + yaşam amacı + 3 bond notu (sabit boyut). Web "Anılar" zaman çizelgesi.
 - **Evcil yaşam döngüsü:** türe göre ömür oyun yılında (30 gerçek gün birimi: kedi 15, köpek 13, tavşan 9, balık 4); yavru/yetişkin/yaşlı; yaşa bağlı veteriner; doğal ölüm + ihmal; yas ≥5 gün; kişilik↔tür uyumu mood bonusunu ölçekler; anılara kayıt.
 - **İlişki:** bond ≥90 `sırdaş`; aynı gün iki `hurt` → çatışma açık konusu; 7 gün onarılmazsa bond tavanı 70; warm ile onarım; çiftin 1 satırlık ilişki unvanı LLM'den; doğum günü peer bond +1.
-- **Tekrar metrikleri:** DM 3-gram (14 gün), ajanda atom benzerliği (7 gün), sipariş kategori yoğunluğu, açık konu yaşı → `report.json` eşikli. Director'a son 3 gün ipucu; birebir aynı ajanda 3 gün üst üste reddedilir.
+- **Tekrar metrikleri:** DM 3-gram (14 gün), ajanda atom benzerliği (7 gün), sipariş kategori yoğunluğu, açık konu yaşı → `report.json` eşikli. Director'a son 3 gün ipucu; birebir aynı ajanda 3 gün üst üste reddedilir. Ek kapı: son 3 günden herhangi biriyle atom imza Jaccard ≥ 0.85 ise `agenda_similar` reddi. Sabah bakımı + öğün + iş tekrarı eşiğin altındaysa serbest.
 
 ### 13.11 LLM bütçe etkisi
 

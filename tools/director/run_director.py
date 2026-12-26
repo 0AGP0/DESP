@@ -25,6 +25,7 @@ import re
 import sys
 import threading
 import time
+import http.client
 import urllib.error
 import urllib.request
 from datetime import date
@@ -74,11 +75,14 @@ Kurallar (ihlal = reddedilir):
   * Ton aralığı: soft filtre yok; küfür/argo/huysuzluk serbest ama zorunlu değil. Kişilik ve o günkü baskı ne diyorsa o (sakin de sert de).
   * Açık cinsel betimleme yok — mahrem örtük. Reşit-altı flört/mahrem yok.
   * Dünkü konfor kopyasını çekme; guidance ağırlıkları, ekonomi, ruh hali ve digest'i yansıt.
+  * Blok notu o günün havasına uysun. Kar varken yağmur veya güneş yazma.
 - En az 2 öğün bloğu: intent tam olarak "meal" olmalı (kahvalti/oglen_yemegi/aksam_yemegi YAZMA) ve atoms ye_masa / atistir içermeli; her biri en fazla 35 dk.
   En az 1 blok intent="sleep" (uyu).
 - Toplam planlı süre (tüm dur_min toplamı) 480–1080 dakika arası olmalı; hedef 820–980 dk. Yazmadan önce topla.
-- ZORUNLU: Gün intent="sleep" (atoms: ["uyu"]) bloğu ile BİTER: bu blok yatağa giriş saatidir. start_min 1080–1439 arasında olmalı
-  (sen seç), start_min+dur_min ≤ 1440; dur_min'i gün sonuna kadar (1440 − start_min) yaz. Uyku süresini SEN seçersin:
+- ZORUNLU: Gün intent="sleep" (atoms: ["uyu"]) bloğu ile BİTER: bu blok yatağa giriş saatidir.
+  Yatış start_min, guidance.sleep_pref_min ± 90 dk içinde olmalı; mutlak güvenlik 1080–1439.
+  İlk bloğun start_min'i guidance.wake_pref_min ± 90 dk içinde olmalı.
+  start_min+dur_min ≤ 1440; dur_min'i gün sonuna kadar (1440 − start_min) yaz. Uyku süresini SEN seçersin:
   yatış saatin (sleep bloğunun start_min'i) ile ertesi günkü ilk blok (uyanma) gerçek uyku süreni belirler. dur_min uyku süresi değildir.
   Yetersiz uyku verimi, iş performansını ve sağlığı düşürür; bunların sonuçları oyunda hesaplanır.
 - İsteğe bağlı: intent="nap" (atoms: ["uyu"]) gündüz şekerlemesi, en fazla 2 blok, her biri en çok 90 dk sayılır.
@@ -520,15 +524,38 @@ def plan(
             try:
                 raw = parse_agenda_json(llm_complete(client, SYSTEM_PROMPT, user, "director"))
                 agenda = normalize(raw, character, day, digest, catalog=catalog)
-                errs = va.validate(agenda, catalog)
-                # L7: 3 gün birebir aynı ajanda reddi
-                rej = rpm.reject_identical_agenda(hist, agenda, day)
+                guid = world.get("guidance") if isinstance(world.get("guidance"), dict) else None
+                if not guid or "sleep_pref_min" not in guid:
+                    guid = pers.daily_plan_guidance(character.get("traits"), world, day=day)
+                rhythm = {
+                    "wake_pref_min": int(guid.get("wake_pref_min") or 510),
+                    "sleep_pref_min": int(guid.get("sleep_pref_min") or 1320),
+                }
+                errs = va.validate(agenda, catalog, rhythm=rhythm)
+                weather = ((world.get("world") or {}).get("calendar") or {}).get("weather") or {}
+                if not weather:
+                    weather = ((world.get("calendar") or {}).get("weather") or {})
+                cond = weather.get("condition") if isinstance(weather, dict) else ""
+                if cond:
+                    errs = list(errs) + va.weather_note_errors(agenda, str(cond))
+                # L7: birebir 3 gün + son 3 günde Jaccard ≥ 0.85
+                rej = rpm.reject_clone_agenda(hist, agenda, day)
                 if rej:
                     errs = list(errs) + [rej]
             except Exception as exc:
                 en = type(exc).__name__
                 # Infra: cycles yakılmaz (Faz 3 typed outcomes)
-                if en in ("DailyQuotaCooldownError", "PriorityDeferredError", "BudgetExhaustedError"):
+                infra_kind = None
+                if isinstance(exc, urllib.error.HTTPError):
+                    infra_kind = lr.classify_http(exc.code, "", dict(getattr(exc, "headers", {}) or {}))
+                elif isinstance(exc, urllib.error.URLError):
+                    infra_kind = lr.classify_url_error(exc)
+                elif isinstance(exc, (TimeoutError, ConnectionError, http.client.HTTPException)):
+                    infra_kind = "timeout"
+                if (
+                    en in ("DailyQuotaCooldownError", "PriorityDeferredError", "BudgetExhaustedError")
+                    or infra_kind in ("daily_quota", "transient_429", "server_5xx", "timeout")
+                ):
                     return None, {
                         "source": "pending",
                         "reason": "infra_deferred",

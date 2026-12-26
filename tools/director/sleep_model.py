@@ -2,15 +2,16 @@
 """L1 — Uyku muhasebesi (§13.3). AI yatış ve uyanış saatini seçer; host sonucu hesaplar.
 
 Kurallar:
-- Yatış saati: ajandadaki en geç `intent="sleep"` bloğunun başlangıcı (pencere 18:00–23:59).
-- Uyanış: ajandadaki en erken bloğun başlangıcı (`uyanma` bloğu olması beklenir).
+- Yatış saati: ajandadaki en geç `intent="sleep"` bloğunun başlangıcı.
+  Mutlak güvenlik 18:00–23:59; asıl kapı kişilik `sleep_pref_min` ± 90 dk.
+- Uyanış: ajandadaki en erken bloğun başlangıcı; `wake_pref_min` ± 90 dk.
 - Yatakta geçen süre: (1440 − dünkü_yatış) + bugünkü_uyanış, [0, 960] ile sınırlı.
 - Uyku verimi: 0,95 taban; ekran (yatıştan önce 60 dk) −0,05; 16:00 sonrası kahve −0,08;
   depresyon ≥ 50 −0,10; hastalık ≥ 40 −0,05; [0,70, 0,95] aralığında.
 - Uyku ihtiyacı karaktere özgü (390–480 dk, doğumda RNG). Gece borcu = ihtiyaç − uyku.
 - Borç kademeleri: normal < 120; yorgun 120–299; uykusuz 300–599; bitkin 600–1199.
 - Borç ≥ 1200: çöküş. Host zorunlu dinlenme uygular (borçtan 600 düşer, o gün iş geliri 0).
-- Enerji hedefi borçtan türer; her gün hedefe en fazla +25 / −20 yaklaşır.
+- Enerji hedefi borçtan türer (tavan); çubuğu dakika `integrate_needs` yazar.
 
 Saf fonksiyonlar: Yan etki yok; world_sim ve messaging bunları çağırır.
 """
@@ -21,8 +22,9 @@ import random
 from dataclasses import dataclass
 
 DAY_MIN = 1440
-BEDTIME_MIN = 1080            # 18:00 (validator penceresi alt sınırı)
+BEDTIME_MIN = 1080            # 18:00 mutlak güvenlik alt sınırı
 BEDTIME_MAX = 1439            # 23:59
+RHYTHM_SLACK_MIN = 90         # kişilik tercih penceresi ± dk
 TIB_CAP = 960                 # yatakta en fazla 16 saat
 # agenda_model: nap / kestir; legacy sekerleme
 NAP_INTENTS = ("nap", "sekerleme", "kestir")
@@ -180,6 +182,57 @@ def push_history(history: list | None, night: dict) -> list[dict]:
     hist = [h for h in (history or []) if isinstance(h, dict) and h.get("day") != night.get("day")]
     hist.append(dict(night))
     return hist[-HISTORY_KEEP:]
+
+
+def rhythm_prefs(
+    *,
+    chronotype: float,
+    orderliness: float,
+    day: str = "",
+    age: int = 0,
+    shift: str = "",
+) -> dict[str, int]:
+    """Kişilik + yaş + vardiya → uyanış/yatış tercihi. Guidance ve validator aynı sayıyı okur."""
+    chrono = max(0.0, min(1.0, float(chronotype)))
+    order = max(0.0, min(1.0, float(orderliness)))
+    jitter_seed = hashlib.sha256(f"{day}|{chrono}|{order}".encode()).hexdigest()[:8]
+    rng = random.Random(int(jitter_seed, 16))
+    jitter_min = int(rng.uniform(-1, 1) * (1.0 - order) * 75)
+    wake_min = max(330, min(720, int(390 + chrono * 240 + jitter_min)))
+    sleep_min = max(1230, min(1410, int(1290 + chrono * 105 + jitter_min // 2)))
+    age_i = int(age or 0)
+    if age_i:
+        try:
+            import age_model as agem
+            bias = agem.chronotype_age_bias(age_i)
+            wake_min = max(330, min(720, int(wake_min + bias * 180)))
+            sleep_min = max(1230, min(1410, int(sleep_min + bias * 90)))
+        except Exception:
+            pass
+    if str(shift or "") == "gece":
+        wake_min = max(wake_min, 600)
+        sleep_min = min(1410, max(sleep_min, 1380))
+    return {"wake_pref_min": int(wake_min), "sleep_pref_min": int(sleep_min)}
+
+
+def character_rhythm_window(prefs: dict | None) -> dict[str, int] | None:
+    """Tercih ± slack; yatış mutlak 18:00–23:59 içinde kalır."""
+    if not isinstance(prefs, dict):
+        return None
+    try:
+        wake = int(prefs["wake_pref_min"])
+        sleep = int(prefs["sleep_pref_min"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    slack = RHYTHM_SLACK_MIN
+    return {
+        "wake_pref_min": wake,
+        "sleep_pref_min": sleep,
+        "wake_lo": max(0, wake - slack),
+        "wake_hi": min(DAY_MIN - 1, wake + slack),
+        "bed_lo": max(BEDTIME_MIN, sleep - slack),
+        "bed_hi": min(BEDTIME_MAX, sleep + slack),
+    }
 
 
 def recent_summary(history: list | None, n: int = PROMPT_NIGHTS) -> dict | None:

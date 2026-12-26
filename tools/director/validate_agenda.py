@@ -49,6 +49,7 @@ MEAL_MAX_DUR_MIN = 40
 MAX_BLOCKS = 32
 
 import agenda_model as agm  # noqa: E402
+import sleep_model as slm  # noqa: E402
 
 # Geriye dönük testler / prompt metni
 BRIEF_ATOMS = _BRIEF_FALLBACK
@@ -100,7 +101,29 @@ def atom_room(catalog: dict[str, dict], atom_id: str) -> str | None:
     return SPOT_ROOM.get(row.get("spot", ""))
 
 
-def validate(agenda: dict, catalog: dict[str, dict]) -> list[str]:
+_WEATHER_FORBID = {
+    "kar": ("yağmur", "yagmur", "güneş", "gunes"),
+    "yağmur": ("kar ", "karlı", "karli", "güneşli", "gunesli"),
+    "açık": ("karlı", "karli"),
+    "sıcak": ("kar", "karlı"),
+}
+
+
+def weather_note_errors(agenda: dict, condition: str) -> list[str]:
+    """Blok notu o günün havasıyla çelişmesin."""
+    cond = str(condition or "").strip().lower()
+    banned = _WEATHER_FORBID.get(cond) or ()
+    if not banned:
+        return []
+    errs: list[str] = []
+    for i, block in enumerate(agenda.get("blocks") or []):
+        note = str((block or {}).get("note") or "").lower()
+        if any(word in note for word in banned):
+            errs.append(f"hava:{i}:{cond}")
+    return errs
+
+
+def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None) -> list[str]:
     errs: list[str] = []
 
     for key in ("day", "agent_id", "blocks"):
@@ -229,6 +252,16 @@ def validate(agenda: dict, catalog: dict[str, dict]) -> list[str]:
             errs.append("rule:day_must_end_with_sleep")
         elif not (BEDTIME_LO <= last["start_min"] <= BEDTIME_HI):
             errs.append(f"rule:bedtime_window:{last['start_min']}")
+        else:
+            win = slm.character_rhythm_window(rhythm) if rhythm else None
+            if win is not None:
+                bed = int(last["start_min"])
+                if not (win["bed_lo"] <= bed <= win["bed_hi"]):
+                    errs.append(f"rule:bedtime_pref:{bed}")
+                first = min(blocks, key=lambda b: b.get("start_min", 10**9))
+                wake = int(first.get("start_min") or 0)
+                if not (win["wake_lo"] <= wake <= win["wake_hi"]):
+                    errs.append(f"rule:wake_pref:{wake}")
     if not (TOTAL_MIN_LO <= total_min <= TOTAL_MIN_HI):
         errs.append(f"rule:total_minutes:{total_min}")
 

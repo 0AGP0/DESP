@@ -297,6 +297,218 @@ class FeedSocialTests(unittest.TestCase):
         self.assertNotIn("blurb", payload["character"])
         self.assertNotIn("gece kuşu", seen["user"])
 
+    def test_invented_cargo_post_is_rejected(self):
+        """Gerçek eşya siparişi yokken kargo paylaşımı yazılmaz."""
+        client = FakeClient([
+            json.dumps({
+                "share": True,
+                "caption": "Yeni sipariş ettiğim bin parçalık yapboz kargodan geldi.",
+                "image_query": "jigsaw puzzle pieces on table",
+            })
+        ])
+        ag = {
+            "alive": True, "mood": 80, "depression": 0, "money": 9000,
+            "current_room": "Salon", "orders": [], "savings_goal": None,
+        }
+        with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+            post = feed_soc.try_create_post(
+                feed=self.feed, character=self.cast[0], ag=ag, day="2026-12-06",
+                minute=600, digest="", episodes=[], surf_huds=[],
+                client=client, budget=self.budget,
+            )
+        self.assertIsNone(post)
+        self.assertEqual(self.feed.posts_today_count("a1"), 0)
+
+    def test_real_item_order_allows_cargo_post(self):
+        client = FakeClient([
+            json.dumps({
+                "share": True,
+                "caption": "Yapboz kargodan geldi, masayı açtım.",
+                "image_query": "jigsaw puzzle pieces on table",
+            })
+        ])
+        ag = {
+            "alive": True, "mood": 80, "depression": 0, "money": 9000,
+            "current_room": "Salon",
+            "orders": [{
+                "id": "ord-1", "item": "Yapboz", "kind": "item",
+                "status": "teslim", "day": "2026-12-05",
+            }],
+            "savings_goal": None,
+        }
+        with patch.object(feed_soc.mr, "resolve_image_url", return_value="https://cdn.example/puzzle.jpg"):
+            with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+                post = feed_soc.try_create_post(
+                    feed=self.feed, character=self.cast[0], ag=ag, day="2026-12-06",
+                    minute=600, digest="", episodes=[], surf_huds=[],
+                    client=client, budget=self.budget,
+                )
+        self.assertIsNotNone(post)
+        self.assertIn("kargo", post["caption"])
+
+    def test_food_share_without_item_order_is_kept(self):
+        """Yemek siparişi paylaşımı, eşya kargosu yok diye silinmez."""
+        client = FakeClient([
+            json.dumps({
+                "share": True,
+                "caption": "Sabah erken saatte sipariş ettiğim zeytin ezmeli sandviç buz gibi geldi.",
+                "image_query": "cold olive paste sandwich on plate",
+            })
+        ])
+        ag = {
+            "alive": True, "mood": 80, "depression": 0, "money": 9000,
+            "current_room": "Salon", "orders": [], "savings_goal": None,
+        }
+        with patch.object(feed_soc.mr, "resolve_image_url", return_value="https://cdn.example/sandwich.jpg"):
+            with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+                post = feed_soc.try_create_post(
+                    feed=self.feed, character=self.cast[0], ag=ag, day="2026-12-06",
+                    minute=600, digest="", episodes=[], surf_huds=[],
+                    client=client, budget=self.budget,
+                )
+        self.assertIsNotNone(post)
+        self.assertIn("sandviç", post["caption"])
+
+    def test_fish_called_cat_post_is_rejected(self):
+        client = FakeClient([
+            json.dumps({
+                "share": True,
+                "caption": "Mırnav klasik kedi gibi bakıyor, mamasını bekliyor.",
+                "image_query": "orange cat waiting by food bowl",
+            })
+        ])
+        ag = {
+            "alive": True, "mood": 80, "depression": 0, "money": 9000,
+            "current_room": "Salon",
+            "pet": {"name": "Mırnav", "species": "balık", "alive": True},
+            "orders": [], "savings_goal": None,
+        }
+        with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+            post = feed_soc.try_create_post(
+                feed=self.feed, character=self.cast[0], ag=ag, day="2026-12-06",
+                minute=600, digest="", episodes=[], surf_huds=[],
+                client=client, budget=self.budget,
+            )
+        self.assertIsNone(post)
+        self.assertEqual(self.feed.posts_today_count("a1"), 0)
+
+    def test_food_order_does_not_allow_item_cargo_post(self):
+        """Yemek siparişi, eşya kargosu paylaşımını meşru kılmaz."""
+        client = FakeClient([
+            json.dumps({
+                "share": True,
+                "caption": "Yeni sipariş ettiğim bin parçalık yapboz kargodan geldi.",
+                "image_query": "jigsaw puzzle pieces on table",
+            })
+        ])
+        ag = {
+            "alive": True, "mood": 80, "depression": 0, "money": 9000,
+            "current_room": "Salon",
+            "orders": [{
+                "id": "food-1", "item": "Mercimek çorbası", "kind": "food",
+                "status": "teslim", "day": "2026-12-06",
+            }],
+            "savings_goal": None,
+        }
+        with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+            post = feed_soc.try_create_post(
+                feed=self.feed, character=self.cast[0], ag=ag, day="2026-12-06",
+                minute=600, digest="", episodes=[], surf_huds=[],
+                client=client, budget=self.budget,
+            )
+        self.assertIsNone(post)
+        self.assertEqual(self.feed.posts_today_count("a1"), 0)
+
+    def test_invented_cargo_comment_is_dropped(self):
+        """Eşya siparişi yokken ve paylaşım kargo değilken kargo yorumu yazılmaz."""
+        p = self.feed.add_post("a1", "2026-12-06", 600, "Mercimek çorbası", "soup", None)
+        self.feed.save()
+        client = FakeClient([
+            json.dumps({
+                "comments": [{
+                    "post_id": p["id"],
+                    "author_id": "a2",
+                    "text": "Yapbozunun kargosunu takip ediyorum, geldi mi?",
+                }]
+            })
+        ])
+        self.social.get_pair("a1", "a2")["bond"] = 40
+        got = feed_soc.try_comment_batch(
+            feed=self.feed,
+            cast=self.cast,
+            social=self.social,
+            world_alive={"a1": True, "a2": True},
+            day="2026-12-06",
+            minute=800,
+            client=client,
+            budget=self.budget,
+            world_orders={"a1": [], "a2": []},
+        )
+        self.assertEqual(got, [])
+        self.assertEqual(len(self.feed.get_post(p["id"]).get("comments") or []), 0)
+
+    def test_comment_on_real_cargo_post_can_mention_cargo(self):
+        p = self.feed.add_post(
+            "a1", "2026-12-06", 600, "Yapboz kargodan geldi, masayı açtım.", "puzzle", None
+        )
+        self.feed.save()
+        client = FakeClient([
+            json.dumps({
+                "comments": [{
+                    "post_id": p["id"],
+                    "author_id": "a2",
+                    "text": "Kargon hayırlı olsun, hangi resmi seçtin?",
+                }]
+            })
+        ])
+        self.social.get_pair("a1", "a2")["bond"] = 40
+        got = feed_soc.try_comment_batch(
+            feed=self.feed,
+            cast=self.cast,
+            social=self.social,
+            world_alive={"a1": True, "a2": True},
+            day="2026-12-06",
+            minute=800,
+            client=client,
+            budget=self.budget,
+            world_orders={
+                "a1": [{
+                    "id": "ord-1", "item": "Yapboz", "kind": "item", "status": "teslim",
+                }],
+                "a2": [],
+            },
+        )
+        self.assertEqual(len(got), 1)
+        self.assertIn("Kargon", got[0]["text"])
+
+    def test_comment_calling_fish_a_cat_is_dropped(self):
+        p = self.feed.add_post("a1", "2026-12-06", 600, "Mırnav akvaryumda sakin.", "aquarium fish", None)
+        self.feed.save()
+        client = FakeClient([
+            json.dumps({
+                "comments": [{
+                    "post_id": p["id"],
+                    "author_id": "a2",
+                    "text": "Klasik kedi işte, bakışı yeter.",
+                }]
+            })
+        ])
+        self.social.get_pair("a1", "a2")["bond"] = 40
+        got = feed_soc.try_comment_batch(
+            feed=self.feed,
+            cast=self.cast,
+            social=self.social,
+            world_alive={"a1": True, "a2": True},
+            day="2026-12-06",
+            minute=800,
+            client=client,
+            budget=self.budget,
+            world_orders={"a1": [], "a2": []},
+            world_pets={"a1": {"name": "Mırnav", "species": "balık", "alive": True}, "a2": None},
+        )
+        self.assertEqual(got, [])
+        self.assertEqual(len(self.feed.get_post(p["id"]).get("comments") or []), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

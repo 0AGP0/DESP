@@ -215,6 +215,14 @@ def ensure_media_for_agenda(
         title = str(m.get("title") or "").strip()[:80]
         artist = str(m.get("artist") or "").strip()[:60]
         genre = str(m.get("genre") or "").strip()[:40]
+        recent_titles = {
+            " ".join(str(t or "").lower().split())
+            for t in (avoid.get("music") or [])
+        }
+        title_key = " ".join(title.lower().split())
+        if title and title_key in recent_titles:
+            media["media_gen_day"] = None
+            return {"status": "failed", "reason": "repeated_music"}
         if title:
             entry = {
                 "title": title,

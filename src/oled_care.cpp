@@ -4,27 +4,25 @@
 
 namespace {
 
-uint8_t s_phase = 0;  // 0..3 → (0,0)(1,0)(0,1)(1,1)
-uint32_t s_lastShiftMs = 0;
+bool s_dim = false;
+bool s_dimKnown = false;
 
 }  // namespace
 
 void oledCareApplyContrast(Adafruit_SSD1306 &d) {
+  oledCareSetDim(d, false);
+}
+
+void oledCareSetDim(Adafruit_SSD1306 &d, bool dim) {
+  if (s_dimKnown && s_dim == dim) return;
+  s_dim = dim;
+  s_dimKnown = true;
   d.ssd1306_command(SSD1306_SETCONTRAST);
-  d.ssd1306_command(kOledContrast);
+  d.ssd1306_command(dim ? kOledContrastDim : kOledContrast);
 }
 
-void oledCareUpdate() {
-  const uint32_t now = millis();
-  if (s_lastShiftMs == 0) {
-    s_lastShiftMs = now;
-    return;
-  }
-  if (now - s_lastShiftMs < kOledShiftPeriodMs) return;
-  s_lastShiftMs = now;
-  s_phase = (s_phase + 1) & 3;
-}
+void oledCareUpdate() {}
 
-int8_t oledCareShiftX() { return (s_phase & 1) ? 1 : 0; }
+int8_t oledCareShiftX() { return 0; }
 
-int8_t oledCareShiftY() { return (s_phase & 2) ? 1 : 0; }
+int8_t oledCareShiftY() { return 0; }

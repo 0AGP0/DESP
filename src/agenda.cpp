@@ -101,6 +101,7 @@ struct DynBlock {
   uint16_t durMin;
   AiSlot ai;
   char intent[kIntentLen];
+  char place[16];
   char atoms[kMaxAtomsPer][kIdLen];
   uint8_t atomN;
 };
@@ -178,10 +179,34 @@ const char *aiName(AiSlot a) {
 }
 
 bool intentIsOut(const char *intent) {
-  return intent && !strncmp(intent, "out_", 4);
+  if (!intent) return false;
+  if (!strcmp(intent, "out")) return true;
+  return !strncmp(intent, "out_", 4);
 }
 
-const char *outPlaceLabel(const char *intent) {
+const char *placeLabel(const char *place) {
+  if (!place || !place[0]) return "";
+  if (!strcmp(place, "market")) return "Market";
+  if (!strcmp(place, "yuruyus") || !strcmp(place, "walk")) return "Yuruyus";
+  if (!strcmp(place, "kafe") || !strcmp(place, "cafe")) return "Kafe";
+  if (!strcmp(place, "park")) return "Park";
+  if (!strcmp(place, "eczane")) return "Eczane";
+  return place;
+}
+
+const char *outPlaceLabelFromAtom(const char *atom) {
+  if (!atom) return "";
+  if (!strcmp(atom, "out_market")) return "Market";
+  if (!strcmp(atom, "out_yuruyus")) return "Yuruyus";
+  if (!strcmp(atom, "out_kafe")) return "Kafe";
+  if (!strcmp(atom, "out_park")) return "Park";
+  if (!strcmp(atom, "out_eczane")) return "Eczane";
+  return "";
+}
+
+const char *outPlaceLabel(const DynBlock &b) {
+  if (b.place[0]) return placeLabel(b.place);
+  const char *intent = b.intent;
   if (!intent) return "";
   if (!strcmp(intent, "out_market")) return "Market";
   if (!strcmp(intent, "out_yuruyus")) return "Yuruyus";
@@ -189,6 +214,7 @@ const char *outPlaceLabel(const char *intent) {
   if (!strcmp(intent, "out_park")) return "Park";
   if (!strcmp(intent, "out_eczane")) return "Eczane";
   if (!strncmp(intent, "out_", 4) && intent[4]) return intent + 4;
+  if (b.atomN > 0) return outPlaceLabelFromAtom(b.atoms[0]);
   return "";
 }
 
@@ -225,6 +251,16 @@ void clearToEmpty(const char *why) {
   Serial.printf("DESP AGENDA empty (%s)\n", why ? why : "?");
 }
 
+char s_hubDay[11] = "";
+
+void clearAgendaNvs() {
+  Preferences prefs;
+  if (!prefs.begin("desp_agn", false)) return;
+  prefs.remove("plan");
+  prefs.remove("day");
+  prefs.end();
+}
+
 bool saveAgendaNvs() {
   Preferences prefs;
   if (!prefs.begin("desp_agn", false)) return false;
@@ -256,79 +292,8 @@ bool saveAgendaNvs() {
     }
   }
   prefs.putString("plan", buf);
+  if (s_hubDay[0]) prefs.putString("day", s_hubDay);
   prefs.end();
-  return true;
-}
-
-bool loadAgendaNvs() {
-  Preferences prefs;
-  if (!prefs.begin("desp_agn", true)) return false;
-  String plan = prefs.getString("plan", "");
-  prefs.end();
-  if (plan.length() < 1) return false;
-  static char buf[1600];
-  if (plan.length() >= (int)sizeof(buf)) return false;
-  memcpy(buf, plan.c_str(), plan.length() + 1);
-
-  char *save = nullptr;
-  char *tok = strtok_r(buf, ";", &save);
-  if (!tok) return false;
-  int expect = atoi(tok);
-  if (expect < 1 || expect > kMaxBlocks) return false;
-
-  static DynBlock tmp[kMaxBlocks];
-  uint8_t n = 0;
-  while ((tok = strtok_r(nullptr, ";", &save)) && n < kMaxBlocks) {
-    // start,dur,ai,intent,atoms
-    char *p = tok;
-    char *c1 = strchr(p, ',');
-    if (!c1) return false;
-    *c1 = 0;
-    int start = atoi(p);
-    p = c1 + 1;
-    char *c2 = strchr(p, ',');
-    if (!c2) return false;
-    *c2 = 0;
-    int dur = atoi(p);
-    p = c2 + 1;
-    char *c3 = strchr(p, ',');
-    if (!c3) return false;
-    *c3 = 0;
-    int ai = atoi(p);
-    p = c3 + 1;
-    char *c4 = strchr(p, ',');
-    if (!c4) return false;
-    *c4 = 0;
-    const char *intent = p;
-    char *atoms = c4 + 1;
-    if (start < 0 || start > 1439 || dur < 5 || dur > 480) continue;
-    if (strlen(intent) >= kIntentLen) continue;
-    DynBlock &d = tmp[n];
-    memset(&d, 0, sizeof(d));
-    d.startMin = (uint16_t)start;
-    d.durMin = (uint16_t)dur;
-    d.ai = (ai == 1) ? AiSlot::Surf : (ai == 2) ? AiSlot::Chat : AiSlot::None;
-    strncpy(d.intent, intent, kIntentLen - 1);
-    char *asave = nullptr;
-    char *a = strtok_r(atoms, "|", &asave);
-    while (a && d.atomN < kMaxAtomsPer) {
-      if (findAtom(a) >= 0) {
-        strncpy(d.atoms[d.atomN], a, kIdLen - 1);
-        d.atomN++;
-      }
-      a = strtok_r(nullptr, "|", &asave);
-    }
-    if (d.atomN == 0) continue;
-    n++;
-  }
-  if (n == 0) return false;
-  memcpy(s.blocks, tmp, sizeof(DynBlock) * n);
-  s.blockN = n;
-  s.usePush = true;
-  s.fromNvs = true;
-  s.curBlock = -2;
-  s.ix = IxMode::None;
-  Serial.printf("DESP AGENDA nvs blocks=%u\n", (unsigned)n);
   return true;
 }
 
@@ -480,14 +445,15 @@ bool runBlockAtom(uint32_t now) {
     }
     if (roomViewGet() != DespRoom::Hol) return runAtomId(holExitId());
     if (b.atomN == 0) {
-      roomViewSetAway(true, outPlaceLabel(b.intent));
+      roomViewSetAway(true, outPlaceLabel(b));
       return true;
     }
     const bool ok = runAtomId(b.atoms[0]);
-    // Kapıya vardıysa / Hol'deyse dışarı sahnesine geç
-    if (ok || roomViewGet() == DespRoom::Hol) {
-      roomViewSetAway(true, outPlaceLabel(b.intent));
+    // Kapı eylemi kuyruğa girdiyse Hol'de hemen kaybolma; kuyruk bitsin
+    if (roomViewGet() == DespRoom::Hol && actionQueueEmpty()) {
+      roomViewSetAway(true, outPlaceLabel(b));
     }
+    (void)ok;
     return ok;
   }
   if (intentIsMeal(b.intent)) {
@@ -633,6 +599,8 @@ bool applyHubAgendaObject(JsonObjectConst agenda) {
     if (start < 0 || start > 1439 || dur < 5 || dur > 480) continue;
     const char *intent = bl["intent"] | "block";
     if (strlen(intent) >= kIntentLen) intent = "block";
+    const char *place = bl["place"] | "";
+    if (strlen(place) >= sizeof(tmp[0].place)) place = "";
     const char *aiStr = bl["ai"] | "none";
     AiSlot ai = parseAi(aiStr);
 
@@ -642,6 +610,7 @@ bool applyHubAgendaObject(JsonObjectConst agenda) {
     d.durMin = (uint16_t)dur;
     d.ai = ai;
     strncpy(d.intent, intent, kIntentLen - 1);
+    strncpy(d.place, place, sizeof(d.place) - 1);
 
     JsonArrayConst atoms = bl["atoms"].as<JsonArrayConst>();
     if (!atoms.isNull()) {
@@ -656,6 +625,7 @@ bool applyHubAgendaObject(JsonObjectConst agenda) {
     if (d.atomN == 0) continue;
     fp ^= ((uint32_t)d.startMin << 16) ^ d.durMin ^ ((uint32_t)d.ai << 8) ^ (uint32_t)d.atomN;
     for (const char *p = d.intent; *p; p++) fp = (fp * 16777619u) ^ (uint8_t)*p;
+    for (const char *p = d.place; *p; p++) fp = (fp * 16777619u) ^ (uint8_t)*p;
     for (uint8_t i = 0; i < d.atomN; i++) {
       for (const char *p = d.atoms[i]; *p; p++) fp = (fp * 16777619u) ^ (uint8_t)*p;
     }
@@ -709,8 +679,15 @@ bool agendaApplyHubJson(JsonObjectConst agenda) {
   return applyHubAgendaObject(agenda);
 }
 
+void agendaSetHubDay(const char *day) {
+  if (!day || !day[0]) return;
+  strncpy(s_hubDay, day, sizeof(s_hubDay) - 1);
+  s_hubDay[sizeof(s_hubDay) - 1] = '\0';
+}
+
 void agendaClearFromHub() {
   clearToEmpty("hub_null");
+  clearAgendaNvs();
   Serial.println("DESP AGENDA cleared from hub (null/empty)");
 }
 
@@ -732,7 +709,6 @@ void agendaAckDoorTake(bool food, bool parcel) {
 }
 
 void agendaLoadLastOrEmpty() {
-  if (loadAgendaNvs()) return;
   clearToEmpty("boot");
 }
 
@@ -741,10 +717,10 @@ bool agendaHasPlan() { return s.blockN > 0; }
 void agendaBegin() {
   memset(&s, 0, sizeof(s));
   s.on = true;
-  // K10: boot'ta şablon yok — NVS son plan veya boş pozisyon
-  if (!loadAgendaNvs()) clearToEmpty("boot");
+  // Boot: NVS son planı yükleme — hub sync gelene kadar boş pozisyon
+  clearToEmpty("boot");
   s.curBlock = -2;
-  s.label = s.blockN ? "ajanda:nvs" : "ajanda:bos";
+  s.label = "ajanda:bos";
   strncpy(s.intentBuf, "-", kIntentLen - 1);
   s.ai = AiSlot::None;
   s.idleSince = millis();
@@ -815,4 +791,10 @@ const char *agendaSource() {
   if (s.blockN == 0) return "empty";
   if (s.fromNvs) return "nvs";
   return s.usePush ? "push" : "empty";
+}
+
+void agendaWalkTowardRoom(uint8_t room) {
+  if (room >= (uint8_t)DespRoom::Count) return;
+  if (!actionQueueEmpty()) return;
+  ensureRoom(static_cast<DespRoom>(room));
 }

@@ -515,9 +515,13 @@ def adjust_dm_tone(tone: str, raw_traits: dict | None) -> str:
     f = normalize_traits(raw_traits)
     coop = float(f.get("cooperation", 0.5))
     anger = float(f.get("anger", 0.5))
+    sociability = float(life_axes(raw_traits).get("sociability", 0.5))
     # Uzlaşmacı: hurt → cold (çatışma eşiğine daha az itilir)
     if t == "hurt" and coop >= 0.70:
         return "cold"
+    # Mesafeli kişilik her mesajı sıcak etiketlese de bağ şişmez
+    if t == "warm" and (coop <= 0.40 or sociability <= 0.35):
+        return "neutral"
     # Öfkeli + düşük uzlaşma: warm zor gelir
     if t == "warm" and anger >= 0.70 and coop <= 0.35:
         return "neutral"
@@ -593,13 +597,6 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
     facets = normalize_traits(raw_traits)
     t = life_axes(facets)
     w = world or {}
-
-    jitter_seed = hashlib.sha256(f"{day}|{t['chronotype']}|{t['orderliness']}".encode()).hexdigest()[:8]
-    rng = random.Random(int(jitter_seed, 16))
-    jitter_min = int(rng.uniform(-1, 1) * (1.0 - t["orderliness"]) * 75)
-
-    wake_min = max(330, min(720, int(390 + t["chronotype"] * 240 + jitter_min)))
-    sleep_min = max(1230, min(1410, int(1290 + t["chronotype"] * 105 + jitter_min // 2)))
 
     money = int(w.get("money", 12000))
     debt = int(w.get("debt", 0))
@@ -707,10 +704,6 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
             notes.append("Emekli: tempo düşük; uzun dinlenme ve sakin uğraşlar doğal.")
             rest_weight = _clamp01(rest_weight + 0.15)
             work_weight = _clamp01(work_weight - 0.25)
-        if age:
-            bias = agem.chronotype_age_bias(age)
-            wake_min = max(330, min(720, int(wake_min + bias * 180)))
-            sleep_min = max(1230, min(1410, int(sleep_min + bias * 90)))
     except Exception:
         pass
 
@@ -722,8 +715,6 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
             shift = career.get("shift") or "gündüz"
             notes.append(f"Meslek: {title} ({career.get('employer', '')}, {shift} vardiya, kademe {career.get('tier', 1)}).")
             if shift == "gece":
-                wake_min = max(wake_min, 600)
-                sleep_min = min(1410, max(sleep_min, 1380))
                 notes.append("Gece vardiyası: geç uyanış ve geç yatış doğal olabilir.")
             elif shift == "esnek":
                 notes.append("Esnek vardiya: çalışma saatleri serbestçe dağılabilir.")
@@ -802,9 +793,43 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
         except Exception:
             pass
 
+    need_day = w.get("need_day") if isinstance(w.get("need_day"), dict) else None
+    nd_needs = (need_day or {}).get("needs") if isinstance((need_day or {}).get("needs"), dict) else {}
+    hunger_h = float((nd_needs.get("hunger") or {}).get("harm_hours") or 0)
+    hygiene_h = float((nd_needs.get("hygiene") or {}).get("harm_hours") or 0)
+    fun_h = float((nd_needs.get("fun") or {}).get("harm_hours") or 0)
+    social_h = float((nd_needs.get("social") or {}).get("harm_hours") or 0)
+    if hunger_h >= 2.0:
+        rest_weight = _clamp01(rest_weight + 0.08)
+        notes.append(
+            f"Dün tokluk ihmali {hunger_h:.1f} saat sürdü; bugün öğün temposu daha düzenli olsun."
+        )
+    if hygiene_h >= 2.0:
+        notes.append(
+            f"Dün temizlik ihmali {hygiene_h:.1f} saat sürdü; bakım blokları doğal yer bulsun."
+        )
+    if fun_h >= 3.0:
+        rest_weight = _clamp01(rest_weight + 0.06)
+        notes.append("Dün eğlence uzun süre düşük kaldı; sevdiği uğraşa yer açmak doğal.")
+    if social_h >= 3.0:
+        social_weight = _clamp01(social_weight + 0.10)
+        notes.append("Dün sosyal ihtiyaç uzun süre düşük kaldı; kısa sohbet bloğu doğal.")
+
+    import sleep_model as slm
+    shift = ""
+    if isinstance(career, dict) and career.get("status") == "employed" and not w.get("retired"):
+        shift = str(career.get("shift") or "")
+    prefs = slm.rhythm_prefs(
+        chronotype=float(t["chronotype"]),
+        orderliness=float(t["orderliness"]),
+        day=day,
+        age=int(w.get("age") or 0),
+        shift=shift,
+    )
+
     return {
-        "wake_pref_min": wake_min,
-        "sleep_pref_min": sleep_min,
+        "wake_pref_min": prefs["wake_pref_min"],
+        "sleep_pref_min": prefs["sleep_pref_min"],
         "weights": {
             "work": work_weight,
             "social": social_weight,

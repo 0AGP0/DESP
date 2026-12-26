@@ -90,6 +90,7 @@ window.DESP_SAMPLE = {
   ],
   digest:
     "Öğleden sonra Sena ile yazıştı. Sabah işe odaklandı; öğleyi geç yedi. Akşama film bakmayı düşünüyor.",
+  digestDay: "Dün",
   lifeLog: [
     { t: "14:05", text: "Sena’ya yazdı." },
     { t: "13:40", text: "Üç başlık düzenledi." },
@@ -155,8 +156,10 @@ window.DESP_SAMPLE = {
       channel: "telefon",
       when: "14:18",
       thread: [
-        { who: "Mira", text: "Bugün nasıl geçiyor?", t: "14:05" },
-        { who: "Sena", text: "Akşam müsait misin? Bir şey anlatacağım.", t: "14:18" },
+        { who: "Mira", text: "Dün akşam nasıldı?", t: "21:10", day: "Dün", dayKey: "2026-12-06" },
+        { who: "Sena", text: "Sakin geçti, erken yattım.", t: "21:22", day: "Dün", dayKey: "2026-12-06" },
+        { who: "Mira", text: "Bugün nasıl geçiyor?", t: "14:05", day: "Bugün", dayKey: "2026-12-07" },
+        { who: "Sena", text: "Akşam müsait misin? Bir şey anlatacağım.", t: "14:18", day: "Bugün", dayKey: "2026-12-07" },
       ],
     },
     {
@@ -165,7 +168,12 @@ window.DESP_SAMPLE = {
       channel: "bilgisayar",
       when: "11:05",
       thread: [
-        { who: "Kaan", text: "Makaleyi yolladım, bakabilir misin?", t: "11:05" },
+        {
+          who: "Kaan",
+          text: "Makaleyi yolladım, bakabilir misin?",
+          t: "11:05",
+          image_url: "https://picsum.photos/seed/desp-kaan-dm/720/900",
+        },
         { who: "Mira", text: "Öğleden sonra bakacağım.", t: "11:12" },
       ],
     },
@@ -329,6 +337,7 @@ window.DESP_SAMPLE = {
     { item: "USB dağıtıcı", status: "sipariş", place: "—", when: "bugün" },
   ],
   inventory: [
+    { item: "Kahvaltı tabağı", place: "Kapı önü", since: "Bugün", status: "teslim", kind: "food", id: "food-demo" },
     { item: "Yastık kılıfı", place: "Yatak odası", since: "geçen ay", status: "kullanıldı" },
     { item: "Kahve makinesi", place: "Mutfak", since: "Kasım", status: "kullanıldı" },
     { item: "Çalışma lambası", place: "Salon", since: "Kasım", status: "kullanıldı" },

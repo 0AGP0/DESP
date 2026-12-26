@@ -56,6 +56,7 @@ if str(DIRECTOR_DIR) not in sys.path:
 
 import live_scheduler as ls  # noqa: E402
 import liveness as lv  # noqa: E402
+import sleep_model as slm  # noqa: E402
 import memory_model as memm  # noqa: E402
 import messaging as msg  # noqa: E402
 import ownership as own  # noqa: E402
@@ -257,22 +258,60 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
             day, now_min = self._live_now()
             return lv.filter_episodes(scheduler.social.get_agent(agent_id).get("episodes", []), day, now_min)
 
-        def _agent_surf_packs(self, agent_id: str) -> list[dict]:
-            """Bugünkü surf paketleri; başarısız üretimler (.pending.json) status:pending olarak dahil.
+        def _web_sleep_payload(
+            self, ag: dict, agenda: dict | None, live_day: str, live_min: int
+        ) -> dict | None:
+            """Uyku özeti sonuçtur: gece penceresinde / uyanmadan web'e çıkmaz."""
+            last_sleep = ag.get("last_sleep")
+            win = slm.sleep_window(agenda) if agenda else None
+            asleep_now = bool(win is not None and slm.in_night_window(int(live_min), win))
+            if not asleep_now and win is None and isinstance(last_sleep, dict):
+                # Ajanda yoksa: bugünün muhasebesi uyanış saatinden önce sızmasın
+                asleep_now = (
+                    str(last_sleep.get("day") or "") == str(live_day or "")
+                    and int(live_min) < 6 * 60
+                )
+            if asleep_now:
+                return None
+            if isinstance(last_sleep, dict) and last_sleep:
+                return {
+                    "efficiency": float(last_sleep.get("efficiency") or 0),
+                    "debt": int(ag.get("sleep_debt_min") or last_sleep.get("debt_after") or 0),
+                    "collapse": bool(ag.get("collapse_day")),
+                    "asleep": int(last_sleep.get("asleep") or 0),
+                    "day": last_sleep.get("day"),
+                }
+            if int(ag.get("sleep_debt_min") or 0) or ag.get("collapse_day"):
+                return {
+                    "efficiency": None,
+                    "debt": int(ag.get("sleep_debt_min") or 0),
+                    "collapse": bool(ag.get("collapse_day")),
+                    "asleep": None,
+                    "day": None,
+                }
+            return None
 
-            K11: başlangıç dakikası current_minute'ten ileri olanlar gizlenir.
+        def _agent_surf_packs(self, agent_id: str, days: set[str] | None = None) -> list[dict]:
+            """Gezinme paketleri; başarısız üretimler (.pending.json) status:pending olarak dahil.
+
+            Günlük geçmiş günleri de gösterir; o günlerin adımları da yükte olmalı.
+            K11: bugün, başlangıç dakikası current_minute'ten ileri olanlar gizlenir.
             """
-            day, now_min = self._live_now()
-            adir = scheduler.out_root / day / agent_id
+            live_day, now_min = self._live_now()
+            want = set(days or ())
+            want.add(live_day)
             packs = []
-            if adir.exists():
+            for day in sorted(want):
+                adir = scheduler.out_root / day / agent_id
+                if not adir.exists():
+                    continue
                 for p in sorted(adir.glob("session_*.json")):
                     try:
                         obj = json.loads(p.read_text(encoding="utf-8"))
                     except Exception:
                         continue
                     start = lv.surf_start_minute(p.name, obj if isinstance(obj, dict) else None)
-                    if start is not None and start > now_min:
+                    if day == live_day and start is not None and start > now_min:
                         continue
                     if p.name.endswith(".pending.json"):
                         done = p.with_name(p.name[: -len(".pending.json")] + ".json")
@@ -290,7 +329,7 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                         })
                         continue
                     # Başlangıç dakikası: arayüzde oturumun saati (gelecekteki oturumlar zaten süzüldü)
-                    packs.append({**obj, "start_min": start})
+                    packs.append({**obj, "day": obj.get("day") or day, "start_min": start})
             return packs
 
         def do_GET(self):
@@ -517,6 +556,7 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                         "economy_log": ag.get("economy_log", [])[-15:],
                         "discovery": ag["discovery"],
                         "digest": scheduler.social.get_digest(aid, c.get("digest", "")),
+                        "digest_day": scheduler.social.get_agent(aid).get("digest_day"),
                         "episodes": self._visible_episodes(aid)[-15:],
                         "memory": scheduler.social.memory_of(aid),
                         "memory_timeline": memm.timeline_for_web(
@@ -528,8 +568,11 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                         "wall_posts": scheduler.social.recent_wall_posts(aid, limit=5),
                         "feed_posts": scheduler.feed.posts_for_agent(aid, limit=24, now=self._live_now()),
                         "bonds": bonds,
-                        "surf_packs": self._agent_surf_packs(aid),
-                        "agenda": scheduler.latest_approved_agenda(aid),
+                        "surf_packs": self._agent_surf_packs(
+                            aid,
+                            {str(e.get("day") or "") for e in self._visible_episodes(aid) if e.get("day")},
+                        ),
+                        "agenda": scheduler.today_agenda(aid),
                     })
                 return
 
@@ -557,14 +600,26 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                     episodes = visible_eps[-300:]
                     minute = scheduler.current_minute or 0
                     live_day, live_min = self._live_now()
-                    agenda = scheduler.latest_approved_agenda(aid) if ag.get("alive") else None
+                    agenda = scheduler.today_agenda(aid) if ag.get("alive") else None
                     now_doing = None
-                    if agenda:
+                    if agenda is None and ag.get("alive"):
+                        now_doing = {
+                            "intent": "wait",
+                            "room": "Salon",
+                            "note": "Bugünün planı bekleniyor",
+                        }
+                    elif agenda:
                         import agenda_model as agm
                         for b in agenda.get("blocks") or []:
                             start = int(b.get("start_min") or 0)
                             dur = int(b.get("dur_min") or 0)
-                            if start <= minute < start + dur:
+                            end = start + dur
+                            in_block = (
+                                (start <= minute < end)
+                                if end <= 1440
+                                else (minute >= start or minute < (end - 1440))
+                            )
+                            if in_block:
                                 place = outp.place_of_block(b) if outp.is_out_block(b) else None
                                 pres = agm.resolve_presence(agenda, minute)
                                 now_doing = {
@@ -597,7 +652,7 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                             }
                     alerts = []
                     needs = ag.get("needs") or {}
-                    # NEED_BANDS SSOT — yüksek=iyi; mesane dahil
+                    # watch SSOT — yüksek=iyi; mesane dahil
                     bad_th = int(ws.NEED_BANDS["bad"])
                     warn_th = int(ws.NEED_BANDS["warn"])
                     for key, label in ws.NEED_ALERT_LABELS:
@@ -644,24 +699,7 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                                 "dur_min": int(b.get("dur_min") or 0),
                                 "atoms": list(b.get("atoms") or [])[:6],
                             })
-                    last_sleep = ag.get("last_sleep")
-                    sleep_payload = None
-                    if isinstance(last_sleep, dict) and last_sleep:
-                        sleep_payload = {
-                            "efficiency": float(last_sleep.get("efficiency") or 0),
-                            "debt": int(ag.get("sleep_debt_min") or last_sleep.get("debt_after") or 0),
-                            "collapse": bool(ag.get("collapse_day")),
-                            "asleep": int(last_sleep.get("asleep") or 0),
-                            "day": last_sleep.get("day"),
-                        }
-                    elif int(ag.get("sleep_debt_min") or 0) or ag.get("collapse_day"):
-                        sleep_payload = {
-                            "efficiency": None,
-                            "debt": int(ag.get("sleep_debt_min") or 0),
-                            "collapse": bool(ag.get("collapse_day")),
-                            "asleep": None,
-                            "day": None,
-                        }
+                    sleep_payload = self._web_sleep_payload(ag, agenda, live_day, live_min)
                     self._send_json({
                         "agent": {
                             "agent_id": aid,
@@ -699,6 +737,7 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                         "identity_spectrum": ident["identity_spectrum"],
                         "passions": ident["passions"],
                         "needs": ag["needs"],
+                        "need_watch": dict(ws.NEED_BANDS),
                         "now_doing": now_doing,
                         "alerts": alerts[:8],
                         "orders": ag["orders"],
@@ -731,9 +770,11 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                         "thoughts": list(ag.get("thoughts") or [])[-8:][::-1],  # en yeniler önce
                         "discovery": ag.get("discovery"),
                         "career": ag.get("career"),
+                        "last_work": ag.get("last_work_summary"),
                         "life_goal": ag.get("life_goal"),
                         "completed_goals": list(ag.get("completed_goals") or [])[-5:],
                         "digest": scheduler.social.get_digest(aid, c.get("digest", "")),
+                        "digest_day": scheduler.social.get_agent(aid).get("digest_day"),
                         "sleep": sleep_payload,
                         "life_log": list(reversed(episodes)),
                         "memory_timeline": memm.timeline_for_web(
@@ -743,7 +784,10 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                         "needs_trend": scheduler.world.needs_delta(
                             aid, live_day, live_min, 60, agenda=agenda
                         ),
-                        "surf_packs": self._agent_surf_packs(aid),
+                        "surf_packs": self._agent_surf_packs(
+                            aid,
+                            {str(e.get("day") or "") for e in episodes if e.get("day")},
+                        ),
                         "wall_posts": scheduler.social.recent_wall_posts(aid, limit=8),
                         "agenda_blocks": agenda_blocks,
                         "bonds": bonds,

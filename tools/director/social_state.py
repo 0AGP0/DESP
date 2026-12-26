@@ -100,6 +100,10 @@ def word_overlap(a: str, b: str) -> float:
 
 def is_repetitive(text: str, recent_texts: list[str], threshold: float = OVERLAP_THRESHOLD) -> str | None:
     """Son 30 açılış/mesajla yüksek kelime örtüşmesi varsa eşleşen metni döner."""
+    folded = (text or "").strip().casefold()
+    for prev in recent_texts[-RECENT_WINDOW:]:
+        if (prev or "").strip().casefold() == folded and folded:
+            return prev
     w = normalize_words(text)
     if len(w) < 3:
         return None
@@ -188,15 +192,10 @@ class SocialState:
         return bond_stage(self.bond_of(a, b))
 
     def record_mutual_reply(self, a: str, b: str, day: str, response_delay_min: float | None = None) -> int:
-        """Host taban kuralı: karşılıklı yanıt +1, günde en fazla +3."""
+        """Karşılıklı yanıt teması kaydeder. Bağ yalnız ton ile değişir."""
         p = self.get_pair(a, b)
         p["last_contact_day"] = day
         p["unanswered_since_day"] = None
-        gains = p.setdefault("daily_host_reply_gain", {})
-        cur = int(gains.get(day, 0))
-        if cur < HOST_DAILY_REPLY_CAP:
-            p["bond"] = clamp_bond(p["bond"] + 1)
-            gains[day] = cur + 1
         if response_delay_min is not None and response_delay_min >= 0:
             prev = float(p.get("response_speed_min", 8.0))
             p["response_speed_min"] = round(0.7 * prev + 0.3 * min(240.0, float(response_delay_min)), 1)
@@ -404,6 +403,7 @@ class SocialState:
             "signature": sig,
             "fingerprint": fp,
             "signature_preview": " → ".join(sig[:6])[:120],
+            "notes": rpm.agenda_notes(agenda),
         })
         # 14 gün tut
         cut = (date.fromisoformat(day) - timedelta(days=14)).isoformat()
@@ -577,6 +577,20 @@ class SocialState:
         if parent_block_id:
             ep["parent_block_id"] = str(parent_block_id)[:96]
         eps.append(ep)
+
+    def fill_episode_lines(self, agent_id: str, day: str, block_id: str, lines: list[str]) -> bool:
+        """Var olan günlük satırına eksik adımları yazar. Dolu satırı değiştirmez."""
+        clean = [str(l).strip()[:180] for l in (lines or []) if str(l or "").strip()][:8]
+        if not clean or not block_id:
+            return False
+        for ep in self.get_agent(agent_id).get("episodes") or []:
+            if ep.get("day") != day or ep.get("block_id") != block_id:
+                continue
+            if ep.get("lines"):
+                return False
+            ep["lines"] = clean
+            return True
+        return False
 
     def add_rich_events(self, agent_id: str, day: str, rich_events: list[dict] | None) -> int:
         """Zengin olayları (başlık + kırılım satırları) ref üzerinden idempotent olarak günlüğe ekler."""

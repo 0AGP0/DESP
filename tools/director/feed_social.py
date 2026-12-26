@@ -15,8 +15,10 @@ import feed_store as fs
 import llm_resilience as lr
 import media_resolve as mr
 import personality as pers
+import pet_model as petm
 import run_director as rd
 import social_state as ss
+import world_sim as ws
 
 LOG = logging.getLogger("desp.feed")
 
@@ -45,6 +47,8 @@ Kurallar:
 - image_query: stok foto araması için serbest İngilizce/Türkçe görsel tarifi (yemek, pet, masa, şehir ışığı…).
   Etiket listesi YOK; URL uydurma.
 - IRL buluşma / adres / telefon yok.
+- Eşya kargosu yalnız life_hints içindeki gerçek eşya siparişi için yazılır. Yoksa kargo geldi deme. Yemek siparişi ayrıdır.
+- Evcil türü life_hints içindeki pet satırında yazar. Balığı kedi yapma. Balık veya tavşan için mama deme; yem de.
 """
 )
 COMMENT_SYSTEM = (
@@ -61,6 +65,7 @@ Kurallar:
 - Yalnız verilen aday çiftlerinden (author_id, post_id) seç.
 - Zorlama yok; 0 yorum da geçerli: {"comments":[]}
 - URL / IRL buluşma yok.
+- Eşya kargosu yalnız paylaşımın kendisi kargo anlattığında ya da yorumcunun gerçek eşya siparişi varsa yazılır.
 """
 )
 
@@ -94,7 +99,7 @@ def _want_share(ag: dict, traits: dict, day: str, agent_id: str) -> tuple[bool, 
     if ag.get("savings_goal"):
         bonus += 0.04
     orders = ag.get("orders") or []
-    if any(o.get("status") in ("yolda", "teslim", "ordered") for o in orders[-3:]):
+    if any(o.get("status") in ("yolda", "kapida", "teslim", "ordered") for o in orders[-3:]):
         bonus += 0.1
     threshold -= bonus
     return roll >= threshold, f"roll={roll:.2f}/th={threshold:.2f}"
@@ -189,8 +194,23 @@ def try_create_post(
     image_query = str(obj.get("image_query") or "").strip()
     if not caption:
         return None
+    if ws.WorldState.claims_item_parcel(caption) and not ws.WorldState.has_item_order(ag):
+        LOG.info("feed skip invented order %s", aid)
+        return None
+    if petm.talk_invents_pet(caption, ag.get("pet")) or petm.talk_invents_pet(image_query, ag.get("pet")):
+        LOG.info("feed skip invented pet %s", aid)
+        return None
 
-    image_url = mr.resolve_image_url(image_query, cache_path=cache_path) if image_query else None
+    used = {
+        str(p.get("image_url"))
+        for p in feed.data.get("posts", [])
+        if p.get("image_url")
+    }
+    image_url = (
+        mr.resolve_image_url(image_query, cache_path=cache_path, used_urls=used)
+        if image_query
+        else None
+    )
     try:
         post = feed.add_post(aid, day, minute, caption, image_query, image_url=image_url)
     except ValueError:
@@ -254,6 +274,8 @@ def try_comment_batch(
     minute: int,
     client,
     budget: bg.DailyBudget | None,
+    world_orders: dict[str, list] | None = None,
+    world_pets: dict[str, dict | None] | None = None,
 ) -> list[dict]:
     """Tek LLM çağrısında 0–3 yorum. Günlük batch tavanı MAX_COMMENT_BATCH_DAY."""
     feed.ensure_day(day)
@@ -325,7 +347,25 @@ def try_comment_batch(
         aid = item.get("author_id")
         if (pid, aid) not in allowed:
             continue
-        c = feed.add_comment(pid, aid, str(item.get("text") or ""), day, minute)
+        text = str(item.get("text") or "")
+        if world_orders is not None and ws.WorldState.claims_item_parcel(text):
+            post = feed.get_post(str(pid))
+            post_ok = bool(post and ws.WorldState.claims_item_parcel(str(post.get("caption") or "")))
+            commenter_ok = ws.WorldState.has_item_order({"orders": world_orders.get(str(aid)) or []})
+            if not post_ok and not commenter_ok:
+                continue
+        if world_pets is not None:
+            post = feed.get_post(str(pid))
+            author = str((post or {}).get("author_id") or "")
+            caption = str((post or {}).get("caption") or "")
+            if petm.talk_invents_pet(
+                text,
+                world_pets.get(str(aid)),
+                [world_pets.get(author)],
+                [caption],
+            ):
+                continue
+        c = feed.add_comment(pid, aid, text, day, minute)
         if c:
             out.append(c)
     feed.bump_comment_batch()
@@ -393,9 +433,9 @@ def run_daily_posts(
                     day,
                     minute,
                     "feed",
-                    post["caption"][:80],
+                    "Paylaştı: " + str(post.get("caption") or "").strip(),
                     room=ag.get("current_room"),
-                    channel="pc",
+                    channel="phone",
                 )
             if not feed_budget_ok(budget):
                 break

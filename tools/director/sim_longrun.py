@@ -212,7 +212,9 @@ class LongRun:
             if goal.get("status") in (glm.STATUS_NONE, glm.STATUS_PENDING, glm.STATUS_COMPLETED, glm.STATUS_LOST, glm.STATUS_ABANDONED):
                 ag["life_goal"] = harness_goal_for(aid, axes, self.seed + "|goal|" + day_s)
 
-            self.world.apply_work_income(aid, agenda, traits=facets, day=day_s)
+            self.world.apply_due_lived_actions(
+                aid, day_s, 1439, agenda=agenda, traits=facets, catalog=self.catalog,
+            )
             self.world.apply_surf_feedback(aid, day_s, "internet")
             self._spending_proxy(aid, day, day_s, axes)
             self._social_proxy(aid, day_s, alive_ids, axes)

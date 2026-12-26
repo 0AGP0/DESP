@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 import budget as bg  # noqa: E402
 import memory_model as memm  # noqa: E402
 import messaging as ms  # noqa: E402
+import pet_model as petm  # noqa: E402
 import run_director as rd  # noqa: E402
 import social_state as ss  # noqa: E402
 
@@ -27,6 +28,7 @@ Ton aralığı korunur (nazik veya sert/argo); yumuşatma veya abartılı kaos e
 
 Kurallar:
 - "digest": en fazla 500 karakter, Türkçe, tek paragraf. Yaşanmamış olay uydurma.
+- Evcil türü world_state.pet içinde ad ve tür olarak yazar. Balık veya tavşan için mama deme; yem de. Kedi ve köpek için mama doğru. Türü kediye çevirme.
 - DİKKAT: "digest" metninde ASLA "desp-cast-01" gibi teknik agent_id yazma; her zaman karakterlerin gerçek adlarını (örn. Mira, Ege, Kaan) kullan.
 - "bond_notes": {"<peer_agent_id>": "en fazla 3 kısa cümle not"} — yalnız bugün etkileşim olan veya değişen kişiler için (anahtar olarak peer_agent_id, metinde gerçek isim kullan).
 - "pair_summaries": {"<peer_agent_id>": "bugünkü konuşmanın 1 satırlık özeti"} — yalnız bugün konuşulan kişiler.
@@ -87,7 +89,7 @@ def build_summary_prompt(day: str, me: dict, day_messages: list[dict], surf_summ
             "debt": world_state.get("debt", 0),
             "invested": world_state.get("invested", 0),
             "savings_goal": (world_state.get("savings_goal") or {}).get("item"),
-            "pet": (world_state.get("pet") or {}).get("name"),
+            "pet": petm.prompt_label(world_state.get("pet")),
             "health": world_state.get("health"),
             "illness": world_state.get("illness", 0),
             "mood": world_state.get("mood"),
@@ -104,17 +106,25 @@ def build_summary_prompt(day: str, me: dict, day_messages: list[dict], surf_summ
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-def validate_summary(obj: dict) -> list[str]:
+def validate_summary(obj: dict, world_state: dict | None = None) -> list[str]:
     errs: list[str] = []
     dig = obj.get("digest")
     if not isinstance(dig, str) or not dig.strip():
         errs.append("digest:empty")
     elif len(dig.strip()) > ss.MAX_DIGEST_CHARS:
         errs.append(f"digest:too_long:{len(dig.strip())}")
+    elif world_state is not None and petm.talk_invents_pet(dig, world_state.get("pet")):
+        errs.append("digest:invented_pet")
     for key in ("bond_notes", "pair_summaries", "open_loops_add", "open_loops_close"):
         v = obj.get(key)
         if v is not None and not isinstance(v, dict):
             errs.append(f"{key}:not_dict")
+        elif isinstance(v, dict) and world_state is not None:
+            for note in v.values():
+                texts = note if isinstance(note, list) else [note]
+                if any(petm.talk_invents_pet(str(x), world_state.get("pet")) for x in texts):
+                    errs.append(f"{key}:invented_pet")
+                    break
     return errs
 
 
@@ -147,7 +157,7 @@ def summarize_agent_day(
                                       world_state=world_state, names=names, reflection=reflection)
         try:
             obj = rd.parse_json_object(rd.llm_complete(client, SUMMARY_SYSTEM, prompt, "summary"))
-            errs = validate_summary(obj)
+            errs = validate_summary(obj, world_state=world_state)
         except bg.BudgetExhaustedError:
             return {"agent_id": my_id, "status": "skipped_budget", "reason": "daily_budget_exhausted", "attempts": attempts}
         except Exception as exc:
@@ -296,7 +306,7 @@ def generate_year_chapter(
         "recent_weekly": weekly,
         "life_goal": (world_state or {}).get("life_goal"),
         "career": (world_state or {}).get("career"),
-        "pet": (world_state or {}).get("pet"),
+        "pet": petm.prompt_label((world_state or {}).get("pet")),
     }, ensure_ascii=False, indent=2)
     try:
         obj = rd.parse_json_object(rd.llm_complete(client, memm.YEARLY_SYSTEM, prompt, "summary"))

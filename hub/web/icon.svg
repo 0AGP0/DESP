@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="DESP">
+  <rect width="128" height="128" rx="28" fill="#0c0c0e"/>
+  <rect x="10" y="10" width="108" height="108" rx="22" fill="#16161b" stroke="#2d2d36" stroke-width="2"/>
+  <rect x="26" y="34" width="76" height="44" rx="10" fill="#0c0c0e" stroke="#e8b84a" stroke-width="3"/>
+  <circle cx="51" cy="56" r="5" fill="#e8b84a"/>
+  <circle cx="77" cy="56" r="5" fill="#e8b84a"/>
+  <path d="M56 66 Q64 71 72 66" fill="none" stroke="#e8b84a" stroke-width="3" stroke-linecap="round"/>
+  <text x="64" y="103" text-anchor="middle" fill="#faf8f4" font-family="system-ui, -apple-system, sans-serif" font-size="18" font-weight="700" letter-spacing="4">DESP</text>
+</svg>

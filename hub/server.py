@@ -72,14 +72,38 @@ MIME = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".ico": "image/x-icon",
 }
 
 
-def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
+def make_handler(
+    scheduler: ls.LiveScheduler,
+    hub_token: str | None = None,
+    *,
+    public_host: str | None = None,
+    provision_key: str | None = None,
+    trust_proxy: bool | None = None,
+    max_pending_slots: int | None = None,
+):
     open_mode = not hub_token and scheduler.cast_path is not None
+    resolved_public_host = (
+        public_host if public_host is not None else os.environ.get("DESP_PUBLIC_HOST", "")
+    ).strip()
+    resolved_provision_key = (
+        provision_key if provision_key is not None else os.environ.get("DESP_PROVISION_KEY", "")
+    ).strip() or None
+    if trust_proxy is None:
+        resolved_trust_proxy = os.environ.get("DESP_TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
+    else:
+        resolved_trust_proxy = bool(trust_proxy)
+    resolved_max_pending = (
+        int(max_pending_slots)
+        if max_pending_slots is not None
+        else int(os.environ.get("DESP_MAX_PENDING_SLOTS", "30") or "30")
+    )
 
     class DespHandler(BaseHTTPRequestHandler):
         def setup(self) -> None:
@@ -164,6 +188,15 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
             return "anon", None
 
         def _client_key(self) -> str:
+            if resolved_trust_proxy:
+                cf_ip = (self.headers.get("CF-Connecting-IP") or "").strip()
+                if cf_ip:
+                    return cf_ip
+                xff = (self.headers.get("X-Forwarded-For") or "").strip()
+                if xff:
+                    first = xff.split(",")[0].strip()
+                    if first:
+                        return first
             return self.client_address[0] if self.client_address else "unknown"
 
         def _read_json_body(self, max_bytes: int = 65536) -> dict | None:
@@ -265,12 +298,8 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
             last_sleep = ag.get("last_sleep")
             win = slm.sleep_window(agenda) if agenda else None
             asleep_now = bool(win is not None and slm.in_night_window(int(live_min), win))
-            if not asleep_now and win is None and isinstance(last_sleep, dict):
-                # Ajanda yoksa: bugünün muhasebesi uyanış saatinden önce sızmasın
-                asleep_now = (
-                    str(last_sleep.get("day") or "") == str(live_day or "")
-                    and int(live_min) < 6 * 60
-                )
+            if not asleep_now and agenda is None:
+                asleep_now = scheduler.continuity_asleep(ag.get("agent_id") or "", int(live_min))
             if asleep_now:
                 return None
             if isinstance(last_sleep, dict) and last_sleep:
@@ -340,6 +369,12 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
             if path == "/":
                 self._send_file(WEB_DIR / "index.html")
                 return
+            if path == "/admin":
+                self._send_file(WEB_DIR / "admin.html")
+                return
+            if path == "/admin":
+                self._send_file(WEB_DIR / "admin.html")
+                return
             if path.startswith("/web/"):
                 rel = path[len("/web/"):]
                 target = (WEB_DIR / rel).resolve()
@@ -356,14 +391,36 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                 self._send_json(scheduler.claim_status(tok))
                 return
 
+            if path.startswith("/api/setup/"):
+                if not rlim.SETUP_CODE.allow(f"setup:{self._client_key()}"):
+                    self._send_json({"error": "rate_limited", "message": "Çok fazla deneme; biraz bekle."}, HTTPStatus.TOO_MANY_REQUESTS)
+                    return
+                code = path[len("/api/setup/"):]
+                err, out = scheduler.setup_status(code)
+                if err == "invalid_code":
+                    self._send_json({"error": err, **out}, HTTPStatus.BAD_REQUEST)
+                elif err:
+                    self._send_json({"error": err, **out}, HTTPStatus.NOT_FOUND)
+                else:
+                    self._send_json(out)
+                return
+
             if path.startswith("/api/device/") and path.endswith("/sync"):
                 aid = path[len("/api/device/"):-len("/sync")]
                 if not self._device_gate(aid):
                     return
                 with scheduler.lock:
-                    living = own.is_living(scheduler.by_id[aid])
+                    row = scheduler.by_id[aid]
+                    living = own.is_living(row)
+                    setup_code = None if living else scheduler.ensure_setup_code(row)
                 if not living:
-                    self._send_json({"agent_id": aid, "life_started": False, "status": "pending_name"})
+                    self._send_json({
+                        "agent_id": aid,
+                        "life_started": False,
+                        "status": "pending_name",
+                        "setup_code": setup_code,
+                        "portal_host": resolved_public_host,
+                    })
                     return
                 self._send_json(scheduler.device_sync_payload(aid))
                 return
@@ -382,6 +439,13 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
 
             if access == "anon":
                 self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
+                return
+
+            if path == "/api/admin/overview":
+                if access != "admin":
+                    self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
+                    return
+                self._send_json(scheduler.admin_overview(public_host=resolved_public_host))
                 return
 
             if path == "/api/admin/claims":
@@ -603,11 +667,27 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                     agenda = scheduler.today_agenda(aid) if ag.get("alive") else None
                     now_doing = None
                     if agenda is None and ag.get("alive"):
-                        now_doing = {
-                            "intent": "wait",
-                            "room": "Salon",
-                            "note": "Bugünün planı bekleniyor",
-                        }
+                        win = scheduler.continuity_night(aid)
+                        use_min = int(live_min if live_day == (scheduler.current_day or live_day) else minute)
+                        if win is not None and scheduler.continuity_asleep(aid, use_min):
+                            now_doing = {
+                                "intent": "sleep",
+                                "ai": "none",
+                                "atoms": ["uyu"],
+                                "room": "Yatak",
+                                "start_min": int(win.get("bedtime") or 0),
+                                "end_min": int(win.get("wake") or 0),
+                            }
+                        else:
+                            room = ag.get("current_room") or "Salon"
+                            if win is not None and room == "Yatak":
+                                room = "Salon"
+                            now_doing = {
+                                "intent": "dinlen",
+                                "ai": "none",
+                                "atoms": [],
+                                "room": room,
+                            }
                     elif agenda:
                         import agenda_model as agm
                         for b in agenda.get("blocks") or []:
@@ -879,6 +959,32 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                 self._send_json(out if err is None else {"error": err, **out}, status)
                 return
 
+            if path.startswith("/api/setup/"):
+                if not rlim.SETUP_CODE.allow(f"setup:{self._client_key()}"):
+                    self._send_json({"error": "rate_limited", "message": "Çok fazla deneme; biraz bekle."}, HTTPStatus.TOO_MANY_REQUESTS)
+                    return
+                code = path[len("/api/setup/"):]
+                body = self._read_json_body()
+                if body is None:
+                    self._reject_bad_body()
+                    return
+                err, out = scheduler.setup_activate(
+                    code,
+                    str(body.get("name") or ""),
+                    str(body.get("pin") or ""),
+                )
+                status = {
+                    None: HTTPStatus.OK,
+                    "invalid_code": HTTPStatus.BAD_REQUEST,
+                    "invalid_pin": HTTPStatus.BAD_REQUEST,
+                    "invalid_name": HTTPStatus.BAD_REQUEST,
+                    "unknown_code": HTTPStatus.NOT_FOUND,
+                    "already_claimed": HTTPStatus.CONFLICT,
+                    "name_taken": HTTPStatus.CONFLICT,
+                }.get(err, HTTPStatus.BAD_REQUEST)
+                self._send_json(out if err is None else {"error": err, **out}, status)
+                return
+
             if path == "/api/device/bind":
                 if not rlim.CLAIM_BIND.allow(f"bind:{self._client_key()}"):
                     self._send_json({"error": "rate_limited"}, HTTPStatus.TOO_MANY_REQUESTS)
@@ -887,20 +993,17 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                 if body is None:
                     self._reject_bad_body()
                     return
-                tok = body.get("claim_token") or body.get("viewer_token") or ""
-                pair_pin = body.get("pair_pin") or body.get("portal_pin") or ""
+                tok = str(body.get("claim_token") or body.get("viewer_token") or "").strip()
+                pair_pin = str(body.get("pair_pin") or body.get("portal_pin") or "").strip()
                 # SoftAP "eşleştirme kodu" alanına PIN yazılır → claim_token olarak da gelebilir
-                if not pair_pin and own.looks_like_pair_pin(str(tok)):
-                    pair_pin = str(tok)
+                if not pair_pin and tok and own.looks_like_pair_pin(tok):
+                    pair_pin = tok
                     tok = ""
-                if not tok and not pair_pin:
-                    # Yalnız henüz cihaz bağlanmamış boş slot otomatik eşleşir;
-                    # bağlı bir cihazın secret'ı token olmadan asla ezilmez.
-                    with scheduler.lock:
-                        for c in scheduler.cast:
-                            if not c.get("device_id") and c.get("claim_token"):
-                                tok = c["claim_token"]
-                                break
+                if not tok and not pair_pin and resolved_provision_key:
+                    given_pk = (self.headers.get("X-Provision-Key") or "").strip()
+                    if not given_pk or not hmac.compare_digest(given_pk, resolved_provision_key):
+                        self._send_json({"error": "provision_key_required"}, HTTPStatus.FORBIDDEN)
+                        return
                 bind_qs = parse_qs(parsed.query)
                 cur_secret = (
                     body.get("device_secret")
@@ -908,13 +1011,17 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                     or (bind_qs.get("device_secret") or [None])[0]
                 )
                 err, out = scheduler.bind_device(
-                    str(tok),
+                    tok,
                     str(body.get("device_id") or ""),
                     current_device_secret=str(cur_secret) if cur_secret else None,
-                    pair_pin=str(pair_pin) if pair_pin else None,
+                    pair_pin=pair_pin or None,
+                    auto_grow=True,
+                    max_pending_slots=resolved_max_pending,
                 )
                 if err == "unknown":
                     self._send_json({"error": "unknown_token"}, HTTPStatus.NOT_FOUND)
+                elif err == "pending_slots_full":
+                    self._send_json({"error": "pending_slots_full"}, HTTPStatus.TOO_MANY_REQUESTS)
                 elif err == "use_viewer":
                     self._send_json(
                         {"error": "use_viewer", "message": "Hayat başladı; izleme kodu ile bağlan."},
@@ -931,7 +1038,7 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                 elif err:
                     self._send_json({"error": err}, HTTPStatus.BAD_REQUEST)
                 else:
-                    self._send_json(out)
+                    self._send_json({**out, "portal_host": resolved_public_host})
                 return
 
             if path.startswith("/api/device/") and path.endswith("/heartbeat"):
@@ -954,6 +1061,67 @@ def make_handler(scheduler: ls.LiveScheduler, hub_token: str | None = None):
                 self._send_json({"ok": True, "heartbeat": hb})
                 return
 
+            if path == "/api/admin/slots" or path.startswith("/api/admin/slots/"):
+                access, _me = self._access()
+                if access != "admin":
+                    self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    self._reject_bad_body()
+                    return
+                if path == "/api/admin/slots":
+                    err, out = scheduler.admin_create_slot(
+                        portal_user=body.get("portal_user"),
+                        portal_pin=body.get("portal_pin"),
+                        reserved=body.get("reserved") if "reserved" in body else None,
+                    )
+                    st = {
+                        None: HTTPStatus.CREATED,
+                        "invalid_pin": HTTPStatus.BAD_REQUEST,
+                        "user_taken": HTTPStatus.CONFLICT,
+                    }.get(err, HTTPStatus.BAD_REQUEST)
+                    self._send_json(out if err is None else {"error": err, **out}, st)
+                    return
+                rest = path[len("/api/admin/slots/"):]
+                parts = rest.split("/", 1)
+                if len(parts) != 2 or not parts[0] or not parts[1]:
+                    self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
+                    return
+                aid, action = parts[0], parts[1]
+                if action == "credentials":
+                    err, out = scheduler.admin_update_credentials(
+                        aid,
+                        portal_user=body.get("portal_user") if "portal_user" in body else None,
+                        portal_pin=body.get("portal_pin") if "portal_pin" in body else None,
+                        regenerate_pin=bool(body.get("regenerate_pin")),
+                    )
+                elif action == "unbind-device":
+                    err, out = scheduler.admin_unbind_device(aid)
+                elif action == "assign-device":
+                    err, out = scheduler.admin_assign_device(aid, str(body.get("device_id") or ""))
+                elif action == "rotate-viewer":
+                    err, out = scheduler.admin_rotate_viewer(aid)
+                elif action == "delete":
+                    err, out = scheduler.admin_delete_slot(aid)
+                else:
+                    self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
+                    return
+                st = {
+                    None: HTTPStatus.OK,
+                    "not_found": HTTPStatus.NOT_FOUND,
+                    "user_taken": HTTPStatus.CONFLICT,
+                    "device_in_use": HTTPStatus.CONFLICT,
+                    "cannot_delete_living": HTTPStatus.CONFLICT,
+                    "reborn_slot": HTTPStatus.CONFLICT,
+                    "pending_name": HTTPStatus.CONFLICT,
+                    "invalid_pin": HTTPStatus.BAD_REQUEST,
+                    "invalid_user": HTTPStatus.BAD_REQUEST,
+                    "invalid_device": HTTPStatus.BAD_REQUEST,
+                }.get(err, HTTPStatus.BAD_REQUEST)
+                self._send_json(out if err is None else {"error": err, **out}, st)
+                return
+
             if hub_token and not self._is_admin():
                 self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
                 return
@@ -967,8 +1135,23 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     hub_token: str | None = None,
+    *,
+    public_host: str | None = None,
+    provision_key: str | None = None,
+    trust_proxy: bool | None = None,
+    max_pending_slots: int | None = None,
 ) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer((host, port), make_handler(scheduler, hub_token=hub_token))
+    srv = ThreadingHTTPServer(
+        (host, port),
+        make_handler(
+            scheduler,
+            hub_token=hub_token,
+            public_host=public_host,
+            provision_key=provision_key,
+            trust_proxy=trust_proxy,
+            max_pending_slots=max_pending_slots,
+        ),
+    )
     srv.daemon_threads = True
     return srv
 

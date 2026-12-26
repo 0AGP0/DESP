@@ -3,63 +3,189 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>DESP · Giriş</title>
+<link rel="manifest" href="/web/manifest.json">
+<link rel="icon" href="/web/icon.svg" type="image/svg+xml">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Syne:wght@700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/web/auth.css?v=20261213v">
+<link rel="stylesheet" href="/web/auth.css?v=20261226b">
 </head>
 <body class="auth">
   <div class="auth-shell">
     <main class="auth-main">
       <header class="auth-brand"><span>DESP</span></header>
-      <section class="auth-card" aria-labelledby="login-title">
+
+      <section id="view-login" class="auth-card" aria-labelledby="login-title">
         <div class="auth-intro">
-          <h1 id="login-title">Giriş</h1>
-          <p>Kartındaki kullanıcı adı ve PIN ile Desp’ini aç.</p>
+          <h1 id="login-title">Desp’ini aç</h1>
+          <p>Desp’inin adı ve 4 haneli şifrenle giriş yap.</p>
         </div>
         <form id="f" class="auth-form" autocomplete="username" novalidate>
           <label class="auth-field">
-            <span>Kullanıcı adı</span>
-            <input id="user" name="user" type="text" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ör. u01">
+            <span>Desp’inin adı</span>
+            <input id="user" name="user" type="text" required autocomplete="username" autocapitalize="words" autocorrect="off" spellcheck="false" placeholder="ör. Pamuk">
           </label>
           <label class="auth-field">
-            <span>PIN</span>
-            <input id="pin" name="pin" type="password" required inputmode="numeric" pattern="[0-9]*" maxlength="4" enterkeyhint="go" autocomplete="current-password" placeholder="4 haneli" class="auth-pin">
+            <span>4 haneli şifre</span>
+            <div class="auth-pin-wrap">
+              <input id="pin" name="pin" type="password" required inputmode="numeric" pattern="[0-9]*" maxlength="4" enterkeyhint="go" autocomplete="current-password" placeholder="••••" class="auth-pin">
+              <button type="button" class="auth-pin-toggle" data-toggle-pin="pin" aria-label="Şifreyi göster">Göster</button>
+            </div>
           </label>
           <div class="auth-err" role="alert" aria-live="polite"><span id="err"></span></div>
           <button type="submit" id="go" class="auth-cta">Giriş yap</button>
         </form>
+        <div class="auth-sep"><span>veya</span></div>
+        <button type="button" id="open-setup" class="auth-secondary">Yeni DESP cihazı kur</button>
       </section>
-      <p class="auth-hint">Cihazda önce ev Wi‑Fi’sini ve aynı PIN’i SoftAP’tan kaydet.</p>
+
+      <section id="view-setup-code" class="auth-card" aria-labelledby="setup-code-title" hidden>
+        <div class="auth-step-head">
+          <span class="auth-step">Adım 1 / 2</span>
+          <button type="button" class="auth-back" data-back="login">Girişe dön</button>
+        </div>
+        <div class="auth-intro">
+          <h1 id="setup-code-title">Kurulum kodunu gir</h1>
+          <p>DESP cihazının ekranında yazan 4 haneli kodu buraya yaz.</p>
+        </div>
+        <form id="f-code" class="auth-form" autocomplete="off" novalidate>
+          <label class="auth-field">
+            <span>Cihaz ekranındaki kod</span>
+            <input id="setup-code" name="code" type="text" required inputmode="numeric" pattern="[0-9]*" maxlength="4" enterkeyhint="next" placeholder="4821" class="auth-code">
+            <small>Cihazı henüz ev ağına bağlamadıysan telefondan DESP ile başlayan kablosuz ağa bağlan.</small>
+          </label>
+          <div class="auth-err" role="alert" aria-live="polite"><span id="code-err"></span></div>
+          <button type="submit" id="code-go" class="auth-cta">Devam et</button>
+        </form>
+      </section>
+
+      <section id="view-setup-name" class="auth-card" aria-labelledby="setup-name-title" hidden>
+        <div class="auth-step-head">
+          <span class="auth-step">Adım 2 / 2</span>
+          <button type="button" class="auth-back" data-back="code">Kodu değiştir</button>
+        </div>
+        <div class="auth-intro">
+          <h1 id="setup-name-title">Desp’ine isim ver</h1>
+          <p>İsmini ve kendi 4 haneli şifreni seç; seçtiğin an hayatı başlar.</p>
+        </div>
+        <form id="f-setup" class="auth-form" autocomplete="off" novalidate>
+          <label class="auth-field">
+            <span>Desp’inin adı</span>
+            <input id="setup-name" name="name" type="text" required minlength="2" maxlength="16" autocapitalize="words" spellcheck="false" placeholder="ör. Pamuk">
+            <small>2–16 karakter arası; sonradan değiştirilmez.</small>
+          </label>
+          <label class="auth-field">
+            <span>4 haneli giriş şifresi seç</span>
+            <div class="auth-pin-wrap">
+              <input id="setup-pin" name="pin" type="password" required inputmode="numeric" pattern="[0-9]*" maxlength="4" enterkeyhint="go" autocomplete="new-password" placeholder="ör. 2580" class="auth-pin">
+              <button type="button" class="auth-pin-toggle" data-toggle-pin="setup-pin" aria-label="Şifreyi göster">Göster</button>
+            </div>
+            <small>Başka bir telefondan girerken bu isim ve şifreyi kullanırsın.</small>
+          </label>
+          <div class="auth-err" role="alert" aria-live="polite"><span id="setup-err"></span></div>
+          <button type="submit" id="setup-go" class="auth-cta">Hayatı başlat</button>
+        </form>
+      </section>
+
+      <p class="auth-hint" id="auth-hint">Bu tarayıcı girişini hatırlar; sonraki açılışta doğrudan Desp’in açılır.</p>
     </main>
   </div>
 <script>
-(async function () {
+(function () {
+  const qs = new URLSearchParams(location.search);
+  try {
+    const mine = localStorage.getItem("desp_viewer_token");
+    if (mine && !qs.get("relogin") && !qs.get("setup")) {
+      location.replace("/web/app.html?view=" + encodeURIComponent(mine));
+      return;
+    }
+  } catch (_) {}
+
+  const viewLogin = document.getElementById("view-login");
+  const viewCode = document.getElementById("view-setup-code");
+  const viewName = document.getElementById("view-setup-name");
+  const hint = document.getElementById("auth-hint");
+
   const f = document.getElementById("f");
   const err = document.getElementById("err");
   const go = document.getElementById("go");
   const u = document.getElementById("user");
   const p = document.getElementById("pin");
-  try {
-    const mine = localStorage.getItem("desp_viewer_token");
-    if (mine && !new URLSearchParams(location.search).get("relogin")) {
-      location.replace("/web/app.html?view=" + encodeURIComponent(mine));
-      return;
+
+  const fCode = document.getElementById("f-code");
+  const codeInput = document.getElementById("setup-code");
+  const codeErr = document.getElementById("code-err");
+  const codeGo = document.getElementById("code-go");
+
+  const fSetup = document.getElementById("f-setup");
+  const nameInput = document.getElementById("setup-name");
+  const setupPin = document.getElementById("setup-pin");
+  const setupErr = document.getElementById("setup-err");
+  const setupGo = document.getElementById("setup-go");
+
+  let verifiedCode = "";
+
+  function showView(which) {
+    viewLogin.hidden = which !== "login";
+    viewCode.hidden = which !== "code";
+    viewName.hidden = which !== "name";
+    if (which === "login") {
+      hint.textContent = "Bu tarayıcı girişini hatırlar; sonraki açılışta doğrudan Desp’in açılır.";
+      u.focus();
+    } else if (which === "code") {
+      hint.textContent = "Kod 4 rakamdan oluşur ve yalnızca senin cihazına özeldir.";
+      codeInput.focus();
+    } else {
+      hint.textContent = "Kurulum bitince cihazın birkaç saniye içinde yaşamaya başlar.";
+      nameInput.focus();
     }
-  } catch (_) {}
-  u.focus();
-  p.addEventListener("input", function () {
-    this.value = this.value.replace(/[^0-9]/g, "").slice(0, 4);
-    if (err.textContent) err.textContent = "";
+  }
+
+  function keepDigits(el, maxLen, errEl) {
+    el.addEventListener("input", function () {
+      this.value = this.value.replace(/[^0-9]/g, "").slice(0, maxLen);
+      if (errEl && errEl.textContent) errEl.textContent = "";
+    });
+  }
+
+  keepDigits(p, 4, err);
+  keepDigits(codeInput, 4, codeErr);
+  keepDigits(setupPin, 4, setupErr);
+  u.addEventListener("input", function () { if (err.textContent) err.textContent = ""; });
+  nameInput.addEventListener("input", function () { if (setupErr.textContent) setupErr.textContent = ""; });
+
+  document.querySelectorAll("[data-toggle-pin]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const target = document.getElementById(btn.getAttribute("data-toggle-pin"));
+      if (!target) return;
+      const showing = target.type === "text";
+      target.type = showing ? "password" : "text";
+      btn.textContent = showing ? "Göster" : "Gizle";
+      btn.setAttribute("aria-label", showing ? "Şifreyi göster" : "Şifreyi gizle");
+      target.focus();
+    });
   });
-  u.addEventListener("input", function () {
-    if (err.textContent) err.textContent = "";
+
+  document.getElementById("open-setup").addEventListener("click", function () {
+    codeErr.textContent = "";
+    showView("code");
   });
+
+  document.querySelectorAll("[data-back]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const target = btn.getAttribute("data-back");
+      showView(target === "code" ? "code" : "login");
+    });
+  });
+
   f.addEventListener("submit", async function (ev) {
     ev.preventDefault();
     const user = u.value.trim();
     const pin = p.value.trim();
     if (!user || !/^\d{4}$/.test(pin)) {
-      err.textContent = "Kullanıcı veya PIN hatalı.";
+      err.textContent = "Desp adı veya 4 haneli şifre hatalı.";
       return;
     }
     go.disabled = true;
@@ -72,7 +198,7 @@
       });
       const body = await res.json().catch(function () { return {}; });
       if (!res.ok) {
-        err.textContent = body.message || "Kullanıcı veya PIN hatalı.";
+        err.textContent = body.message || "Desp adı veya şifre hatalı.";
         go.disabled = false;
         return;
       }
@@ -87,11 +213,90 @@
       }
       err.textContent = "Beklenmeyen yanıt.";
       go.disabled = false;
-    } catch (e) {
-      err.textContent = "Şu an sessiz; biraz sonra dene.";
+    } catch (_) {
+      err.textContent = "Şu an bağlantı kurulamıyor; biraz sonra dene.";
       go.disabled = false;
     }
   });
+
+  fCode.addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    const code = codeInput.value.trim();
+    if (!/^\d{4}$/.test(code)) {
+      codeErr.textContent = "4 haneli kurulum kodunu gir.";
+      return;
+    }
+    codeGo.disabled = true;
+    codeErr.textContent = "";
+    try {
+      const res = await fetch("/api/setup/" + encodeURIComponent(code));
+      const body = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        codeErr.textContent = body.message || "Kurulum kodu bulunamadı. Cihaz ekranındaki kodu kontrol et.";
+        codeGo.disabled = false;
+        return;
+      }
+      if (body.status === "ready") {
+        verifiedCode = code;
+        setupErr.textContent = "";
+        codeGo.disabled = false;
+        showView("name");
+        return;
+      }
+      codeErr.textContent = body.message || "Bu kurulum kodu kullanılamıyor.";
+      codeGo.disabled = false;
+    } catch (_) {
+      codeErr.textContent = "Şu an bağlantı kurulamıyor; biraz sonra dene.";
+      codeGo.disabled = false;
+    }
+  });
+
+  fSetup.addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    const name = nameInput.value.trim();
+    const pin = setupPin.value.trim();
+    if (name.length < 2 || name.length > 16) {
+      setupErr.textContent = "İsim 2 ile 16 karakter arasında olmalı.";
+      return;
+    }
+    if (!/^\d{4}$/.test(pin)) {
+      setupErr.textContent = "Şifre 4 rakamdan oluşmalı.";
+      return;
+    }
+    setupGo.disabled = true;
+    setupErr.textContent = "";
+    try {
+      const res = await fetch("/api/setup/" + encodeURIComponent(verifiedCode), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name, pin: pin }),
+      });
+      const body = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        setupErr.textContent = body.message || "Kurulum tamamlanamadı, tekrar dene.";
+        setupGo.disabled = false;
+        return;
+      }
+      if (body.viewer_token) {
+        try { localStorage.setItem("desp_viewer_token", body.viewer_token); } catch (_) {}
+        location.replace(body.view_path || ("/web/app.html?view=" + encodeURIComponent(body.viewer_token)));
+        return;
+      }
+      setupErr.textContent = "Beklenmeyen yanıt.";
+      setupGo.disabled = false;
+    } catch (_) {
+      setupErr.textContent = "Şu an bağlantı kurulamıyor; biraz sonra dene.";
+      setupGo.disabled = false;
+    }
+  });
+
+  const preCode = (qs.get("code") || "").replace(/[^0-9]/g, "").slice(0, 4);
+  if (qs.get("setup") || preCode) {
+    codeInput.value = preCode;
+    showView("code");
+  } else {
+    showView("login");
+  }
 })();
 </script>
 </body>

@@ -3,7 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>DESP</title>
+<link rel="manifest" href="/web/manifest.json">
+<link rel="icon" href="/web/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@700&display=swap" rel="stylesheet">
@@ -37,8 +42,8 @@
 <body>
 <div class="boot auth" id="boot"><div class="auth-shell"><div class="boot-msg">Yaşam açılıyor…</div></div></div>
 <div id="app" hidden></div>
-<script src="/web/api-map.js?v=20261220a"></script>
-<script src="/web/lab/canli.js?v=20261220a"></script>
+<script src="/web/api-map.js?v=20261226a"></script>
+<script src="/web/lab/canli.js?v=20261226a"></script>
 <script>
 (async function () {
   const boot = document.getElementById("boot");
@@ -181,7 +186,8 @@
   }
 
   try {
-    const bundle = await DESP_API.loadBundle();
+    const preferredAgent = DESP_API.hubToken() ? (params.get("agent") || undefined) : undefined;
+    const bundle = await DESP_API.loadBundle(preferredAgent);
     window.DESP_CAST = bundle.cast;
     window.DESP_SAMPLE = bundle.primary;
     setGateMode(false);

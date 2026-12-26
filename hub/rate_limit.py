@@ -33,3 +33,5 @@ class RateLimiter:
 
 # Ürün: claim/bind IP başına dakikada 20
 CLAIM_BIND = RateLimiter(20, 60.0)
+# Kurulum kodu (4 haneli): IP başına dakikada 10 deneme
+SETUP_CODE = RateLimiter(10, 60.0)

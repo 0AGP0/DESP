@@ -20,6 +20,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import threading
@@ -225,6 +226,7 @@ class LiveScheduler:
         if genesis_boot:
             self._wipe_previous_world()
         self._last_retry_minute: int = -100
+        self._tomorrow_evening_done: dict[str, set[str]] = {}
         self.agendas: dict[str, dict] = {}
         self.engine: msg.SessionEngine | None = None
         self.device_heartbeats: dict[str, dict] = {}  # {agent_id: {last_seen_iso, room, pose, needs}}
@@ -431,10 +433,29 @@ class LiveScheduler:
         start = self._needs_integrate_from(day, from_min)
         if end <= start:
             return 0
-        for aid, agenda in agendas.items():
-            if aid not in self.by_id:
+        self._bind_continuity_nights()
+        seen: set[str] = set()
+        for c in self.living_cast():
+            aid = c["agent_id"]
+            if aid not in self.by_id or not self.world.get_agent(aid).get("alive"):
                 continue
-            if self.today_agenda(aid) is None:
+            seen.add(aid)
+            agenda = agendas.get(aid)
+            if agenda is None:
+                agenda = self.today_agenda(aid)
+            try:
+                self.world.integrate_needs(
+                    aid, day, start, end, agenda,
+                    traits=pers.normalize_traits(self.by_id[aid].get("traits")),
+                    catalog=self.catalog,
+                )
+            except Exception as exc:
+                self._append_log(
+                    f"needs_integrate_err {aid} {day} {start}-{end} "
+                    f"{type(exc).__name__}: {exc}"
+                )
+        for aid, agenda in agendas.items():
+            if aid in seen or aid not in self.by_id:
                 continue
             try:
                 self.world.integrate_needs(
@@ -492,6 +513,47 @@ class LiveScheduler:
         if not day:
             return None
         return self._load_agenda_file(agent_id, day)
+
+    def continuity_night(self, agent_id: str) -> dict | None:
+        """Son yaşanan gecenin yatış/uyanışı. Plan yokken geceyi tamamlar; saat uydurmaz."""
+        day = self.current_day
+        if not day:
+            return None
+        try:
+            cursor = datetime.fromisoformat(day)
+        except ValueError:
+            return None
+        for _ in range(14):
+            cursor = cursor - timedelta(days=1)
+            prev = cursor.date().isoformat()
+            agenda = self._load_agenda_file(agent_id, prev)
+            win = slm.sleep_window(agenda) if agenda else None
+            if win:
+                return {"bedtime": int(win["bedtime"]), "wake": int(win["wake"])}
+        return None
+
+    def continuity_asleep(self, agent_id: str, minute: int) -> bool:
+        """Plansız günde yalnız bitmemiş sabah uykusu. Dünkü yatış bu akşam yeniden başlamaz."""
+        win = self.continuity_night(agent_id)
+        if not win:
+            return False
+        return int(minute) < int(win["wake"])
+
+    def _bind_continuity_nights(self) -> None:
+        for c in self.living_cast():
+            aid = c["agent_id"]
+            ag = self.world.get_agent(aid)
+            if not ag.get("alive"):
+                ag.pop("_continuity_win", None)
+                continue
+            if self.today_agenda(aid) is not None:
+                ag.pop("_continuity_win", None)
+                continue
+            win = self.continuity_night(aid)
+            if win:
+                ag["_continuity_win"] = {**win, "morning_only": True}
+            else:
+                ag.pop("_continuity_win", None)
 
     def _agenda_for(self, agent_id: str) -> dict | None:
         """Canlı tick SSOT: yalnız bugünün onaylı planı."""
@@ -1085,9 +1147,16 @@ class LiveScheduler:
             agenda = self.today_agenda(aid)
             if agenda is None:
                 ag = self.world.get_agent(aid)
-                ag["current_room"] = "Salon"
+                self._bind_continuity_nights()
+                win = ag.get("_continuity_win") if isinstance(ag.get("_continuity_win"), dict) else None
                 ag["presence"] = "home"
                 ag["away_place"] = None
+                if win and int(minute) < int(win.get("wake") or 0):
+                    ag["current_room"] = "Yatak"
+                elif win and ag.get("current_room") == "Yatak":
+                    ag["current_room"] = "Salon"
+                elif not ag.get("current_room"):
+                    ag["current_room"] = "Salon"
                 continue
             if self._device_fresh(aid, now):
                 continue
@@ -1098,6 +1167,7 @@ class LiveScheduler:
 
     def _apply_lived_now(self, day: str, minute: int) -> None:
         """Yaşanan eylem kapısı: vadesi gelen mutasyon + günlük aynı dakikada."""
+        self._bind_continuity_nights()
         for c in self.living_cast():
             aid = c["agent_id"]
             if not self.world.get_agent(aid).get("alive"):
@@ -1137,6 +1207,59 @@ class LiveScheduler:
         )
         self.agendas[agent_id] = wire
         self._plan_arrived_min[agent_id] = int(minute)
+
+    def _plan_tomorrow_after_bedtime(self, day: str, minute: int) -> None:
+        """Kabul edilmiş bugünün yatışı başladıktan sonra yarının planını bir kez dener."""
+        try:
+            tomorrow = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
+        except ValueError:
+            return
+        due: list[dict] = []
+        done = self._tomorrow_evening_done.setdefault(day, set())
+        with self.lock:
+            for c in self.living_cast():
+                aid = c["agent_id"]
+                if aid in done:
+                    continue
+                if not self.world.get_agent(aid).get("alive"):
+                    continue
+                agenda = self.today_agenda(aid)
+                if agenda is None:
+                    continue
+                win = slm.sleep_window(agenda)
+                if not win or int(minute) < int(win["bedtime"]):
+                    continue
+                adir = self.out_root / tomorrow / aid
+                if (adir / "agenda.json").exists() or (adir / "agenda.meta.json").exists():
+                    done.add(aid)
+                    continue
+                due.append(c)
+            if not due:
+                return
+        for c in due:
+            aid = c["agent_id"]
+            adir = self.out_root / tomorrow / aid
+            adir.mkdir(parents=True, exist_ok=True)
+            agenda_path = adir / "agenda.json"
+            char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits") if k in c}
+            with self.lock:
+                snap, digest, hist = rp.director_context(
+                    c, tomorrow, self.world, self.social, self.living_cast(),
+                )
+            wire, meta = rd.plan(
+                char, tomorrow, snap, digest, self.catalog, self.client,
+                agenda_history=hist,
+            )
+            if wire is not None:
+                agenda_path.write_text(json.dumps(wire, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                status_fields = {"status": "done"}
+            else:
+                status_fields = pq.new_pending(pq.utcnow(), meta.get("errors", []))
+            agenda_path.with_suffix(".meta.json").write_text(
+                json.dumps({**meta, **status_fields, "day": tomorrow}, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            self._tomorrow_evening_done.setdefault(day, set()).add(aid)
 
     def _activate_arrived_plan_llm(self, agent_id: str, day: str, wire: dict, minute: int) -> None:
         cast_row = self.by_id.get(agent_id) or {"agent_id": agent_id, "traits": {}}
@@ -1327,6 +1450,7 @@ class LiveScheduler:
                     do_feed = True
 
             # Uzun ağ/LLM adımları: HTTP GET/POST uçları `self.lock` bekleyip timeout yemesin
+            self._plan_tomorrow_after_bedtime(day, minute)
             ran = engine.step_to(minute) if engine is not None else []
             retried = 0
             retried_world = 0
@@ -1468,12 +1592,15 @@ class LiveScheduler:
         Gece tuvalet / hard → OLED için pending kuyruğa basılır.
         Bugün ajanda yoksa son onaylı planla uyku/öğün penceresi okunur (K10).
         """
-        for aid, agenda in self._effective_agendas().items():
+        self._bind_continuity_nights()
+        for c in self.living_cast():
+            aid = c["agent_id"]
             if aid not in self.by_id:
                 continue
             ag = self.world.get_agent(aid)
             if not ag.get("alive"):
                 continue
+            agenda = self.today_agenda(aid)
             applied = self.world.apply_body_interrupt_relief(
                 aid, day, minute, agenda=agenda
             )
@@ -1497,14 +1624,25 @@ class LiveScheduler:
             agenda = self.today_agenda(agent_id) if ag["alive"] else None
             timeline = self.engine.timeline_for(agent_id) if (self.engine and ag["alive"]) else []
             win = slm.sleep_window(agenda) if agenda else None
+            if win is None and agenda is None and ag["alive"]:
+                self._bind_continuity_nights()
+                win = self.continuity_night(agent_id)
             sleep = None
             hint_pose = None
             hint_room = None
             if win is not None:
                 sleep = {"bedtime_min": int(win["bedtime"]), "wake_min": int(win["wake"])}
-                if slm.in_night_window(minute, win):
+                night = (
+                    int(minute) < int(win["wake"])
+                    if agenda is None
+                    else slm.in_night_window(minute, win)
+                )
+                if night:
                     hint_pose = "uyu"
                     hint_room = "Yatak"
+                elif agenda is None and (ag.get("current_room") == "Yatak" or not hint_room):
+                    hint_pose = "idle"
+                    hint_room = "Salon"
             successor = None
             tail = self.chain_tail(agent_id)
             if not ag["alive"] and tail is not None and tail["agent_id"] != agent_id:
@@ -1620,23 +1758,198 @@ class LiveScheduler:
                 return c
         return None
 
-    def portal_login(self, user: str, pin: str) -> tuple[str | None, dict]:
-        """Önceden tanımlı hesap: (hata, gövde). Mail yok."""
+    def _used_setup_codes(self) -> set[str]:
+        return {
+            own.normalize_setup_code(str(c.get("setup_code") or ""))
+            for c in self.cast
+            if not own.is_living(c) and c.get("setup_code")
+        }
+
+    def ensure_setup_code(self, row: dict) -> str | None:
+        """Hayatı başlamamış slot için benzersiz 4 haneli kurulum kodu döner."""
         with self.lock:
-            u = own.normalize_portal_user(user)
+            if own.is_living(row) or row.get("reborn_as"):
+                return None
+            existing = own.normalize_setup_code(str(row.get("setup_code") or ""))
+            if len(existing) == 4:
+                return existing
+            code = own.new_setup_code(self._used_setup_codes())
+            row["setup_code"] = code
+            self._save_cast()
+            return code
+
+    def _next_slot_index(self) -> int:
+        mx = 0
+        for c in self.cast:
+            aid = str(c.get("agent_id") or "")
+            m = re.match(r"^desp-cast-(\d+)", aid)
+            if m:
+                mx = max(mx, int(m.group(1)))
+            pu = str(c.get("portal_user") or "")
+            m2 = re.match(r"^u(\d+)$", pu)
+            if m2:
+                mx = max(mx, int(m2.group(1)))
+        return mx + 1
+
+    def _create_empty_slot_unlocked(
+        self,
+        *,
+        portal_user: str | None = None,
+        portal_pin: str | None = None,
+        reserved: bool = False,
+    ) -> dict:
+        idx = self._next_slot_index()
+        aid = f"desp-cast-{idx:02d}"
+        while aid in self.by_id:
+            idx += 1
+            aid = f"desp-cast-{idx:02d}"
+        pu = own.normalize_portal_user(portal_user or "") or f"u{idx:02d}"
+        slot = own.empty_slot(
+            aid,
+            portal_user=pu,
+            portal_pin=portal_pin,
+            reserved=reserved,
+        )
+        self.cast.append(slot)
+        self.by_id[aid] = slot
+        return slot
+
+    def _row_by_setup_code(self, code: str) -> dict | None:
+        want = own.normalize_setup_code(code)
+        if len(want) != 4:
+            return None
+        for c in self.cast:
+            if own.is_living(c) or c.get("reborn_as"):
+                continue
+            have = own.normalize_setup_code(str(c.get("setup_code") or ""))
+            if len(have) == 4 and hmac.compare_digest(have, want):
+                return c
+        return None
+
+    def _activate_slot_unlocked(
+        self,
+        row: dict,
+        raw_name: str,
+        *,
+        portal_pin: str | None = None,
+    ) -> tuple[str | None, dict]:
+        """İsim doğrulama + kişilik doğumu + dünya kaydı (claim ve setup_activate ortak)."""
+        if own.is_living(row):
+            return "already_claimed", {
+                "status": "active",
+                "agent_id": row["agent_id"],
+                "name": row.get("name", ""),
+            }
+        name, err = own.validate_name(raw_name)
+        if err:
+            return "invalid_name", {"message": err}
+        want_key = own.normalize_login_key(name)
+        taken = {
+            own.normalize_login_key(c.get("name") or "")
+            for c in self.cast
+            if c is not row and c.get("life_started") and (c.get("name") or "").strip()
+        }
+        if want_key in taken:
+            return "name_taken", {"message": "Bu isim başka bir Desp'te kullanılıyor."}
+        aid = row["agent_id"]
+        char = ws.born_character(aid, f"claim|{aid}|{row['claim_token']}", name)
+        updates = dict(
+            name=name,
+            archetype=char["archetype"],
+            blurb=char["blurb"],
+            traits=char["traits"],
+            digest="",
+            life_started=True,
+            viewer_token=own.new_token(),
+            # Eski claim linki bir daha kullanılmasın (yeniden isim/bind sızıntısı)
+            claim_token=own.new_token(),
+            setup_code=None,
+            reserved=False,
+            claimed_at=datetime.now().isoformat(timespec="seconds"),
+        )
+        if portal_pin is not None:
+            updates["portal_pin"] = portal_pin
+        row.update(updates)
+        ag = self.world.get_agent(aid, name, char["archetype"])
+        ag["name"] = name
+        ag["archetype"] = char["archetype"]
+        self._save_cast()
+        self.world.save()
+        # Aynı gün motor yeniden kurulur (world guard'ları çift etki engeller) → yeni hayat bugüne katılır.
+        self.engine = None
+        return None, {
+            "status": "active",
+            "agent_id": aid,
+            "name": name,
+            "viewer_token": row["viewer_token"],
+            "view_path": f"/web/app.html?view={row['viewer_token']}",
+            "note": "İzleme bağlantını sakla; Desp'ine yalnız bu bağlantıyla bakılır.",
+        }
+
+    def setup_status(self, code: str) -> tuple[str | None, dict]:
+        """OLED'deki 4 haneli kurulum kodunu doğrular (sır sızdırmaz)."""
+        want = own.normalize_setup_code(code)
+        if len(want) != 4:
+            return "invalid_code", {"message": "4 haneli kurulum kodunu gir."}
+        with self.lock:
+            row = self._row_by_setup_code(want)
+            if row is None:
+                return "unknown_code", {
+                    "message": "Bu kurulum kodu bulunamadı. Cihazının ekranındaki kodu kontrol et."
+                }
+            return None, {
+                "status": "ready",
+                "agent_id": row["agent_id"],
+                "device_id": row.get("device_id"),
+            }
+
+    def setup_activate(self, code: str, raw_name: str, raw_pin: str) -> tuple[str | None, dict]:
+        """4 haneli kurulum kodu + isim + kullanıcının seçtiği 4 haneli şifre ile hayatı başlatır."""
+        want = own.normalize_setup_code(code)
+        if len(want) != 4:
+            return "invalid_code", {"message": "4 haneli kurulum kodunu gir."}
+        pin_raw = (raw_pin or "").strip()
+        pin = own.normalize_portal_pin(pin_raw)
+        if len(pin) != 4 or pin != pin_raw:
+            return "invalid_pin", {"message": "Şifre 4 rakamdan oluşmalı."}
+        with self.lock:
+            row = self._row_by_setup_code(want)
+            if row is None:
+                return "unknown_code", {
+                    "message": "Bu kurulum kodu bulunamadı. Cihazının ekranındaki kodu kontrol et."
+                }
+            err, out = self._activate_slot_unlocked(row, raw_name, portal_pin=pin)
+            if err is None:
+                self._append_log(f"setup_activate {row['agent_id']}")
+            return err, out
+
+    def portal_login(self, user: str, pin: str) -> tuple[str | None, dict]:
+        """Desp adı (Türkçe büyük/küçük duyarsız) veya eski portal_user + 4 haneli PIN ile giriş."""
+        with self.lock:
+            u_legacy = own.normalize_portal_user(user)
+            u_name = own.normalize_login_key(user)
             p = own.normalize_portal_pin(pin)
-            if not u or len(p) < 4:
-                return "invalid", {"message": "Kullanıcı adı ve PIN gerekli."}
+            if (not u_legacy and not u_name) or len(p) < 4:
+                return "invalid", {"message": "Desp adı ve 4 haneli şifre gerekli."}
             row = None
             for c in self.cast:
-                if own.normalize_portal_user(str(c.get("portal_user") or "")) == u:
+                if c.get("reborn_as"):
+                    continue
+                if u_legacy and own.normalize_portal_user(str(c.get("portal_user") or "")) == u_legacy:
                     row = c
                     break
+            if row is None and u_name:
+                for c in self.cast:
+                    if c.get("reborn_as") or not own.is_living(c):
+                        continue
+                    if own.normalize_login_key(str(c.get("name") or "")) == u_name:
+                        row = c
+                        break
             if row is None:
-                return "unknown", {"message": "Kullanıcı veya PIN hatalı."}
+                return "unknown", {"message": "İsim veya şifre hatalı."}
             have = own.normalize_portal_pin(str(row.get("portal_pin") or ""))
             if not have or not hmac.compare_digest(have, p):
-                return "unknown", {"message": "Kullanıcı veya PIN hatalı."}
+                return "unknown", {"message": "İsim veya şifre hatalı."}
             aid = row["agent_id"]
             if own.is_living(row):
                 vt = row.get("viewer_token") or own.new_token()
@@ -1680,47 +1993,10 @@ class LiveScheduler:
             row = self._row_by_token("claim_token", claim_token)
             if row is None:
                 return "unknown", {"status": "unknown"}
-            if own.is_living(row):
-                return "already_claimed", {"status": "active", "agent_id": row["agent_id"], "name": row.get("name", "")}
-            name, err = own.validate_name(raw_name)
-            if err:
-                return "invalid_name", {"message": err}
-            taken = {
-                (c.get("name") or "").casefold()
-                for c in self.cast
-                if c is not row and c.get("life_started") and (c.get("name") or "").strip()
-            }
-            if name.casefold() in taken:
-                return "name_taken", {"message": "Bu isim başka bir Desp'te kullanılıyor."}
-            aid = row["agent_id"]
-            char = ws.born_character(aid, f"claim|{aid}|{row['claim_token']}", name)
-            row.update(
-                name=name,
-                archetype=char["archetype"],
-                blurb=char["blurb"],
-                traits=char["traits"],
-                digest="",
-                life_started=True,
-                viewer_token=own.new_token(),
-                # Eski claim linki bir daha kullanılmasın (yeniden isim/bind sızıntısı)
-                claim_token=own.new_token(),
-                claimed_at=datetime.now().isoformat(timespec="seconds"),
-            )
-            ag = self.world.get_agent(aid, name, char["archetype"])
-            ag["name"] = name
-            ag["archetype"] = char["archetype"]
-            self._save_cast()
-            self.world.save()
-            # Aynı gün motor yeniden kurulur (world guard'ları çift etki engeller) → yeni hayat bugüne katılır.
-            self.engine = None
-            self._append_log(f"claim {aid}")
-            return None, {
-                "agent_id": aid,
-                "name": name,
-                "viewer_token": row["viewer_token"],
-                "view_path": f"/web/app.html?view={row['viewer_token']}",
-                "note": "İzleme bağlantını sakla; Desp'ine yalnız bu bağlantıyla bakılır.",
-            }
+            err, out = self._activate_slot_unlocked(row, raw_name)
+            if err is None:
+                self._append_log(f"claim {row['agent_id']}")
+            return err, out
 
     def bind_device(
         self,
@@ -1729,54 +2005,116 @@ class LiveScheduler:
         *,
         current_device_secret: str | None = None,
         pair_pin: str | None = None,
+        auto_grow: bool = True,
+        max_pending_slots: int = 30,
     ) -> tuple[str | None, dict]:
-        """Cihaz bağla. Mevcut bind üzerine yazmak için eski device_secret gerekir (viewer tek başına yetmez).
+        """Cihaz bağla.
 
-        SoftAP eşleştirme: pair_pin veya 4–8 haneli token → portal_pin ile slot bulunur.
+        - Açık token/PIN verilmişse mevcut sözleşme geçerlidir; mevcut bind üzerine yazmak
+          için eski device_secret gerekir (viewer tek başına yetmez).
+        - Token ve PIN boşsa (yeni sıfır-sürtünme cihaz kurulumu):
+          1) admin tarafından bu device_id için işaretlenmiş pending_device_id slotu
+          2) aynı device_id ile bağlı slot (yaşamıyorsa yeniden bağla; yaşıyorsa eski secret zorunlu)
+          3) ilk boş ve rezervesiz slot
+          4) boş slot yoksa auto_grow (max_pending_slots tavanı dahilinde yeni slot)
         """
+        did = str(device_id or "").strip()
+        if not did or len(did) > 64:
+            return "invalid_device", {}
         with self.lock:
             raw = (pair_pin or token or "").strip()
-            if own.looks_like_pair_pin(raw) or pair_pin:
+            allow_rebind_without_secret = False
+            if not raw:
+                # 1) Admin tarafından bu cihaza özel atanan slot
+                row = next(
+                    (
+                        c for c in self.cast
+                        if not c.get("reborn_as")
+                        and (c.get("pending_device_id") or "").strip() == did
+                    ),
+                    None,
+                )
+                if row is not None:
+                    allow_rebind_without_secret = True
+                # 2) Aynı device_id ile zaten bağlı slot
+                if row is None:
+                    row = next(
+                        (
+                            c for c in self.cast
+                            if not c.get("reborn_as")
+                            and (c.get("device_id") or "").strip() == did
+                        ),
+                        None,
+                    )
+                    if row is not None and not own.is_living(row):
+                        allow_rebind_without_secret = True
+                # 3) İlk boş ve rezervesiz slot
+                if row is None:
+                    row = next(
+                        (
+                            c for c in self.cast
+                            if not c.get("reborn_as")
+                            and not own.is_living(c)
+                            and not (c.get("device_id") or "").strip()
+                            and not c.get("reserved")
+                        ),
+                        None,
+                    )
+                # 4) Otomatik büyüme
+                if row is None:
+                    if not auto_grow:
+                        return "unknown", {}
+                    pending_count = sum(
+                        1 for c in self.cast if not c.get("reborn_as") and not own.is_living(c)
+                    )
+                    if pending_count >= int(max_pending_slots):
+                        return "pending_slots_full", {}
+                    row = self._create_empty_slot_unlocked(reserved=False)
+            elif own.looks_like_pair_pin(raw) or pair_pin:
                 pin = own.normalize_portal_pin(pair_pin or raw)
                 row = self._row_by_portal_pin(pin)
-                via_viewer = False
-                via_claim = False
                 if row is None:
                     return "unknown", {}
-                if own.is_living(row):
-                    via_viewer = True
-                else:
-                    via_claim = True
             else:
                 via_viewer_row = self._row_by_token("viewer_token", token)
                 via_claim_row = None if via_viewer_row is not None else self._row_by_token("claim_token", token)
                 row = via_viewer_row or via_claim_row
-                via_viewer = via_viewer_row is not None
                 via_claim = via_claim_row is not None
                 if row is None:
                     return "unknown", {}
                 # Hayat başladıktan sonra claim token ile bind yok (sızıntı kapatma)
                 if via_claim and own.is_living(row):
                     return "use_viewer", {}
-            did = str(device_id or "").strip()
-            if not did or len(did) > 64:
-                return "invalid_device", {}
+
             existing_id = (row.get("device_id") or "").strip()
             existing_secret = (row.get("device_secret") or "").strip()
-            if existing_id and existing_secret:
+            if existing_id and existing_secret and not allow_rebind_without_secret:
                 # Yeniden bind: eski sır zorunlu (izleme linki sahiplik çalmaz)
                 given = (current_device_secret or "").strip()
                 if not given or not hmac.compare_digest(given, existing_secret):
                     return "device_secret_required", {}
+
             row["device_id"] = did
             row["device_secret"] = own.new_token(24)
+            row["pending_device_id"] = None
+            setup_code = None
+            if not own.is_living(row):
+                existing_code = own.normalize_setup_code(str(row.get("setup_code") or ""))
+                if len(existing_code) == 4:
+                    setup_code = existing_code
+                else:
+                    setup_code = own.new_setup_code(self._used_setup_codes())
+                    row["setup_code"] = setup_code
             self._save_cast()
             self._append_log(f"device_bind {row['agent_id']}")
-            return None, {
+            out = {
                 "agent_id": row["agent_id"],
                 "device_secret": row["device_secret"],
                 "life_started": bool(row.get("life_started")),
             }
+            if setup_code:
+                out["setup_code"] = setup_code
+            return None, out
 
     def _hand_over(self, old: dict, new: dict) -> dict:
         """Rebirth: kullanıcının verdiği isim ve tüm anahtarlar halefe geçer, eski satırda null."""
@@ -1786,9 +2124,11 @@ class LiveScheduler:
         out["predecessor"] = old["agent_id"]
         if old.get("claimed_at"):
             out["claimed_at"] = old["claimed_at"]
-        for k in ("claim_token", "viewer_token", "device_id", "device_secret"):
+        for k in ("claim_token", "viewer_token", "device_id", "device_secret", "pending_device_id"):
             out[k] = old.get(k)
             old[k] = None
+        out["setup_code"] = None
+        old["setup_code"] = None
         old["reborn_as"] = new["agent_id"]
         out = own.ensure_member_fields(out, life_started_default=True)
         self.world.get_agent(out["agent_id"])["name"] = out["name"]
@@ -1868,3 +2208,290 @@ class LiveScheduler:
             "last_tick_error": self.last_tick_error,
             "background_alive": bool(self._thread and self._thread.is_alive()),
         }
+
+    # ---- Admin Panel API yardımcıları ----
+
+    def _admin_now_doing(self, aid: str, ag: dict) -> dict | None:
+        if not ag.get("alive"):
+            return None
+        minute = int(self.current_minute or 0)
+        agenda = self.today_agenda(aid)
+        if agenda:
+            for b in agenda.get("blocks") or []:
+                start = int(b.get("start_min") or 0)
+                dur = int(b.get("dur_min") or 0)
+                end = start + dur
+                in_block = (
+                    (start <= minute < end)
+                    if end <= 1440
+                    else (minute >= start or minute < (end - 1440))
+                )
+                if in_block:
+                    return {
+                        "intent": b.get("intent") or "",
+                        "room": ws.room_for_block(b, self.catalog),
+                        "atoms": list(b.get("atoms") or [])[:4],
+                        "start_min": start,
+                        "end_min": start + dur,
+                    }
+        win = slm.sleep_window(agenda) if agenda else self.continuity_night(aid)
+        if win is not None and slm.in_night_window(minute, win):
+            return {"intent": "sleep", "room": "Yatak", "atoms": ["uyu"]}
+        return {"intent": "dinlen", "room": ag.get("current_room") or "Salon", "atoms": []}
+
+    def _admin_slot_row(self, c: dict, now: datetime) -> dict:
+        aid = c["agent_id"]
+        living = own.is_living(c)
+        reborn = bool(c.get("reborn_as"))
+        hb = self.device_heartbeats.get(aid) or {}
+        dev_online = self._device_fresh(aid, now)
+        base = {
+            "agent_id": aid,
+            "name": c.get("name") or "",
+            "life_started": bool(c.get("life_started")),
+            "alive": False,
+            "status": "empty",
+            "claimed_at": c.get("claimed_at"),
+            "predecessor": c.get("predecessor"),
+            "reborn_as": c.get("reborn_as"),
+            "reserved": bool(c.get("reserved")),
+            "portal_user": c.get("portal_user") or "",
+            "portal_pin": c.get("portal_pin") or "",
+            "setup_code": None if (living or reborn) else c.get("setup_code"),
+            "pending_device_id": c.get("pending_device_id"),
+            "device_id": c.get("device_id"),
+            "device_online": dev_online,
+            "device_last_seen": hb.get("last_seen_iso"),
+            "device_room": hb.get("room"),
+            "device_pose": hb.get("pose"),
+            "viewer_token": c.get("viewer_token") if living else None,
+            "view_path": (
+                f"/web/app.html?view={c['viewer_token']}"
+                if c.get("viewer_token") and living else None
+            ),
+            "claim_path": (
+                f"/web/app.html?claim={c['claim_token']}"
+                if c.get("claim_token") and not living and not reborn else None
+            ),
+        }
+        if reborn:
+            base["status"] = "reborn"
+            return base
+        if not living:
+            base["status"] = "pending_setup" if (c.get("device_id") or c.get("setup_code")) else "empty"
+            return base
+        ag = self.world.get_agent(aid)
+        alive = bool(ag.get("alive", True))
+        needs = dict(ag.get("needs") or {})
+        bad_th = int(ws.NEED_BANDS["bad"])
+        warn_th = int(ws.NEED_BANDS["warn"])
+        crit = []
+        for key, label in ws.NEED_ALERT_LABELS:
+            v = int(needs.get(key) or 0)
+            if v < bad_th:
+                crit.append({"key": key, "label": label, "value": v, "level": "bad"})
+            elif v < warn_th:
+                crit.append({"key": key, "label": label, "value": v, "level": "warn"})
+        alerts_count = len(crit)
+        if int(ag.get("rent_due_in_days") or 99) <= 2:
+            alerts_count += 1
+        if int(ag.get("debt") or 0) > 0:
+            alerts_count += 1
+        if int(ag.get("depression") or 0) >= 50:
+            alerts_count += 1
+        career = ag.get("career") or {}
+        base.update({
+            "alive": alive,
+            "status": "active" if alive else "dead",
+            "archetype": c.get("archetype") or "",
+            "age": ag.get("age"),
+            "life_stage": ag.get("life_stage"),
+            "retired": bool(ag.get("retired")),
+            "career_title": career.get("title") or "",
+            "current_room": ag.get("current_room") or "",
+            "presence": ag.get("presence") or "home",
+            "away_place": ag.get("away_place"),
+            "now_doing": self._admin_now_doing(aid, ag),
+            "health": ag.get("health"),
+            "mood": ag.get("mood"),
+            "vitality": ag.get("vitality"),
+            "illness": ag.get("illness"),
+            "depression": ag.get("depression"),
+            "depression_stage": ag.get("depression_stage"),
+            "money": ag.get("money"),
+            "debt": ag.get("debt"),
+            "invested": ag.get("invested"),
+            "rent_due_in_days": ag.get("rent_due_in_days"),
+            "needs": needs,
+            "critical_needs": crit,
+            "alerts_count": alerts_count,
+            "death_cause": ag.get("death_cause"),
+            "death_room": ag.get("death_room"),
+        })
+        return base
+
+    def admin_overview(self, public_host: str = "") -> dict:
+        now = datetime.now()
+        with self.lock:
+            slots = [self._admin_slot_row(c, now) for c in self.cast]
+            active_slots = [s for s in slots if s["status"] != "reborn"]
+            summary = {
+                "total_slots": len(active_slots),
+                "living_count": sum(1 for s in active_slots if s["life_started"]),
+                "alive_count": sum(1 for s in active_slots if s["status"] == "active"),
+                "dead_count": sum(1 for s in active_slots if s["status"] == "dead"),
+                "pending_count": sum(1 for s in active_slots if s["status"] == "pending_setup"),
+                "empty_count": sum(1 for s in active_slots if s["status"] == "empty"),
+                "online_devices": sum(1 for s in active_slots if s["device_online"]),
+                "bound_devices": sum(1 for s in active_slots if s.get("device_id")),
+            }
+            return {
+                "health": self.health_snapshot(),
+                "budget": self.budget.snapshot(),
+                "public_host": public_host,
+                "summary": summary,
+                "slots": slots,
+            }
+
+    def admin_create_slot(
+        self,
+        *,
+        portal_user: str | None = None,
+        portal_pin: str | None = None,
+        reserved: bool | None = None,
+    ) -> tuple[str | None, dict]:
+        pu_raw = (portal_user or "").strip()
+        pp_raw = (portal_pin or "").strip()
+        pu = own.normalize_portal_user(pu_raw) if pu_raw else None
+        pp = None
+        if pp_raw:
+            pp_norm = own.normalize_portal_pin(pp_raw)
+            if len(pp_norm) != 4 or pp_norm != pp_raw:
+                return "invalid_pin", {"message": "PIN 4 rakamdan oluşmalı."}
+            pp = pp_norm
+        with self.lock:
+            if pu:
+                for c in self.cast:
+                    if not c.get("reborn_as") and own.normalize_portal_user(str(c.get("portal_user") or "")) == pu:
+                        return "user_taken", {"message": "Bu kullanıcı adı zaten kullanılıyor."}
+            is_reserved = bool(reserved) if reserved is not None else bool(pu or pp)
+            slot = self._create_empty_slot_unlocked(
+                portal_user=pu,
+                portal_pin=pp,
+                reserved=is_reserved,
+            )
+            self._save_cast()
+            self._append_log(f"admin_create_slot {slot['agent_id']}")
+            return None, self._admin_slot_row(slot, datetime.now())
+
+    def admin_update_credentials(
+        self,
+        agent_id: str,
+        *,
+        portal_user: str | None = None,
+        portal_pin: str | None = None,
+        regenerate_pin: bool = False,
+    ) -> tuple[str | None, dict]:
+        with self.lock:
+            row = self.by_id.get(agent_id)
+            if row is None:
+                return "not_found", {"message": "Slot bulunamadı."}
+            if row.get("reborn_as"):
+                return "reborn_slot", {"message": "Bu kayıt eski hayata ait; güncel slotta işlem yapın."}
+            if portal_user is not None and str(portal_user).strip():
+                pu = own.normalize_portal_user(str(portal_user))
+                if not pu or len(pu) > 32:
+                    return "invalid_user", {"message": "Geçerli bir kullanıcı adı girin."}
+                for c in self.cast:
+                    if c is row or c.get("reborn_as"):
+                        continue
+                    if own.normalize_portal_user(str(c.get("portal_user") or "")) == pu:
+                        return "user_taken", {"message": "Bu kullanıcı adı başka bir kullanıcıda kayıtlı."}
+                row["portal_user"] = pu
+            if regenerate_pin:
+                row["portal_pin"] = own.new_portal_pin()
+            elif portal_pin is not None and str(portal_pin).strip():
+                raw = str(portal_pin).strip()
+                norm = own.normalize_portal_pin(raw)
+                if len(norm) != 4 or norm != raw:
+                    return "invalid_pin", {"message": "PIN 4 rakamdan oluşmalı."}
+                row["portal_pin"] = norm
+            self._save_cast()
+            self._append_log(f"admin_update_credentials {agent_id}")
+            return None, self._admin_slot_row(row, datetime.now())
+
+    def admin_unbind_device(self, agent_id: str) -> tuple[str | None, dict]:
+        with self.lock:
+            row = self.by_id.get(agent_id)
+            if row is None:
+                return "not_found", {"message": "Slot bulunamadı."}
+            row["device_id"] = None
+            row["device_secret"] = None
+            row["pending_device_id"] = None
+            if not own.is_living(row):
+                row["setup_code"] = None
+            self.device_heartbeats.pop(agent_id, None)
+            self._save_cast()
+            self._append_log(f"admin_unbind_device {agent_id}")
+            return None, self._admin_slot_row(row, datetime.now())
+
+    def admin_assign_device(self, agent_id: str, device_id: str) -> tuple[str | None, dict]:
+        did = str(device_id or "").strip()
+        if not did or len(did) > 64:
+            return "invalid_device", {"message": "Geçerli bir cihaz kimliği girin."}
+        with self.lock:
+            row = self.by_id.get(agent_id)
+            if row is None:
+                return "not_found", {"message": "Slot bulunamadı."}
+            if row.get("reborn_as"):
+                return "reborn_slot", {"message": "Bu kayıt eski hayata ait."}
+            # Başka bir yaşayan karakterde kullanılan cihazı çalma
+            for other in self.cast:
+                if other is row or other.get("reborn_as"):
+                    continue
+                if (other.get("device_id") or "").strip() == did:
+                    if own.is_living(other):
+                        return "device_in_use", {
+                            "message": f"Bu cihaz şu an {other.get('name') or other['agent_id']} karakterine bağlı. Önce bağlantısını kaldırın."
+                        }
+                    # Yaşamayan geçici slottan temizce çöz
+                    other["device_id"] = None
+                    other["device_secret"] = None
+                    other["setup_code"] = None
+                    self.device_heartbeats.pop(other["agent_id"], None)
+                if (other.get("pending_device_id") or "").strip() == did:
+                    other["pending_device_id"] = None
+            row["pending_device_id"] = did
+            row["device_secret"] = None
+            self.device_heartbeats.pop(agent_id, None)
+            self._save_cast()
+            self._append_log(f"admin_assign_device {agent_id} <- {did}")
+            return None, self._admin_slot_row(row, datetime.now())
+
+    def admin_rotate_viewer(self, agent_id: str) -> tuple[str | None, dict]:
+        with self.lock:
+            row = self.by_id.get(agent_id)
+            if row is None:
+                return "not_found", {"message": "Slot bulunamadı."}
+            if not own.is_living(row):
+                return "pending_name", {"message": "Henüz yaşamı başlamamış slotun izleme bağlantısı yok."}
+            row["viewer_token"] = own.new_token()
+            self._save_cast()
+            self._append_log(f"admin_rotate_viewer {agent_id}")
+            return None, self._admin_slot_row(row, datetime.now())
+
+    def admin_delete_slot(self, agent_id: str) -> tuple[str | None, dict]:
+        with self.lock:
+            row = self.by_id.get(agent_id)
+            if row is None:
+                return "not_found", {"message": "Slot bulunamadı."}
+            if row.get("life_started") or row.get("reborn_as") or row.get("predecessor"):
+                return "cannot_delete_living", {
+                    "message": "Hayatı başlamış veya yaşamış bir karakter silinemez."
+                }
+            self.cast = [c for c in self.cast if c.get("agent_id") != agent_id]
+            self.by_id.pop(agent_id, None)
+            self.device_heartbeats.pop(agent_id, None)
+            self._save_cast()
+            self._append_log(f"admin_delete_slot {agent_id}")
+            return None, {"deleted": True, "agent_id": agent_id}

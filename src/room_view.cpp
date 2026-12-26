@@ -30,6 +30,9 @@ bool s_portal = false;
 bool s_portalRadio = false;
 char s_portalSsid[20] = "";
 char s_portalPass[20] = "";
+char s_portalNotice[24] = "";
+char s_setupHost[24] = "";
+char s_setupCode[8] = "";
 
 bool agentPixelOn(const uint8_t *src, int x, int y) {
   if (x < 0 || y < 0 || x >= kAgentW || y >= kAgentH) return false;
@@ -222,21 +225,44 @@ void drawFrame() {
     s_room.setTextSize(1);
     s_room.setTextColor(SSD1306_WHITE);
     s_room.setCursor(4 + ox, 6 + oy);
-    s_room.print("DESP kurulum");
-    s_room.setCursor(4 + ox, 22 + oy);
+    s_room.print(s_portalNotice[0] ? s_portalNotice : "DESP Kurulum");
+    s_room.setCursor(4 + ox, 20 + oy);
+    s_room.print("Wi-Fi agina baglan:");
+    s_room.setCursor(4 + ox, 34 + oy);
     s_room.print(s_portalSsid);
-    s_room.setCursor(4 + ox, 36 + oy);
-    s_room.print(s_portalPass);
-    s_room.setCursor(4 + ox, 52 + oy);
-    // Radyo kapalıyken ısınmasın diye SoftAP duty-cycle; SSD hâlâ SSID gösterir
-    s_room.print(s_portalRadio ? "WiFi baglan" : "sonra acilir");
+    s_room.setCursor(4 + ox, 50 + oy);
+    // Radyo kapalıyken ısınmasın diye SoftAP duty-cycle; OLED hâlâ SSID gösterir
+    if (!s_portalRadio) {
+      s_room.print("Birazdan acilir");
+    } else if (s_portalPass[0]) {
+      s_room.print(s_portalPass);
+    } else {
+      s_room.print("(Sifresiz)");
+    }
   } else if (s_pendingName) {
-    s_room.fillRect(8 + ox, 22 + oy, 112, 20, SSD1306_BLACK);
-    s_room.drawRect(8 + ox, 22 + oy, 112, 20, SSD1306_WHITE);
-    s_room.setTextSize(1);
-    s_room.setTextColor(SSD1306_WHITE);
-    s_room.setCursor(18 + ox, 28 + oy);
-    s_room.print("Isim bekleniyor");
+    if (s_setupCode[0]) {
+      s_room.fillRect(0 + ox, 0 + oy, kW, kH, SSD1306_BLACK);
+      s_room.setTextColor(SSD1306_WHITE);
+      s_room.setTextSize(1);
+      s_room.setCursor(4 + ox, 6 + oy);
+      s_room.print(s_setupHost[0] ? s_setupHost : "Siteye gir:");
+      s_room.setCursor(4 + ox, 22 + oy);
+      s_room.print("Kurulum kodu:");
+      s_room.setTextSize(2);
+      const int cw = (int)strlen(s_setupCode) * 12;
+      int cx = (kW - cw) / 2;
+      if (cx < 4) cx = 4;
+      s_room.setCursor(cx + ox, 38 + oy);
+      s_room.print(s_setupCode);
+      s_room.setTextSize(1);
+    } else {
+      s_room.fillRect(8 + ox, 22 + oy, 112, 20, SSD1306_BLACK);
+      s_room.drawRect(8 + ox, 22 + oy, 112, 20, SSD1306_WHITE);
+      s_room.setTextSize(1);
+      s_room.setTextColor(SSD1306_WHITE);
+      s_room.setCursor(18 + ox, 28 + oy);
+      s_room.print("Isim bekleniyor");
+    }
   } else if (s_deadFloor) {
     // K6: oda bitmap üzerine koyu örtü + yerde siluet (agent yok)
     for (int y = 0; y < kH; y++) {
@@ -307,6 +333,9 @@ bool roomViewBegin() {
   s_portalRadio = false;
   s_portalSsid[0] = 0;
   s_portalPass[0] = 0;
+  s_portalNotice[0] = 0;
+  s_setupHost[0] = 0;
+  s_setupCode[0] = 0;
   return true;
 }
 
@@ -331,12 +360,14 @@ DespRoom roomViewGet() { return s_roomId; }
 
 void roomViewSet(DespRoom room) {
   if (room >= DespRoom::Count) room = DespRoom::Hol;
+  if (room != s_roomId) oledCareOnSceneChange();
   s_roomId = room;
 }
 
 void roomViewNext() {
   uint8_t n = static_cast<uint8_t>(s_roomId) + 1;
   if (n >= static_cast<uint8_t>(DespRoom::Count)) n = 0;
+  oledCareOnSceneChange();
   s_roomId = static_cast<DespRoom>(n);
   static const char *kNames[] = {"Yatak", "Salon", "Banyo", "Hol"};
   Serial.printf("DESP room: %s\n", kNames[n]);
@@ -363,17 +394,22 @@ void roomViewSetAway(bool on, const char *place) {
   } else {
     s_awayPlace[0] = 0;
   }
-  if (was != on) s_lastMs = 0;  // hemen çiz
+  if (was != on) {
+    oledCareOnSceneChange();
+    s_lastMs = 0;  // hemen çiz
+  }
 }
 
 bool roomViewAway() { return s_away; }
 
-void roomViewSetPortal(const char *ssid, const char *pass) {
+void roomViewSetPortal(const char *ssid, const char *pass, const char *notice) {
   s_portal = true;
   strncpy(s_portalSsid, ssid ? ssid : "", sizeof(s_portalSsid) - 1);
   s_portalSsid[sizeof(s_portalSsid) - 1] = 0;
   strncpy(s_portalPass, pass ? pass : "", sizeof(s_portalPass) - 1);
   s_portalPass[sizeof(s_portalPass) - 1] = 0;
+  strncpy(s_portalNotice, notice ? notice : "", sizeof(s_portalNotice) - 1);
+  s_portalNotice[sizeof(s_portalNotice) - 1] = 0;
   s_lastMs = 0;
 }
 
@@ -388,4 +424,17 @@ void roomViewClearPortal() {
   s_portalRadio = false;
   s_portalSsid[0] = 0;
   s_portalPass[0] = 0;
+  s_portalNotice[0] = 0;
+}
+
+void roomViewSetSetupCode(const char *host, const char *code) {
+  const char *h = host ? host : "";
+  const char *c = code ? code : "";
+  const bool changed = (strncmp(s_setupHost, h, sizeof(s_setupHost) - 1) != 0) ||
+                       (strncmp(s_setupCode, c, sizeof(s_setupCode) - 1) != 0);
+  strncpy(s_setupHost, h, sizeof(s_setupHost) - 1);
+  s_setupHost[sizeof(s_setupHost) - 1] = 0;
+  strncpy(s_setupCode, c, sizeof(s_setupCode) - 1);
+  s_setupCode[sizeof(s_setupCode) - 1] = 0;
+  if (changed) s_lastMs = 0;
 }

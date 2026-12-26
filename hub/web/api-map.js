@@ -134,7 +134,6 @@
     sleep: "Uyuyor",
     nap: "Şekerleme yapıyor",
     sekerleme: "Şekerleme yapıyor",
-    wait: "Bugünün planı bekleniyor",
     surf: "İnternette geziniyor",
     night_surf: "Gece internette geziniyor",
     social: "Sosyalleşiyor",
@@ -661,7 +660,7 @@
     }
     try {
       if (t) window.sessionStorage.setItem(TOKEN_KEY, t);
-      else t = window.sessionStorage.getItem(TOKEN_KEY) || "";
+      else t = window.sessionStorage.getItem(TOKEN_KEY) || window.localStorage.getItem(TOKEN_KEY) || "";
     } catch (_) {}
     return String(t || "").trim();
   }

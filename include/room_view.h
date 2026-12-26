@@ -20,6 +20,7 @@ bool roomViewPendingName();
 /** Dışarıda: agent çizilmez; boş oda + yer etiketi. */
 void roomViewSetAway(bool on, const char *place);
 bool roomViewAway();
-void roomViewSetPortal(const char *ssid, const char *pass);
+void roomViewSetPortal(const char *ssid, const char *pass, const char *notice = nullptr);
 void roomViewSetPortalRadio(bool radioOn);  // SoftAP yayın açık/kapalı (OLED satırı)
 void roomViewClearPortal();
+void roomViewSetSetupCode(const char *host, const char *code);

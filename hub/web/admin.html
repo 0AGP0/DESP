@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0e">
+<title>DESP · Yönetim</title>
+<link rel="icon" href="/web/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Syne:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/web/auth.css?v=20261226b">
+<link rel="stylesheet" href="/web/admin.css?v=20261226a">
+</head>
+<body class="admin-body">
+  <section id="admin-gate" class="auth-shell">
+    <main class="auth-main">
+      <header class="auth-brand"><span>DESP · Yönetim</span></header>
+      <section class="auth-card" aria-labelledby="admin-login-title">
+        <div class="auth-intro">
+          <h1 id="admin-login-title">Yönetici girişi</h1>
+          <p>Tüm kullanıcıları, cihazları ve karakter durumlarını buradan yönet.</p>
+        </div>
+        <form id="admin-login-form" class="auth-form" novalidate>
+          <label class="auth-field">
+            <span>Yönetici anahtarı</span>
+            <input id="admin-token-input" type="password" required autocomplete="current-password" placeholder="Yönetici anahtarını gir">
+          </label>
+          <label class="adm-check">
+            <input id="admin-remember" type="checkbox">
+            <span>Bu tarayıcıda hatırla</span>
+          </label>
+          <div class="auth-err" role="alert" aria-live="polite"><span id="admin-login-err"></span></div>
+          <button type="submit" id="admin-login-btn" class="auth-cta">Giriş yap</button>
+        </form>
+      </section>
+      <p class="auth-hint">Anahtar yalnızca tarayıcı oturumunda saklanır; paylaşma.</p>
+    </main>
+  </section>
+
+  <div id="admin-app" class="adm-shell" hidden>
+    <header class="adm-topbar">
+      <div class="adm-topbar-left">
+        <span class="adm-logo">DESP</span>
+        <span class="adm-tag">Yönetim</span>
+        <span id="adm-clock" class="adm-clock">Yükleniyor…</span>
+      </div>
+      <div class="adm-topbar-actions">
+        <button type="button" id="btn-refresh" class="adm-btn adm-btn-ghost">Yenile</button>
+        <button type="button" id="btn-new-slot" class="adm-btn adm-btn-primary">+ Yeni kullanıcı</button>
+        <button type="button" id="btn-logout" class="adm-btn adm-btn-ghost">Çıkış</button>
+      </div>
+    </header>
+
+    <main class="adm-main">
+      <section class="adm-cards" aria-label="Sistem özeti">
+        <article class="adm-card" id="card-health">
+          <div class="adm-card-label">Sunucu</div>
+          <div class="adm-card-value" id="val-health">—</div>
+          <div class="adm-card-sub" id="sub-health">—</div>
+        </article>
+        <article class="adm-card" id="card-budget">
+          <div class="adm-card-label">Yapay zekâ bütçesi</div>
+          <div class="adm-card-value" id="val-budget">—</div>
+          <div class="adm-bar"><div class="adm-bar-fill" id="bar-budget"></div></div>
+          <div class="adm-card-sub" id="sub-budget">—</div>
+        </article>
+        <article class="adm-card" id="card-chars">
+          <div class="adm-card-label">Karakterler</div>
+          <div class="adm-card-value" id="val-chars">—</div>
+          <div class="adm-card-sub" id="sub-chars">—</div>
+        </article>
+        <article class="adm-card" id="card-devices">
+          <div class="adm-card-label">Cihazlar</div>
+          <div class="adm-card-value" id="val-devices">—</div>
+          <div class="adm-card-sub" id="sub-devices">—</div>
+        </article>
+      </section>
+
+      <section class="adm-toolbar" aria-label="Filtre ve arama">
+        <div class="adm-filters" role="tablist" aria-label="Durum filtresi">
+          <button type="button" class="adm-filter is-active" data-filter="all">Tümü <span id="cnt-all">0</span></button>
+          <button type="button" class="adm-filter" data-filter="living">Yaşayanlar <span id="cnt-living">0</span></button>
+          <button type="button" class="adm-filter" data-filter="pending">Kurulum bekleyenler <span id="cnt-pending">0</span></button>
+          <button type="button" class="adm-filter" data-filter="empty">Boş slotlar <span id="cnt-empty">0</span></button>
+          <button type="button" class="adm-filter" data-filter="offline">Çevrimdışı cihazlar <span id="cnt-offline">0</span></button>
+        </div>
+        <label class="adm-search">
+          <span class="sr-only">Ara</span>
+          <input id="adm-search" type="search" placeholder="İsim, kullanıcı adı, cihaz veya kod ara…">
+        </label>
+      </section>
+
+      <section class="adm-list-wrap" aria-label="Kullanıcı ve karakter listesi">
+        <div class="adm-table-wrap">
+          <table class="adm-table">
+            <thead>
+              <tr>
+                <th>Karakter</th>
+                <th>Cihaz ve kurulum</th>
+                <th>Şimdi</th>
+                <th>Durum</th>
+                <th>Ekonomi</th>
+                <th>Giriş bilgisi</th>
+                <th class="adm-th-actions">İşlemler</th>
+              </tr>
+            </thead>
+            <tbody id="adm-tbody"></tbody>
+          </table>
+        </div>
+        <div id="adm-mobile-list" class="adm-mobile-list"></div>
+        <div id="adm-empty" class="adm-empty" hidden>Bu filtrede gösterilecek kayıt yok.</div>
+      </section>
+    </main>
+  </div>
+
+  <div id="drawer-backdrop" class="adm-backdrop" hidden></div>
+  <aside id="adm-drawer" class="adm-drawer" aria-labelledby="drawer-title" hidden>
+    <header class="adm-drawer-head">
+      <div>
+        <h2 id="drawer-title">—</h2>
+        <div id="drawer-sub" class="adm-drawer-sub"></div>
+      </div>
+      <button type="button" id="drawer-close" class="adm-icon-btn" aria-label="Kapat">×</button>
+    </header>
+    <div class="adm-drawer-tabs" role="tablist">
+      <button type="button" class="adm-dtab is-active" data-dtab="summary">Özet</button>
+      <button type="button" class="adm-dtab" data-dtab="manage">Yönetim</button>
+    </div>
+    <div id="drawer-body" class="adm-drawer-body"></div>
+  </aside>
+
+  <div id="modal-backdrop" class="adm-backdrop" hidden></div>
+  <section id="new-slot-modal" class="adm-modal" role="dialog" aria-modal="true" aria-labelledby="new-slot-title" hidden>
+    <header class="adm-modal-head">
+      <h2 id="new-slot-title">Yeni kullanıcı ekle</h2>
+      <button type="button" id="modal-close" class="adm-icon-btn" aria-label="Kapat">×</button>
+    </header>
+    <form id="new-slot-form" class="auth-form" novalidate>
+      <label class="auth-field">
+        <span>Kullanıcı adı (isteğe bağlı)</span>
+        <input id="new-slot-user" type="text" autocomplete="off" placeholder="Boş bırakılırsa otomatik verilir">
+        <small>Özel ad verirsen bu slot otomatik cihaz atamasına ayrılmaz.</small>
+      </label>
+      <label class="auth-field">
+        <span>4 haneli şifre (isteğe bağlı)</span>
+        <input id="new-slot-pin" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Boş bırakılırsa otomatik üretilir" class="auth-pin">
+      </label>
+      <div class="auth-err" role="alert"><span id="new-slot-err"></span></div>
+      <div class="adm-modal-actions">
+        <button type="button" id="modal-cancel" class="adm-btn adm-btn-ghost">Vazgeç</button>
+        <button type="submit" id="new-slot-submit" class="adm-btn adm-btn-primary">Oluştur</button>
+      </div>
+    </form>
+  </section>
+
+  <div id="adm-toast" class="adm-toast" role="status" aria-live="polite" hidden></div>
+
+<script src="/web/admin.js?v=20261226a"></script>
+</body>
+</html>

@@ -41,8 +41,33 @@ def new_portal_pin() -> str:
     return f"{secrets.randbelow(9000) + 1000}"
 
 
+def normalize_setup_code(raw: str) -> str:
+    return re.sub(r"\D", "", (raw or "").strip())
+
+
+def new_setup_code(used: set[str] | None = None) -> str:
+    """Cihaz OLED ekranında gösterilecek benzersiz 4 haneli kurulum kodu."""
+    taken = set(used or ())
+    for _ in range(256):
+        code = f"{secrets.randbelow(9000) + 1000}"
+        if code not in taken:
+            return code
+    for n in range(1000, 10000):
+        code = str(n)
+        if code not in taken:
+            return code
+    return f"{secrets.randbelow(9000) + 1000}"
+
+
 def normalize_portal_user(raw: str) -> str:
     return re.sub(r"\s+", "", (raw or "").strip().lower())
+
+
+def normalize_login_key(raw: str) -> str:
+    """Türkçe büyük/küçük harf duyarsız giriş anahtarı (İ→i, I→ı)."""
+    s = unicodedata.normalize("NFC", (raw or "").strip())
+    s = s.replace("İ", "i").replace("I", "ı").casefold()
+    return re.sub(r"\s+", " ", s)
 
 
 def normalize_portal_pin(raw: str) -> str:
@@ -55,6 +80,7 @@ def empty_slot(
     *,
     portal_user: str | None = None,
     portal_pin: str | None = None,
+    reserved: bool = False,
 ) -> dict:
     """Hayatı başlamamış ürün slotu (+ önceden tanımlı portal hesabı)."""
     return {
@@ -69,6 +95,9 @@ def empty_slot(
         "viewer_token": None,
         "device_id": None,
         "device_secret": None,
+        "setup_code": None,
+        "reserved": bool(reserved),
+        "pending_device_id": None,
         "portal_user": normalize_portal_user(portal_user or ""),
         "portal_pin": normalize_portal_pin(portal_pin or "") or new_portal_pin(),
     }
@@ -85,8 +114,13 @@ def ensure_member_fields(row: dict, *, life_started_default: bool) -> dict:
     out.setdefault("viewer_token", None)
     out.setdefault("device_id", None)
     out.setdefault("device_secret", None)
-    if out.get("life_started") and not out.get("viewer_token"):
-        out["viewer_token"] = new_token()
+    out.setdefault("setup_code", None)
+    out["reserved"] = bool(out.get("reserved", False))
+    out.setdefault("pending_device_id", None)
+    if out.get("life_started"):
+        out["setup_code"] = None
+        if not out.get("viewer_token"):
+            out["viewer_token"] = new_token()
     # Portal: yoksa üret (eski cast yükseltme); admin sonradan değiştirebilir
     if not normalize_portal_user(str(out.get("portal_user") or "")):
         # desp-cast-03 → u03

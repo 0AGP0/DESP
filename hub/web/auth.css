@@ -158,3 +158,104 @@ body.auth {
   line-height: 19px;
   color: var(--on-surface-variant);
 }
+.auth-pin-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.auth-pin-wrap input {
+  padding-right: 68px;
+}
+.auth-pin-toggle {
+  position: absolute;
+  right: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: 500 13px/1 var(--font-body);
+  cursor: pointer;
+}
+.auth-pin-toggle:hover,
+.auth-pin-toggle:focus-visible {
+  color: var(--on-surface);
+  background: rgba(255, 255, 255, 0.06);
+  outline: none;
+}
+.auth-sep {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.auth-sep::before,
+.auth-sep::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--outline);
+}
+.auth-secondary {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-control);
+  background: var(--surface-container-low);
+  color: var(--on-surface);
+  font: 600 15px/20px var(--font-body);
+  cursor: pointer;
+  transition: border-color 120ms ease-out, background 120ms ease-out;
+}
+.auth-secondary:hover,
+.auth-secondary:active {
+  border-color: var(--primary);
+  background: var(--surface-lift);
+}
+.auth-secondary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.auth-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.auth-step {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(232, 184, 74, 0.14);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+.auth-back {
+  border: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--on-surface-variant);
+  font: 500 13px/18px var(--font-body);
+  cursor: pointer;
+}
+.auth-back:hover,
+.auth-back:focus-visible {
+  color: var(--on-surface);
+  outline: none;
+}
+.auth-code {
+  text-align: center;
+  letter-spacing: 0.45em;
+  padding-left: 24px !important;
+  font-size: 24px !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
+}
+.auth-card[hidden] { display: none; }

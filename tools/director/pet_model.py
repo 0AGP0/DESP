@@ -182,11 +182,11 @@ def food_note(name: str, species: str) -> str:
     return f"{who} maması"
 
 
-_SPECIES_WORDS = {
-    "kedi": ("kedi", "cat", "kitten"),
-    "köpek": ("köpek", "kopek", "dog", "puppy"),
-    "balık": ("balık", "balik", "fish"),
-    "tavşan": ("tavşan", "tavsan", "rabbit", "bunny"),
+_SPECIES_PATTERNS: dict[str, tuple[str, ...]] = {
+    "kedi": (r"kedi(?:si|sin[aei]|sinden|sinde|yi|ye|nin|nde|nden|ler(?:i|in|e)?|m(?:i|e|in)?|n(?:i|e|in)?)?", r"cats?", r"kittens?"),
+    "köpek": (r"köpe[kğ](?:i|im(?:i|e|in)?|in(?:i|e)?|e|ler(?:i|in|e)?|te|ten)?", r"kope[kg](?:i|im|in|e|ler)?", r"dogs?", r"pupp(?:y|ies)"),
+    "balık": (r"balı[kğ](?:ı|ım(?:ı|a|ın)?|ın(?:ı|a)?|a|lar(?:ı|ın|a)?|ta|tan)?", r"bali[kg](?:i|im|in|a|lar)?", r"fish(?:es)?"),
+    "tavşan": (r"tavşan(?:ı|ım(?:ı|a|ın)?|ın(?:ı|a)?|a|lar(?:ı|ın|a)?|da|dan)?", r"tavsan(?:i|im|in|a|lar)?", r"rabbits?", r"bunn(?:y|ies)"),
 }
 
 
@@ -207,10 +207,10 @@ def text_invents_pet(text: str, pet) -> bool:
     if not t:
         return False
     species = str(p.get("species") or "").strip()
-    for other, words in _SPECIES_WORDS.items():
+    for other, pats in _SPECIES_PATTERNS.items():
         if other == species:
             continue
-        if any(re.search(rf"(^|[^a-zçğıöşü]){re.escape(w)}([^a-zçğıöşü]|$)", t) for w in words):
+        if any(re.search(rf"(^|[^a-zçğıöşü])(?:{pat})([^a-zçğıöşü]|$)", t) for pat in pats):
             return True
     if food_word(species) == "Yem" and re.search(r"(^|[^a-zçğıöşü])mama", t):
         return True
@@ -232,8 +232,11 @@ def talk_invents_pet(
         if not p:
             continue
         name = str(p.get("name") or "").strip().lower()
+        owner_raw = str(p.get("owner_name") or "").strip().lower()
+        owner_first = owner_raw.split()[0] if owner_raw else ""
         named = bool(name) and (name in current or name in blob_recent)
-        if named and text_invents_pet(text, p):
+        owner_mentioned = bool(owner_first) and (owner_first in current or owner_first in blob_recent)
+        if (named or owner_mentioned) and text_invents_pet(text, p):
             return True
     return False
 

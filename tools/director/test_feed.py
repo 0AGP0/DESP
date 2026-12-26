@@ -509,6 +509,68 @@ class FeedSocialTests(unittest.TestCase):
         self.assertEqual(got, [])
         self.assertEqual(len(self.feed.get_post(p["id"]).get("comments") or []), 0)
 
+    def test_media_resolve_canonical_url_deduplicates_query_params(self):
+        import media_resolve as mr
+
+        cache_file = Path(self.tmp.name) / "media_cache.json"
+        u1 = "https://images.unsplash.com/photo-123456?ixid=AAA&w=1080"
+        u2 = "https://images.unsplash.com/photo-123456?ixid=BBB&w=1080"
+        u3 = "https://images.unsplash.com/photo-999999?ixid=CCC&w=1080"
+        with patch.object(mr, "_pexels", return_value=[]), patch.object(mr, "_unsplash", return_value=[u2, u3]):
+            picked = mr.resolve_image_url(
+                "coffee desk", cache_path=cache_file, unsplash_key="k", used_urls={u1},
+            )
+        self.assertEqual(picked, u3)
+
+    def test_post_rejects_peer_pet_species_hallucination(self):
+        """Refik'in evcili yokken Haldun'un balığını kedi diye paylaşması reddedilir."""
+        client = FakeClient([
+            json.dumps({
+                "share": True,
+                "caption": "Haldun'un kedisi çok sevimli, az önce onu konuştuk.",
+                "image_query": "cute cat window",
+            })
+        ])
+        ag = {
+            "alive": True, "mood": 75, "depression": 0, "money": 9000,
+            "current_room": "Salon", "pet": None, "orders": [], "savings_goal": None,
+        }
+        peer_pets = [{"owner_name": "Haldun Fikret", "name": "Mırnav", "species": "balık", "alive": True}]
+        with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+            post = feed_soc.try_create_post(
+                feed=self.feed, character=self.cast[1], ag=ag, day="2026-12-06", minute=720,
+                digest="", episodes=[], surf_huds=[], client=client, budget=self.budget,
+                peer_pets=peer_pets,
+            )
+        self.assertIsNone(post)
+
+    def test_run_daily_posts_respects_awake_ids_and_does_not_seal_when_sleeping(self):
+        """Uyurken (awake_ids boş) 0 post atar ve günü mühürlemez; uyanınca gerçek saatle paylaşır."""
+        class W:
+            def get_agent(self, aid):
+                return {"alive": True, "mood": 80, "depression": 0, "money": 9000, "current_room": "Salon", "pet": None, "orders": []}
+
+        client = FakeClient([
+            json.dumps({"share": True, "caption": "Kahve demledim.", "image_query": ""}),
+        ])
+        with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+            first = feed_soc.run_daily_posts(
+                feed=self.feed, cast=self.cast, world=W(), social=self.social,
+                day="2026-12-06", minute=15, client=client, budget=self.budget,
+                surf_hud_fn=None, awake_ids=set(),
+            )
+            self.assertEqual(first, [])
+            self.assertNotEqual(self.feed.data.get("meta", {}).get("posts_done_day"), "2026-12-06")
+
+            second = feed_soc.run_daily_posts(
+                feed=self.feed, cast=self.cast, world=W(), social=self.social,
+                day="2026-12-06", minute=540, client=client, budget=self.budget,
+                surf_hud_fn=None, awake_ids={"a1"},
+            )
+        self.assertEqual(len(second), 1)
+        self.assertEqual(second[0]["minute"], 540)
+        self.assertEqual(second[0]["author_id"], "a1")
+
 
 if __name__ == "__main__":
     unittest.main()

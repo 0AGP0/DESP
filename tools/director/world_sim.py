@@ -77,6 +77,39 @@ BATHROOM_INTERRUPT_HYGIENE = 8  # cihazın günlük yıkanma kesicisi (ajandaya 
 # İhtiyaç bantları (yüksek = iyi). Hub alert + web tile aynı SSOT.
 NEED_BANDS = dict(npol.WATCH)
 NEED_ALERT_LABELS = npol.ALERT_LABELS
+
+
+def agent_alerts(ag: dict) -> list[dict]:
+    """Karakter uyarıları (SSOT): ihtiyaç, sağlık, hastalık, kira, borç, ruh hali."""
+    if not ag.get("alive", True):
+        return [{"level": "bad", "text": "Vefat etti"}]
+    alerts: list[dict] = []
+    needs = ag.get("needs") or {}
+    bad_th = int(NEED_BANDS["bad"])
+    warn_th = int(NEED_BANDS["warn"])
+    for key, label in NEED_ALERT_LABELS:
+        v = int(needs.get(key) or 0)
+        if v < bad_th:
+            alerts.append({"level": "bad", "text": f"{label} kritik ({v})"})
+        elif v < warn_th:
+            alerts.append({"level": "warn", "text": f"{label} düşük ({v})"})
+    health = int(ag.get("health") if ag.get("health") is not None else 100)
+    if health < bad_th:
+        alerts.append({"level": "bad", "text": f"Sağlık kritik ({health})"})
+    elif health < warn_th:
+        alerts.append({"level": "warn", "text": f"Sağlık düşük ({health})"})
+    illness = int(ag.get("illness") or 0)
+    if illness >= 60:
+        alerts.append({"level": "bad", "text": f"Hastalık ağır ({illness})"})
+    elif illness >= 35:
+        alerts.append({"level": "warn", "text": f"Hasta ({illness})"})
+    if int(ag.get("rent_due_in_days") or 99) <= 2:
+        alerts.append({"level": "warn", "text": f"Kira {ag.get('rent_due_in_days')} gün içinde"})
+    if int(ag.get("debt") or 0) > 0:
+        alerts.append({"level": "warn", "text": f"Borç {ag.get('debt')}"})
+    if int(ag.get("depression") or 0) >= 50:
+        alerts.append({"level": "bad", "text": "Ruh hali ağır"})
+    return alerts
 # Öğün SSOT: agenda_model.is_meal_block / MEAL_INTENTS+ATOMS — burada kopya yok
 HARD_INTERRUPT_MIN = npol.HARD_INTERRUPT_MIN
 SLEEP_BLADDER_RESOLVE_MIN = npol.SLEEP_BLADDER_RESOLVE_MIN
@@ -984,12 +1017,17 @@ class WorldState:
             win = slm.sleep_window(agenda)
             if win:
                 return bool(slm.in_night_window(minute, win))
+        win = ag.get("_continuity_win") if isinstance(ag.get("_continuity_win"), dict) else None
+        if win:
+            if win.get("morning_only"):
+                return int(minute) < int(win.get("wake") or 0)
+            return bool(slm.in_night_window(minute, win))
         flag = ag.get("_needs_asleep")
         if flag is True:
             return True
         if flag is False:
             return False
-        return minute < 450 or minute >= 1380
+        return False
 
     @staticmethod
     def sleep_bladder_probs(ag: dict, bladder: float) -> tuple[float, float]:
@@ -1334,19 +1372,21 @@ class WorldState:
                     o.get("status") == "kapida" and str(o.get("kind") or "") == "food"
                     for o in (ag.get("orders") or [])
                 )
-                fed_before = ag.get("meal_fed_day")
-                if has_kapida_food:
+                acked_food = (
                     self.ack_door_take(agent_id, day, food=True, parcel=False, minute=minute)
+                    if has_kapida_food else []
+                )
                 stock = ag.get("food_stock") or []
-                ate = bool(has_kapida_food and fed_before != day and ag.get("meal_fed_day") == day)
-                for entry in list(stock):
-                    if isinstance(entry, dict) and int(entry.get("portions") or 0) > 0:
-                        entry["portions"] = int(entry["portions"]) - 1
-                        if entry["portions"] <= 0:
-                            stock.remove(entry)
-                            self._mark_food_order_eaten(ag, entry, day)
-                        ate = True
-                        break
+                ate = bool(any(o.get("eaten_on_delivery") for o in acked_food))
+                if not ate:
+                    for entry in list(stock):
+                        if isinstance(entry, dict) and int(entry.get("portions") or 0) > 0:
+                            entry["portions"] = int(entry["portions"]) - 1
+                            if entry["portions"] <= 0:
+                                stock.remove(entry)
+                                self._mark_food_order_eaten(ag, entry, day)
+                            ate = True
+                            break
                 # Histerezis: relief veto bandının üstüne çıksın
                 # meal_fed_credit YOK — hard relief hunger boost; çift öğün kredisi yok
                 boost = 55 if ate else 35
@@ -2174,7 +2214,8 @@ class WorldState:
                     "portions": portions,
                     "ordered_day": o.get("day"),
                 })
-                if ag.get("meal_fed_day") != day:
+                if not o.get("eaten_on_delivery"):
+                    o["eaten_on_delivery"] = True
                     self.consume_or_order_meal(agent_id, day, "meal")
                     # Öğün bloğu bitmiş olsa da kapıdan yenen porsiyon sonraki dilimde doyursun
                     if int(ag.get("meal_fed_credit") or 0) <= 0:
@@ -2428,16 +2469,15 @@ class WorldState:
             self.add_thought(ag, "social_neglect", "kimseyle yeterince bağ kuramadı", -6, days=1)
 
         if ag["illness"] > 0:
-            # İlaç uyanık bakım dakikasında alınır; gece yarışı ilaçsız işler.
+            # İlaç uyanık bakım dakikasında alınır; gece yarışı ilaçsız işler, ilaç alınınca telafi edilir.
             took_meds = ag.get("meds_day") == day
             med = self._inflated(MEDICINE_COST, day)
-            if (not took_meds) and ag["illness"] >= 30 and ag["money"] >= med:
-                ag["_medicine_pending"] = {"day": day, "cost": med}
             # Hastalık vs bağışıklık yarışı (dinlenme + ilaç belirleyici)
             rest_bonus = 10 if n["energy"] >= 55 else 0
             med_bonus = 18 if took_meds else 0
             cap = agem.immunity_cap(int(ag.get("age") or 30))
             ag["immunity"] = int(_clamp(ag["immunity"] + 8 + rest_bonus + med_bonus - tier.immunity_penalty, 0, cap))
+            rise = 0
             if ag["immunity"] >= cap:
                 ag["illness"] = max(0, ag["illness"] - 25)
                 if ag["illness"] == 0:
@@ -2452,6 +2492,12 @@ class WorldState:
                 if ag["illness"] >= 40:
                     ag["health"] = max(0, ag["health"] - 6)
                     self.add_thought(ag, "illness_pain", "hasta ve bitkin hissediyor", -12, days=2)
+            if (not took_meds) and ag["illness"] >= 30 and ag["money"] >= med:
+                ag["_medicine_pending"] = {
+                    "day": day,
+                    "cost": med,
+                    "illness_relief": min(6, rise) if rise > 0 else 6,
+                }
         else:
             # İyi bakımda sağlık toparlanır
             if hunger_h < npol.HARM_HOURS_BILL and hygiene_h < npol.HARM_HOURS_BILL and tier.name == "normal":
@@ -2684,10 +2730,10 @@ class WorldState:
         return "", [], None
 
     @staticmethod
-    def _segment_end(agenda: dict | None, t: int, until: int) -> int:
+    def _segment_end(agenda: dict | None, t: int, until: int, continuity_win: dict | None = None) -> int:
         """[t, until) içinde bir sonraki politika sınırı; yoksa until.
 
-        Blok start/end + gece/gündüz (450/1380 veya sleep_window) — uzun boşlukta
+        Blok start/end + gece/gündüz (sleep_window veya son yaşanan gece) — uzun boşlukta
         tüm aralığı tek 'uyku' dilimi saymamak için.
         """
         best = until
@@ -2702,10 +2748,16 @@ class WorldState:
                 best = s
             if t < e < best:
                 best = e
-        cuts = [450, 1380]
         win = slm.sleep_window(agenda) if agenda else None
-        if win:
+        if win is None and isinstance(continuity_win, dict):
+            win = continuity_win
+        cuts: list[int] = []
+        if win and win.get("morning_only"):
+            cuts.append(int(win.get("wake") or 0))
+        elif win:
             cuts.extend([int(win.get("bedtime") or 0), int(win.get("wake") or 0)])
+        elif agenda:
+            cuts = [450, 1380]
         for c in cuts:
             if t < c < best:
                 best = c
@@ -2758,11 +2810,15 @@ class WorldState:
         t1 = min(1440, int(to_min))
         if t1 <= t0:
             return
+        ag = self.get_agent(agent_id)
+        continuity_win = None
+        if not agenda and isinstance(ag.get("_continuity_win"), dict):
+            continuity_win = ag.get("_continuity_win")
         while t0 < t1:
             chunk_end = min(t1, t0 + INTEGRATE_CHUNK_MAX)
             t = t0
             while t < chunk_end:
-                end = self._segment_end(agenda, t, chunk_end)
+                end = self._segment_end(agenda, t, chunk_end, continuity_win=continuity_win)
                 if end <= t:
                     end = chunk_end
                 self._apply_needs_segment(
@@ -2819,7 +2875,12 @@ class WorldState:
         is_night = False
         if not intent:
             win = slm.sleep_window(agenda) if agenda else None
-            is_night = slm.in_night_window(minute, win) if win else (minute < 450 or minute >= 1380)
+            if win is None:
+                win = ag.get("_continuity_win") if isinstance(ag.get("_continuity_win"), dict) else None
+            if win and win.get("morning_only"):
+                is_night = int(minute) < int(win.get("wake") or 0)
+            else:
+                is_night = slm.in_night_window(minute, win) if win else False
         asleep = intent == "sleep" or "uyu" in atoms or is_night
         ag["_needs_asleep"] = bool(asleep)
 
@@ -3075,6 +3136,9 @@ class WorldState:
             win = slm.sleep_window(agenda)
             if win:
                 return int(win["wake"])
+        win = ag.get("_continuity_win") if isinstance(ag.get("_continuity_win"), dict) else None
+        if win and win.get("wake") is not None:
+            return int(win["wake"])
         facets = pers.normalize_traits(traits)
         prefs = slm.rhythm_prefs(
             chronotype=float(facets.get("chronotype", 0.5)),
@@ -3226,11 +3290,21 @@ class WorldState:
         if not isinstance(pending, dict) or pending.get("day") != day:
             return
         cost = int(pending.get("cost") or 0)
+        relief = int(pending.get("illness_relief") if pending.get("illness_relief") is not None else 6)
         ag.pop("_medicine_pending", None)
         if cost <= 0 or ag["illness"] < 30 or ag["money"] < cost or ag.get("meds_day") == day:
             return
         ag["money"] -= cost
         ag["meds_day"] = day
+        cap = agem.immunity_cap(int(ag.get("age") or 30))
+        ag["immunity"] = int(_clamp(int(ag.get("immunity") or 0) + 18, 0, cap))
+        if relief > 0:
+            ag["illness"] = max(0, int(ag["illness"]) - relief)
+        if ag["immunity"] >= cap and ag["illness"] > 0:
+            ag["illness"] = max(0, int(ag["illness"]) - 25)
+            if ag["illness"] == 0:
+                ag["immunity"] = 0
+                self.add_thought(ag, "recovered", "hastalığı atlattı", +8, days=2)
         self._log_econ(ag, day, "medicine", -cost, "eczane / ilaç",
                        detail=f"Hastalık seviyesi {ag['illness']}/100")
         self._push_rich(
@@ -3239,8 +3313,6 @@ class WorldState:
             lines=[f"Hastalık seviyesi: {ag['illness']}/100 · bağışıklık desteği +18"],
             ref=f"med:{day}",
         )
-        cap = agem.immunity_cap(int(ag.get("age") or 30))
-        ag["immunity"] = int(_clamp(int(ag.get("immunity") or 0) + 18, 0, cap))
 
     def _apply_counseling_lived(self, ag: dict, day: str) -> None:
         pending = ag.get("_counseling_pending")
@@ -3323,7 +3395,7 @@ class WorldState:
         return bool(paid)
 
     def thaw_wait_day(self, agent_id: str, day: str, traits: dict | None = None) -> None:
-        """Plan gelince bekletilen hastalık ve yatırım muhasebesini bir kez uygular."""
+        """Plan gelince bekletilen yatırım muhasebesini bir kez uygular."""
         ag = self.get_agent(agent_id)
         if ag.get("_wait_thaw_day") != day:
             return
@@ -3331,16 +3403,74 @@ class WorldState:
         rng = _rng_for(f"{day}|{agent_id}|world")
         events: list[str] = []
         self._step_investment(ag, day, t, rng, events)
-        self._step_physical_health(ag, day, events)
         ag.pop("_wait_thaw_day", None)
 
     def _lived_wait_rent_only(self, ag: dict, day: str, minute: int) -> dict:
+        """Plan yokken kira, evcil, ilaç ve kapı teslimi sürer; yeni sipariş/yatırım yok."""
         out: dict = {"applied": [], "shop": None, "events": []}
         lived = ag.get("_lived") if isinstance(ag.get("_lived"), dict) else None
         if not lived or lived.get("day") != day:
+            if self.pay_rent_without_agenda(ag["agent_id"], day, minute):
+                out["applied"].append("rent")
             return out
+        win = ag.get("_continuity_win") if isinstance(ag.get("_continuity_win"), dict) else None
+        wake = int((win or {}).get("wake") or 0)
+        asleep_now = self.agent_asleep_at(ag["agent_id"], minute, None)
         if self.pay_rent_without_agenda(ag["agent_id"], day, minute):
             out["applied"].append("rent")
+        if asleep_now or minute < wake:
+            return out
+        self.advance_orders_to_door(ag["agent_id"], day, minute)
+        away = (ag.get("presence") or "home") == "away"
+        if not away:
+            def _ready_take(order: dict) -> bool:
+                if order.get("status") != "kapida":
+                    return False
+                arr_day = str(order.get("arrived_day") or day)
+                if arr_day < day:
+                    return True
+                if arr_day > day:
+                    return False
+                if order.get("arrived_min") is None:
+                    return True
+                return int(minute) > int(order.get("arrived_min") or 0)
+
+            take_food = any(
+                str(o.get("kind") or "") == "food" and _ready_take(o)
+                for o in (ag.get("orders") or [])
+            )
+            take_parcel = any(
+                str(o.get("kind") or "") != "food" and _ready_take(o)
+                for o in (ag.get("orders") or [])
+            )
+            if take_food or take_parcel:
+                taken = self.ack_door_take(
+                    ag["agent_id"], day, food=take_food, parcel=take_parcel, minute=minute,
+                    due_only=True,
+                )
+                if taken:
+                    out["applied"].append("door_take")
+        done = self._lived_done(ag, day)
+        prev_lived = ag.get("_lived_minute")
+        ag["_lived_minute"] = int(minute)
+        try:
+            if "medicine" not in done:
+                self._apply_medicine_lived(ag, day)
+                self._mark_lived(ag, day, "medicine")
+                out["applied"].append("medicine")
+            if "pet" not in done:
+                rng = _rng_for(f"{day}|{ag['agent_id']}|pet")
+                traits = pers.normalize_traits(ag.get("traits") if isinstance(ag.get("traits"), dict) else None)
+                pet_event = self._step_pet(ag, day, pers.life_axes(traits), rng, out["events"])
+                self._mark_lived(ag, day, "pet")
+                if pet_event:
+                    out["applied"].append("pet")
+                    out["pet_event"] = pet_event
+        finally:
+            if prev_lived is None:
+                ag.pop("_lived_minute", None)
+            else:
+                ag["_lived_minute"] = prev_lived
         return out
 
     def apply_due_lived_actions(
@@ -3641,9 +3771,8 @@ class WorldState:
         delivered, used_items, sold_items = 0, 0, 0
         self.prune_orders(ag, day)
 
-        # 5) Fiziksel sağlık & hastalık
-        if not wait_day:
-            self._step_physical_health(ag, day, events)
+        # 5) Fiziksel sağlık & hastalık — plansız günde de yaşanır
+        self._step_physical_health(ag, day, events)
 
         # 5.5) L4 yaşam amacı ilerlemesi (host; LLM bildiremez)
         goal_res = self._step_life_goal(ag, day, agenda, t, bonds or {}, events)
@@ -3956,95 +4085,103 @@ class WorldState:
             else 1
         )
         bulk_unit = int(round(unit_normal * 0.88))
-        if bulk_portions > 1 and ag["money"] >= bulk_unit * bulk_portions + rent_buf:
-            total = bulk_unit * bulk_portions
-            ag["money"] -= total
-            ag["meal_ordered_day"] = day
-            self._log_econ(
-                ag, day, "food", -total, f"yemek siparişi: {item}",
-                detail=f"{rest} · {bulk_portions} porsiyon · yolda",
-            )
-            order = {
-                "id": f"food-{day}-{agent_id}-{len(ag.get('orders') or []) + 1}",
-                "kind": "food",
-                "item": item,
-                "shop": rest,
-                "price": total,
-                "day": day,
-                "status": "yolda",
-                "eta_min": 45,
-                "ordered_min": int(ag.get("_meal_order_minute") or 0),
-                "portions": bulk_portions,
-            }
-            ag.setdefault("orders", []).append(order)
-            return {
-                "mode": "order_delivery",
-                "item": item,
-                "restaurant": rest,
-                "portions_ordered": bulk_portions,
-                "portions_left": 0,
-                "cost": total,
-                "order_id": order["id"],
-                "lines": [
-                    f"Dışardan söyledi: {item} ({rest}) · −{total} ₺",
-                    f"{bulk_portions} porsiyon paket · kurye yolda",
-                    "Kurye yolda — kapıya gelince alınacak",
-                ],
-            }
+        order_min = ag.get("_meal_order_minute")
+        prev_lived = ag.get("_lived_minute")
+        if order_min is not None and prev_lived is None:
+            ag["_lived_minute"] = int(order_min)
+        try:
+            if bulk_portions > 1 and ag["money"] >= bulk_unit * bulk_portions + rent_buf:
+                total = bulk_unit * bulk_portions
+                ag["money"] -= total
+                ag["meal_ordered_day"] = day
+                self._log_econ(
+                    ag, day, "food", -total, f"yemek siparişi: {item}",
+                    detail=f"{rest} · {bulk_portions} porsiyon · yolda",
+                )
+                order = {
+                    "id": f"food-{day}-{agent_id}-{len(ag.get('orders') or []) + 1}",
+                    "kind": "food",
+                    "item": item,
+                    "shop": rest,
+                    "price": total,
+                    "day": day,
+                    "status": "yolda",
+                    "eta_min": 45,
+                    "ordered_min": int(order_min or 0),
+                    "portions": bulk_portions,
+                }
+                ag.setdefault("orders", []).append(order)
+                return {
+                    "mode": "order_delivery",
+                    "item": item,
+                    "restaurant": rest,
+                    "portions_ordered": bulk_portions,
+                    "portions_left": 0,
+                    "cost": total,
+                    "order_id": order["id"],
+                    "lines": [
+                        f"Dışardan söyledi: {item} ({rest}) · −{total} ₺",
+                        f"{bulk_portions} porsiyon paket · kurye yolda",
+                        "Kurye yolda — kapıya gelince alınacak",
+                    ],
+                }
 
-        if ag["money"] >= unit_normal + rent_buf:
-            ag["money"] -= unit_normal
-            ag["meal_ordered_day"] = day
-            # meal_fed_day YOK — kurye gelmeden doyurma yok
-            self._log_econ(
-                ag, day, "food", -unit_normal, f"yemek siparişi: {item}",
-                detail=f"{rest} · 1 porsiyon · yolda",
-            )
-            # Anında ye yok: kurye siparişi → yolda → kapida → Take ack
-            order = {
-                "id": f"food-{day}-{agent_id}-{len(ag.get('orders') or []) + 1}",
-                "kind": "food",
-                "item": item,
-                "shop": rest,
-                "price": unit_normal,
-                "day": day,
-                "status": "yolda",
-                "eta_min": 45,
-                "ordered_min": int(ag.get("_meal_order_minute") or 0),
-            }
-            ag.setdefault("orders", []).append(order)
-            return {
-                "mode": "order_delivery",
-                "item": item,
-                "restaurant": rest,
-                "portions_ordered": 1,
-                "portions_left": 0,
-                "cost": unit_normal,
-                "order_id": order["id"],
-                "lines": [
-                    f"Dışardan söyledi: {item} ({rest}) · −{unit_normal} ₺",
-                    "Kurye yolda — kapıya gelince alınacak",
-                ],
-            }
+            if ag["money"] >= unit_normal + rent_buf:
+                ag["money"] -= unit_normal
+                ag["meal_ordered_day"] = day
+                # meal_fed_day YOK — kurye gelmeden doyurma yok
+                self._log_econ(
+                    ag, day, "food", -unit_normal, f"yemek siparişi: {item}",
+                    detail=f"{rest} · 1 porsiyon · yolda",
+                )
+                # Anında ye yok: kurye siparişi → yolda → kapida → Take ack
+                order = {
+                    "id": f"food-{day}-{agent_id}-{len(ag.get('orders') or []) + 1}",
+                    "kind": "food",
+                    "item": item,
+                    "shop": rest,
+                    "price": unit_normal,
+                    "day": day,
+                    "status": "yolda",
+                    "eta_min": 45,
+                    "ordered_min": int(order_min or 0),
+                }
+                ag.setdefault("orders", []).append(order)
+                return {
+                    "mode": "order_delivery",
+                    "item": item,
+                    "restaurant": rest,
+                    "portions_ordered": 1,
+                    "portions_left": 0,
+                    "cost": unit_normal,
+                    "order_id": order["id"],
+                    "lines": [
+                        f"Dışardan söyledi: {item} ({rest}) · −{unit_normal} ₺",
+                        "Kurye yolda — kapıya gelince alınacak",
+                    ],
+                }
 
-        if ag["money"] >= unit_cheap:
-            ag["money"] -= unit_cheap
-            ag["meal_ordered_day"] = day
-            ag["meal_fed_day"] = day
-            self._note_meal_fed(ag)
-            self._log_econ(
-                ag, day, "food_cheap", -unit_cheap, f"ekonomik yemek: {item}",
-                detail=f"{rest} · bütçe menüsü · anında yendi",
-            )
-            return {
-                "mode": "order_cheap",
-                "item": item,
-                "restaurant": rest,
-                "portions_ordered": 1,
-                "portions_left": 0,
-                "cost": unit_cheap,
-                "lines": [f"Ekonomik paket yedi: {item} ({rest}) · −{unit_cheap} ₺"],
-            }
+            if ag["money"] >= unit_cheap:
+                ag["money"] -= unit_cheap
+                ag["meal_ordered_day"] = day
+                ag["meal_fed_day"] = day
+                self._note_meal_fed(ag)
+                self._log_econ(
+                    ag, day, "food_cheap", -unit_cheap, f"ekonomik yemek: {item}",
+                    detail=f"{rest} · bütçe menüsü · anında yendi",
+                )
+                return {
+                    "mode": "order_cheap",
+                    "item": item,
+                    "restaurant": rest,
+                    "portions_ordered": 1,
+                    "portions_left": 0,
+                    "cost": unit_cheap,
+                    "lines": [f"Ekonomik paket yedi: {item} ({rest}) · −{unit_cheap} ₺"],
+                }
+        finally:
+            if order_min is not None and prev_lived is None:
+                ag.pop("_lived_minute", None)
 
         ag["needs"]["hunger"] = max(0, int(ag["needs"].get("hunger", 0)) - 25)
         self.add_thought(ag, "no_food_money", "yemek alacak parası kalmadı", -14, days=2)
@@ -4765,18 +4902,18 @@ Kurallar:
         if price <= ag["money"] - rent_reserve:
             if defer:
                 ag["_pending_shop"] = {
-                    "day": day, "shop": shop[:80], "item": item[:80],
-                    "price": price, "reason": reason[:120],
+                    "day": day, "shop": ct.truncate_natural(shop, 80), "item": ct.truncate_natural(item, 80),
+                    "price": price, "reason": ct.truncate_natural(reason, 120),
                 }
                 return {"status": "queued", "order": dict(ag["_pending_shop"])}
-            return self.place_order(agent_id, day, shop, item, price, reason)
+            return self.place_order(agent_id, day, shop, item, price, ct.truncate_natural(reason, 120))
         if price <= MAX_GOAL_PRICE:
             ag["savings_goal"] = {
-                "shop": shop[:80],
-                "item": item[:80],
+                "shop": ct.truncate_natural(shop, 80),
+                "item": ct.truncate_natural(item, 80),
                 "target_price": price,
                 "saved": max(0, ag["money"] - rent_reserve),
-                "reason": reason[:120],
+                "reason": ct.truncate_natural(reason, 120),
                 "set_day": day,
             }
             return {"status": "goal_set", "savings_goal": ag["savings_goal"]}

@@ -25,6 +25,14 @@
   };
 
   const ORDER_STATE_TR = {
+    yolda: "Yolda",
+    kapida: "Kapıda",
+    teslim: "Teslim edildi",
+    yendi: "Yendi",
+    arsiv: "Arşivlendi",
+    kullanildi: "Kullanıldı",
+    satildi: "Satıldı",
+    ordered: "Sipariş verildi",
     pending: "Hazırlanıyor",
     in_transit: "Yolda",
     delivered: "Teslim edildi",
@@ -44,26 +52,50 @@
   const INTENT_TR = {
     uyu: "Uyuyor",
     sleep: "Uyuyor",
+    nap: "Kestiriyor",
+    kestir: "Kestiriyor",
+    uyanma: "Uyanıyor",
     dinlen: "Dinleniyor",
     idle: "Dinleniyor",
+    mola: "Mola veriyor",
+    ev_huzur: "Evde dinleniyor",
     ye: "Yemek yiyor",
     eat: "Yemek yiyor",
+    meal: "Yemek yiyor",
+    kahvalti: "Kahvaltı yapıyor",
+    oglen_yemegi: "Öğle yemeği yiyor",
+    aksam_yemegi: "Akşam yemeği yiyor",
+    kahve: "Kahve içiyor",
     calis: "Çalışıyor",
+    calisma: "Çalışıyor",
+    is: "Çalışıyor",
     work: "Çalışıyor",
     pc_surf: "Bilgisayarda geziniyor",
     surf: "Bilgisayarda geziniyor",
     sosyal: "Sohbet ediyor",
     social: "Sohbet ediyor",
+    chat: "Mesajlaşıyor",
+    mesajlasma: "Mesajlaşıyor",
     dus: "Temizleniyor",
     bath: "Temizleniyor",
+    banyo: "Temizleniyor",
+    hijyen: "Temizleniyor",
     hygiene: "Temizleniyor",
+    giyinme: "Giyiniyor",
     eglence: "Eğleniyor",
     fun: "Eğleniyor",
+    hobi: "Hobiyle ilgileniyor",
+    kitap: "Kitap okuyor",
+    zihin: "Kafa dinliyor",
+    muzik: "Müzik dinliyor",
+    tv: "Televizyon izliyor",
+    oyun: "Oyun oynuyor",
     disari: "Dışarıda",
     out: "Dışarıda",
     evcil: "Evcil hayvanla ilgileniyor",
     pet: "Evcil hayvanla ilgileniyor",
     bakim: "Ev işleriyle ilgileniyor",
+    toparlanma: "Evi topluyor",
     tidy: "Evi topluyor",
     gunluk: "Günlük yazıyor",
   };
@@ -306,14 +338,14 @@
       ? "Son hata: " + String(h.last_tick_error).slice(0, 80)
       : "Son güncelleme: " + fmtAgo(h.last_tick_iso);
 
-    const used = Number(b.used || 0);
+    const used = Number(b.requests != null ? b.requests : (b.used || 0));
     const limit = Math.max(1, Number(b.limit || 1));
     const pct = Math.min(100, Math.round((used / limit) * 100));
     el.valBudget.textContent = used + " / " + limit;
     el.barBudget.style.width = pct + "%";
     el.barBudget.className =
       "adm-bar-fill" + (pct >= 90 ? " is-bad" : pct >= 70 ? " is-warn" : "");
-    el.subBudget.textContent = "Kalan: " + Math.max(0, limit - used) + " çağrı (" + (b.day || "bugün") + ")";
+    el.subBudget.textContent = "Kalan: " + Math.max(0, limit - used) + " çağrı (" + (b.pacific_day || b.day || "bugün") + ")";
 
     const aliveCount = Number(sum.alive_count || 0);
     const pendingCount = Number(sum.pending_count || 0);
@@ -432,7 +464,7 @@
           (s.rent_due_in_days != null ? "Kira " + s.rent_due_in_days + " gün" : "") + "</div>"
         : '<span class="adm-sub">—</span>';
       const liveBtn = s.status === "active"
-        ? '<a class="adm-btn adm-btn-sm" href="/web/app.html?agent=' + encodeURIComponent(s.agent_id) + '" target="_blank" rel="noopener">Canlı ekran</a>'
+        ? '<a class="adm-btn adm-btn-sm" href="/web/app.html?agent=' + encodeURIComponent(s.agent_id) + '" target="_blank">Canlı ekran</a>'
         : "";
       return (
         "<tr>" +
@@ -455,7 +487,7 @@
     el.mobileList.innerHTML = rows.map(function (s) {
       const title = s.name || s.portal_user || s.agent_id;
       const liveBtn = s.status === "active"
-        ? '<a class="adm-btn adm-btn-sm" href="/web/app.html?agent=' + encodeURIComponent(s.agent_id) + '" target="_blank" rel="noopener">Canlı ekran</a>'
+        ? '<a class="adm-btn adm-btn-sm" href="/web/app.html?agent=' + encodeURIComponent(s.agent_id) + '" target="_blank">Canlı ekran</a>'
         : "";
       return (
         '<article class="adm-mcard">' +
@@ -552,10 +584,19 @@
     const thoughts = home.thoughts || [];
     const orders = home.orders || [];
     const bonds = (home.bonds || []).slice(0, 6);
-    const episodes = (home.episodes || []).slice(-10).reverse();
+    const episodes = Array.isArray(home.life_log)
+      ? home.life_log.slice(0, 10)
+      : (home.episodes || []).slice(-10).reverse();
     const threads = (state.detailCache.threads || []).slice(0, 6);
     const pet = home.pet;
     const sleep = home.sleep;
+    const nameById = {};
+    ((state.overview && state.overview.slots) || []).forEach(function (s) {
+      if (s && s.agent_id) nameById[s.agent_id] = s.name || s.portal_user || s.agent_id;
+    });
+    (home.bonds || []).forEach(function (b) {
+      if (b && b.peer && b.peer_name) nameById[b.peer] = b.peer_name;
+    });
 
     const needsHtml = Object.keys(NEED_TR).map(function (k) {
       return renderMiniBar(NEED_TR[k], needs[k] != null ? needs[k] : 0);
@@ -570,14 +611,15 @@
 
     const thoughtsHtml = thoughts.length
       ? '<ul class="adm-list-simple">' + thoughts.slice(0, 4).map(function (t) {
-          const txt = typeof t === "string" ? t : (t.text || t.line || "");
+          const txt = typeof t === "string" ? t : (t.label || t.text || t.line || "");
           return "<li>" + esc(txt) + "</li>";
         }).join("") + "</ul>"
       : '<p class="adm-sub">Henüz düşünce kaydı yok.</p>';
 
     const ordersHtml = orders.length
       ? '<ul class="adm-list-simple">' + orders.slice(-5).reverse().map(function (o) {
-          const st = ORDER_STATE_TR[o.state] || o.state || "";
+          const stKey = o.status || o.state || "";
+          const st = ORDER_STATE_TR[stKey] || stKey;
           return "<li><strong>" + esc(o.item_label || o.item || "Sipariş") + "</strong> · " + esc(st) + "</li>";
         }).join("") + "</ul>"
       : '<p class="adm-sub">Sipariş yok.</p>';
@@ -600,7 +642,10 @@
       ? '<ul class="adm-list-simple">' + threads.map(function (th) {
           const msgs = th.messages || [];
           const last = msgs.length ? msgs[msgs.length - 1] : null;
-          return "<li><strong>" + esc(th.peer_name || th.peer || "Yazışma") + "</strong>: " +
+          const pair = Array.isArray(th.pair) ? th.pair : [];
+          const peerId = pair.find(function (id) { return id && id !== slot.agent_id; }) || th.peer || "";
+          const peerName = th.peer_name || nameById[peerId] || peerId || "Yazışma";
+          return "<li><strong>" + esc(peerName) + "</strong>: " +
             esc(last ? (last.text || last.body || "") : "Henüz mesaj yok") + "</li>";
         }).join("") + "</ul>"
       : '<p class="adm-sub">Mesaj kaydı yok.</p>';
@@ -608,7 +653,7 @@
     return (
       '<section class="adm-sec">' +
       '<div class="adm-inline-actions">' +
-      '<a class="adm-btn adm-btn-primary" href="/web/app.html?agent=' + encodeURIComponent(slot.agent_id) + '" target="_blank" rel="noopener">Tam canlı ekranda aç</a>' +
+      '<a class="adm-btn adm-btn-primary" href="/web/app.html?agent=' + encodeURIComponent(slot.agent_id) + '" target="_blank">Tam canlı ekranda aç</a>' +
       '<button type="button" class="adm-btn" data-copy-slot="' + esc(slot.agent_id) + '">Giriş bilgisini kopyala</button>' +
       "</div>" +
       '<dl class="adm-kv">' +

@@ -129,6 +129,67 @@ class LivedClockTests(unittest.TestCase):
             self.assertEqual(int(door[0]["minute"]), 645)
             self.assertEqual(int(taken[0]["minute"]), 646)
 
+    def test_medicine_lived_reduces_illness_rise_and_logs_minute(self) -> None:
+        """Gün başında pending yazılan ilaç gün içinde alınınca hastalık artışını telafi etmeli ve dakikayı yazmalı."""
+        with tempfile.TemporaryDirectory() as td:
+            w = ws.WorldState(Path(td) / "w.json")
+            ag = w.get_agent("a1", "Refik", "night_owl")
+            ag["money"] = 5000
+            ag["illness"] = 45
+            ag["immunity"] = 20
+            ag["needs"]["energy"] = 80
+            ag["last_sim_day"] = "2026-12-25"
+            agenda = {
+                "blocks": [
+                    {"start_min": 600, "dur_min": 20, "intent": "hijyen", "atoms": ["tuvalet", "yika"]},
+                    {"start_min": 620, "dur_min": 400, "intent": "hobi", "atoms": ["kitap"]},
+                    {"start_min": 1120, "dur_min": 320, "intent": "sleep", "atoms": ["uyu"]},
+                ]
+            }
+            w.step_day("a1", "2026-12-26", skip_sleep=True, agenda=agenda)
+            illness_before_med = ag["illness"]
+            w.apply_due_lived_actions("a1", "2026-12-26", 605, agenda=agenda)
+            self.assertEqual(ag.get("meds_day"), "2026-12-26")
+            self.assertLess(ag["illness"], illness_before_med)
+            med_econ = [e for e in ag["economy_log"] if e.get("kind") == "medicine"]
+            self.assertTrue(med_econ and med_econ[-1].get("minute") == 600, med_econ)
+            rich = w.take_rich_events("a1")
+            med_ev = [e for e in rich if e.get("ref") == "med:2026-12-26"]
+            self.assertTrue(med_ev and int(med_ev[0]["minute"]) == 600, med_ev)
+
+    def test_wait_mode_medicine_and_pet_stamp_real_minute(self) -> None:
+        """Plan beklenirken (agenda=None) uyanık dakikada ilaç ve evcil bakımı 0 değil gerçek dakikayla yazılmalı."""
+        with tempfile.TemporaryDirectory() as td:
+            w = ws.WorldState(Path(td) / "w.json")
+            ag = w.get_agent("a1", "Refik", "night_owl")
+            ag["money"] = 5000
+            ag["illness"] = 50
+            ag["last_sim_day"] = "2026-12-25"
+            w.adopt_pet("a1", "2026-12-20", "balık", name="Mırnav")
+            ag["_continuity_win"] = {"bedtime": 1130, "wake": 600, "morning_only": True}
+            w.step_day("a1", "2026-12-26", skip_sleep=True, agenda=None)
+            w.take_rich_events("a1")
+            w.apply_due_lived_actions("a1", "2026-12-26", 615, agenda=None)
+            rich = w.take_rich_events("a1")
+            med_ev = [e for e in rich if e.get("ref") == "med:2026-12-26"]
+            pet_ev = [e for e in rich if e.get("ref") == "pet_care:2026-12-26"]
+            self.assertTrue(med_ev and int(med_ev[0]["minute"]) == 615, med_ev)
+            self.assertTrue(pet_ev and int(pet_ev[0]["minute"]) == 615, pet_ev)
+            med_econ = [e for e in ag["economy_log"] if e.get("kind") == "medicine"]
+            self.assertTrue(med_econ and med_econ[-1].get("minute") == 615, med_econ)
+
+    def test_agent_alerts_include_health_and_illness(self) -> None:
+        """Sağlık düşük ve hastalık yüksekken SSOT agent_alerts uyarı üretmeli."""
+        with tempfile.TemporaryDirectory() as td:
+            w = ws.WorldState(Path(td) / "w.json")
+            ag = w.get_agent("a1", "Refik", "night_owl")
+            ag["health"] = 32
+            ag["illness"] = 63
+            alerts = ws.agent_alerts(ag)
+            texts = " | ".join(a["text"] for a in alerts)
+            self.assertTrue(any(a["level"] == "bad" and "Sağlık" in a["text"] for a in alerts), texts)
+            self.assertTrue(any(a["level"] == "bad" and "Hastalık" in a["text"] for a in alerts), texts)
+
 
 if __name__ == "__main__":
     unittest.main()

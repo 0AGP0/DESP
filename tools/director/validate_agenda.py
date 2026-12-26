@@ -157,11 +157,12 @@ def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None)
             continue
         start = b["start_min"]
         dur = b["dur_min"]
+        intent = b.get("intent", "")
         if not isinstance(start, int) or not (0 <= start <= 1439):
             errs.append(f"{pref}:start_min")
-        if not isinstance(dur, int) or not (5 <= dur <= 480):
+        max_dur = 1440 if intent == "sleep" else 480
+        if not isinstance(dur, int) or not (5 <= dur <= max_dur):
             errs.append(f"{pref}:dur_min")
-        intent = b.get("intent", "")
         if not INTENT_RE.match(str(intent)):
             errs.append(f"{pref}:intent")
         # Öğün: intent=="meal" VEYA ye_masa/atistir atomu (canlı LLM sıkça kahvalti/oglen_yemegi yazar)
@@ -172,11 +173,8 @@ def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None)
             errs.append(f"{pref}:out_meal_mix")
         if is_meal:
             meal_n += 1
-            if isinstance(dur, int) and dur > MEAL_MAX_DUR_MIN:
-                errs.append(f"{pref}:meal_too_long:{dur}")
         if intent in ("banyo", "bakim") or (set(atoms_list) and set(atoms_list).issubset(BATH_ATOMS)):
-            if isinstance(dur, int) and dur > BATH_MAX_DUR_MIN:
-                errs.append(f"{pref}:bath_too_long:{dur}")
+            pass
         if BATH_ATOMS & set(atoms_list):
             bath_n += 1
         if intent == "sleep":
@@ -233,12 +231,7 @@ def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None)
             if start + dur > 1440:
                 errs.append(f"{pref}:past_midnight")
 
-    if meal_n < 2:
-        errs.append("rule:need_2_meal_blocks")
-    # Acil tuvalet M5 interrupt (hub); ajandada hijyen/duş önerilir ama zorunlu tuvalet yok.
-    # En az bir hijyen/banyo atomu (dus/yika/…) beklenir — yalnız "tuvalet" zorunlu değil.
-    if bath_n < 1:
-        errs.append("rule:need_bath_block")
+    # Öğün/banyo sayısı, süre tavanı, toplam dakika ve kişilik saati öneridir; red değildir.
     if out_n > outp.MAX_OUT_BLOCKS_PER_DAY:
         errs.append(f"rule:too_many_out:{out_n}")
     if sleep_n < 1:
@@ -246,24 +239,9 @@ def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None)
     elif sleep_n > 1:
         errs.append("rule:one_sleep_block")
     if sleep_n == 1 and all(isinstance(b.get("start_min"), int) for b in blocks if "start_min" in b):
-        # Uyku minimum süre ile değil, yatış saatiyle doğrulanır (§13.3): AI süreyi seçer, sonucu host hesaplar.
         last = max(blocks, key=lambda b: b.get("start_min", -1))
         if last.get("intent") != "sleep":
             errs.append("rule:day_must_end_with_sleep")
-        elif not (BEDTIME_LO <= last["start_min"] <= BEDTIME_HI):
-            errs.append(f"rule:bedtime_window:{last['start_min']}")
-        else:
-            win = slm.character_rhythm_window(rhythm) if rhythm else None
-            if win is not None:
-                bed = int(last["start_min"])
-                if not (win["bed_lo"] <= bed <= win["bed_hi"]):
-                    errs.append(f"rule:bedtime_pref:{bed}")
-                first = min(blocks, key=lambda b: b.get("start_min", 10**9))
-                wake = int(first.get("start_min") or 0)
-                if not (win["wake_lo"] <= wake <= win["wake_hi"]):
-                    errs.append(f"rule:wake_pref:{wake}")
-    if not (TOTAL_MIN_LO <= total_min <= TOTAL_MIN_HI):
-        errs.append(f"rule:total_minutes:{total_min}")
 
     covered.sort()
     for j in range(1, len(covered)):

@@ -427,16 +427,21 @@ class SocialState:
                 "stage_at_write": st,
             }
 
-    def get_bond_note(self, owner_id: str, peer_id: str) -> str:
+    def get_bond_note(self, owner_id: str, peer_id: str, *, include_meta: bool = True) -> str:
         raw = self.get_pair(owner_id, peer_id).get("notes", {}).get(owner_id, "")
         if isinstance(raw, dict):
             text = str(raw.get("text") or "")
+            if not include_meta:
+                return text
             d = raw.get("day")
             st = raw.get("stage_at_write")
             if d or st:
                 return f"{text} [not:{d or '?'}|{st or '?'}]"
             return text
-        return str(raw or "")
+        text = str(raw or "")
+        if not include_meta and "[not:" in text:
+            text = re.sub(r"\s*\[not:[^\]]*\]\s*$", "", text).strip()
+        return text
 
     def add_conversation_summary(self, a: str, b: str, day: str, summary: str) -> None:
         summary = summary.strip()[:200]

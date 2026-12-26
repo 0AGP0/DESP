@@ -216,6 +216,38 @@ class MediaModelTests(unittest.TestCase):
             self.assertEqual(r2["cost"], 0)
             self.assertEqual(r2["portions_left"], 1)
 
+    def test_second_meal_delivery_same_day_eats_one_portion_and_logs_minute(self) -> None:
+        """Günün 2. yemek kargosu kapıdan alınınca da 1 porsiyon yenmeli; hepsi stoğa gitmemeli."""
+        import tempfile
+        import world_sim as ws
+
+        with tempfile.TemporaryDirectory() as td:
+            w = ws.WorldState(Path(td) / "w.json")
+            ag = w.get_agent("a1", "Refik", "night_owl")
+            ag["money"] = 10000
+            day = "2026-12-26"
+            # 1. öğün: sabah 1 porsiyon simit
+            ag["_meal_order_minute"] = 635
+            w.consume_or_order_meal("a1", day, "kahvalti", meal_name="Simit", restaurant="Büfe", traits={"orderliness": 0.5})
+            ag.pop("_meal_order_minute", None)
+            w.advance_orders_to_door("a1", day, 680)
+            w.ack_door_take("a1", day, food=True, minute=681)
+            self.assertEqual(ag.get("meal_fed_day"), day)
+            self.assertEqual(ag["food_stock"], [])
+
+            # 2. öğün: akşamüstü 2 porsiyon dürüm
+            ag["meal_fed_credit"] = 0
+            ag["_meal_order_minute"] = 935
+            w.consume_or_order_meal("a1", day, "oglen_yemegi", meal_name="Dürüm", restaurant="Büfe", traits={"orderliness": 0.5})
+            ag.pop("_meal_order_minute", None)
+            w.advance_orders_to_door("a1", day, 980)
+            w.ack_door_take("a1", day, food=True, minute=981)
+            # 1 porsiyon yenmiş, 1 porsiyon stokta kalmış olmalı (2 değil!)
+            self.assertEqual(sum(int(e.get("portions") or 0) for e in ag["food_stock"]), 1)
+            self.assertGreaterEqual(int(ag.get("meal_fed_credit") or 0), 1)
+            food_logs = [e for e in ag["economy_log"] if e.get("kind") == "food"]
+            self.assertTrue(all(e.get("minute") is not None for e in food_logs), food_logs)
+
     def test_micro_plan_limits_reject_60min_meal_and_allow_24_blocks(self) -> None:
         import validate_agenda as va
 
@@ -231,7 +263,7 @@ class MediaModelTests(unittest.TestCase):
             ],
         }
         errs = va.validate(bad_meal, cat)
-        self.assertTrue(any("meal_too_long" in e for e in errs), errs)
+        self.assertFalse(any("meal_too_long" in e for e in errs), errs)
 
         # 24 mikro blok geçerli olmalı
         micro_blocks = []
@@ -245,6 +277,38 @@ class MediaModelTests(unittest.TestCase):
         micro_blocks.append({"start_min": 1350, "dur_min": 90, "intent": "sleep", "ai": "none", "atoms": ["uyu"]})
         ok = {"day": "2026-12-11", "agent_id": "a1", "blocks": micro_blocks}
         self.assertEqual(va.validate(ok, cat), [])
+
+    def test_block_executor_work_focus_added_only_on_first_work_block(self) -> None:
+        import tempfile
+        from pathlib import Path
+        import block_executor as be
+        import social_state as ss
+        import validate_agenda as va
+        import world_sim as ws
+
+        cat = va.load_catalog_rows(va.DEFAULT_CATALOG)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            world = ws.WorldState(root / "world.json")
+            ag = world.get_agent("a1", "Haldun")
+            ag.setdefault("media", {})["daily_details"] = {
+                "day": "2026-12-26",
+                "work_focus": "sunucu bakım listesi",
+            }
+            soc = ss.SocialState(root / "social.json")
+            agenda = {"day": "2026-12-26", "agent_id": "a1", "blocks": [
+                {"start_min": 540, "dur_min": 90, "intent": "is", "ai": "none", "atoms": ["pc_surf"], "note": "İlk iş"},
+                {"start_min": 720, "dur_min": 90, "intent": "is", "ai": "none", "atoms": ["pc_surf"], "note": "İkinci iş"},
+                {"start_min": 900, "dur_min": 90, "intent": "is", "ai": "none", "atoms": ["pc_surf"], "note": "Üçüncü iş"},
+            ]}
+            be.execute_due_blocks(
+                day="2026-12-26", minute=1000, agendas={"a1": agenda},
+                by_id={"a1": {"agent_id": "a1", "traits": {}}},
+                world=world, social=soc, catalog=cat, out_root=root / "out",
+            )
+            eps = [e for e in soc.get_agent("a1").get("episodes", []) if e.get("day") == "2026-12-26"]
+            focus_eps = [e for e in eps if any("Odak:" in str(ln) for ln in (e.get("lines") or []))]
+            self.assertEqual(len(focus_eps), 1, f"Odak birden çok iş bloğuna eklendi: {focus_eps}")
 
 
 if __name__ == "__main__":

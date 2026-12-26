@@ -61,4 +61,21 @@ def sanitize_crisis_reason(reason: str | None, *, max_len: int = 120) -> str:
         return _ABSTRACT_CRISIS_REASON
     if _CRISIS_METHOD_RE.search(raw):
         return _ABSTRACT_CRISIS_REASON
-    return raw[:max_len]
+    return truncate_natural(raw, max_len)
+
+
+def truncate_natural(text: str | None, max_len: int) -> str:
+    """Metni kelime ortasından kesmeden max_len içinde temiz kısaltır."""
+    s = " ".join(str(text or "").strip().split())
+    if max_len <= 0:
+        return ""
+    if len(s) <= max_len:
+        return s
+    if max_len <= 3:
+        return s[:max_len]
+    cut = s[: max_len - 1]
+    if " " in cut:
+        head = cut.rsplit(" ", 1)[0].rstrip(" ,;:-—–")
+        if len(head) >= max(4, max_len // 2):
+            return head + "…"
+    return cut.rstrip(" ,;:-—–") + "…"

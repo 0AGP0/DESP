@@ -479,14 +479,82 @@ class HubIntegrationTests(unittest.TestCase):
         live = transit.split("if (roomViewDeadFloor())", 1)[0]
         self.assertNotIn("roomViewSet(", live)
         care = (ROOT / "src" / "oled_care.cpp").read_text(encoding="utf-8")
-        self.assertIn("return 0;", care)
+        self.assertIn("oledCareOnSceneChange", care)
+        self.assertIn("kShiftX", care)
+        self.assertNotIn("8UL * 60UL * 1000UL", care)
         view = (ROOT / "src" / "room_view.cpp").read_text(encoding="utf-8")
         self.assertIn("oledCareSetDim", view)
+        self.assertIn("oledCareOnSceneChange", view)
 
     def test_firmware_sync_is_faster_than_quarter_minute(self):
         hub = (ROOT / "src" / "hub_device.cpp").read_text(encoding="utf-8")
         self.assertNotIn("kSyncMs = 15000", hub)
         self.assertIn("kSyncMs = 4000", hub)
+
+    def test_now_doing_ssot_handles_short_legacy_sleep_block_without_inverted_end_min(self):
+        aid = "desp-cast-01"
+        day = self.sched.current_day
+        self.sched.agendas[aid] = {
+            "day": day,
+            "agent_id": aid,
+            "blocks": [
+                {"start_min": 485, "dur_min": 30, "intent": "meal", "ai": "none", "atoms": ["ye_masa"]},
+                {
+                    "start_min": 1080, "dur_min": 254, "intent": "sleep", "ai": "none",
+                    "atoms": ["uyu"], "note": "Erken uyudu", "block_id": f"{day}:{aid}:1080",
+                },
+            ],
+        }
+        self.sched.current_minute = 1350  # 22:30 (22:14 sonrası)
+        st, raw = self._get(f"/api/home?agent={aid}")
+        self.assertEqual(st, 200)
+        nd = json.loads(raw)["now_doing"]
+        self.assertEqual(nd["intent"], "sleep")
+        self.assertEqual(nd["start_min"], 1080)
+        self.assertEqual(nd["end_min"], 1440)
+        self.assertEqual(nd.get("note"), "Erken uyudu")
+        st2, raw2 = self._get("/api/admin/overview")
+        self.assertEqual(st2, 200)
+        slot = [s for s in json.loads(raw2)["slots"] if s["agent_id"] == aid][0]
+        self.assertEqual(slot["now_doing"]["start_min"], 1080)
+        self.assertEqual(slot["now_doing"]["end_min"], 1440)
+
+    def test_home_life_log_sorted_chronologically_and_bond_note_clean(self):
+        aid = "desp-cast-01"
+        other = "desp-cast-02"
+        day = self.sched.current_day
+        self.sched.current_minute = 900
+        self.sched.social.add_episode(aid, day, 800, "surf", "Sekiz yüz")
+        self.sched.social.add_episode(aid, day, 500, "is", "Beş yüz geç yazıldı")
+        self.sched.social.add_episode(aid, day, 850, "meal", "Sekiz elli")
+        self.sched.social.set_bond_note(aid, other, "Güzel konuşma.", day=day, stage="arkadaş")
+        st, raw = self._get(f"/api/home?agent={aid}")
+        self.assertEqual(st, 200)
+        data = json.loads(raw)
+        same_day = [e for e in data["life_log"] if e.get("day") == day]
+        mins = [int(e.get("minute") or 0) for e in same_day]
+        self.assertEqual(mins, sorted(mins, reverse=True), f"Kronoloji bozuk: {mins}")
+        bond_row = [b for b in data["bonds"] if b["peer"] == other][0]
+        self.assertNotIn("[not:", str(bond_row.get("note") or ""))
+        self.assertEqual(bond_row.get("note"), "Güzel konuşma.")
+
+    def test_head_requests_and_server_hygiene(self):
+        from http.client import HTTPConnection
+
+        for p in ("/", "/admin", "/web/manifest.json", "/api/health"):
+            conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("HEAD", p)
+            resp = conn.getresponse()
+            body = resp.read()
+            clen = int(resp.getheader("Content-Length") or 0)
+            conn.close()
+            self.assertEqual(resp.status, 200, f"HEAD {p}")
+            self.assertEqual(body, b"", f"HEAD {p} body boş olmalı")
+            self.assertGreater(clen, 0, f"HEAD {p} Content-Length pozitif olmalı")
+
+        src = (ROOT / "hub" / "server.py").read_text(encoding="utf-8")
+        self.assertEqual(src.count('if path == "/admin":'), 1)
+        self.assertNotIn("portal={pu}/{pp}", src)
 
 
 if __name__ == "__main__":

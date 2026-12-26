@@ -34,6 +34,8 @@ Kurallar (ihlal = reddedilir):
 - Fiziki buluşma, mekan, randevu, "kahveye gel", "yarın buluşalım" YASAK. Agent'lar sadece internet üzerinden konuşur.
 - Karakterin arketipini, özelliklerini ve dünkü hafızasını (digest) yansıtsın. Her agent farklı yazar.
 - Türkçe yaz. Kısa, gündelik, doğal.
+- "saat" alanı bu bloğun saatidir; öğleden sonra/akşam "sabah" deme, vaktine uygun yaz.
+- "state.career" karakterin gerçek iş durumudur (çalışıyorsa iş arıyor veya yeni iş teklifi bekliyor diye uydurma).
 - Eşya kargosu yalnız state.orders içindeki gerçek eşya siparişi için yazılır. Yoksa kargo uydurma.
 - Evcil türü state.pet içinde yazar. Balığı kedi yapma. Balık veya tavşan için mama deme; yem de.
 - Yalnızca JSON döndür.
@@ -69,9 +71,11 @@ def build_prompt(
     world_state: dict | None = None,
 ) -> str:
     labels = [catalog[a].get("label", a) for a in block["atoms"] if a in catalog]
+    s_min = int(block.get("start_min") or 0)
     payload = {
         "kind": kind,
         "day": day,
+        "saat": f"{s_min // 60:02d}:{s_min % 60:02d}",
         "block_intent": block.get("intent", ""),
         "block_atoms": labels,
         "character": {
@@ -81,13 +85,28 @@ def build_prompt(
         },
         "memory_digest": digest[: rd.MAX_DIGEST_CHARS],
     }
+    blk_note = str(block.get("note") or "").strip()[:140]
+    if blk_note:
+        payload["block_note"] = blk_note
     if world_state is not None:
+        career_raw = world_state.get("career") if isinstance(world_state.get("career"), dict) else None
+        career_ctx = (
+            {
+                "status": career_raw.get("status"),
+                "title": career_raw.get("title"),
+                "employer": career_raw.get("employer"),
+                "shift": career_raw.get("shift"),
+            }
+            if career_raw
+            else None
+        )
         payload["state"] = {
             "mood": world_state.get("mood", 70),
             "depression_stage": world_state.get("depression_stage", "none"),
             "illness": world_state.get("illness", 0),
             "money": world_state.get("money", 12000),
             "debt": world_state.get("debt", 0),
+            "career": career_ctx,
             "savings_goal": (world_state.get("savings_goal") or {}).get("item"),
             "pet": petm.prompt_label(world_state.get("pet")),
             "orders": wsim.WorldState.orders_for_prompt(world_state, day),
@@ -119,18 +138,18 @@ def normalize(raw: dict, kind: str, character: dict, day: str, block: dict, peer
         "day": day,
         "intent": block.get("intent", ""),
         "kind": kind,
-        "hud_line": str(raw.get("hud_line", ""))[:40],
+        "hud_line": ct.truncate_natural(str(raw.get("hud_line", "")), 40),
         "chat_with": peer["agent_id"] if (kind == "chat" and peer) else None,
         "surf_lines": [],
         "chat_turns": [],
     }
     if kind == "surf":
-        pack["surf_lines"] = [str(x)[:80] for x in raw.get("surf_lines", [])][:8]
+        pack["surf_lines"] = [ct.truncate_natural(str(x), 80) for x in raw.get("surf_lines", [])][:8]
     else:
         turns = []
         for t in raw.get("chat_turns", [])[:10]:
             if isinstance(t, dict):
-                turns.append({"role": t.get("role"), "text": str(t.get("text", ""))[:120]})
+                turns.append({"role": t.get("role"), "text": ct.truncate_natural(str(t.get("text", "")), 120)})
         pack["chat_turns"] = turns
     return pack
 

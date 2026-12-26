@@ -244,7 +244,7 @@
           <i class="live ${online ? "" : "off"}" aria-hidden="true"></i>
           ${esc(S.name)}
         </div>
-        <p class="top-doing">${esc(S.doing === "Bugünün planı bekleniyor" ? "Bugünün planı bekleniyor" : (S.pending || S.doing === "Bekliyor" ? "Henüz güncellenmedi" : S.doing))}</p>
+        <p class="top-doing">${esc(S.pending || S.doing === "Bekliyor" ? "Henüz güncellenmedi" : S.doing)}</p>
       </button>
       <div class="top-right">
         <span class="clock">${esc(S.gameClock || "")}</span>
@@ -389,11 +389,9 @@
     const thought = S.thoughts && S.thoughts[0] ? S.thoughts[0].label : null;
     const online = S.deviceOnline !== false;
     const whoDoing =
-      S.doing === "Bugünün planı bekleniyor"
-        ? "Bugünün planı bekleniyor"
-        : S.pending || S.doing === "Bekliyor"
-          ? "Henüz güncellenmedi"
-          : S.doing || "—";
+      S.pending || S.doing === "Bekliyor"
+        ? "Henüz güncellenmedi"
+        : S.doing || "—";
     const punch = punchLineOf();
 
     return `

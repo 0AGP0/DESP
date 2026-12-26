@@ -125,7 +125,8 @@ def make_handler(
             self.send_header("Content-Length", str(len(raw)))
             self._send_sec_headers()
             self.end_headers()
-            self.wfile.write(raw)
+            if self.command != "HEAD":
+                self.wfile.write(raw)
 
         def _send_bytes(self, raw: bytes, content_type: str, status: int = HTTPStatus.OK) -> None:
             self.send_response(status)
@@ -134,7 +135,8 @@ def make_handler(
             self.send_header("Cache-Control", "no-store")
             self._send_sec_headers()
             self.end_headers()
-            self.wfile.write(raw)
+            if self.command != "HEAD":
+                self.wfile.write(raw)
 
         def _send_file(self, path: Path) -> None:
             if not path.is_file():
@@ -361,6 +363,9 @@ def make_handler(
                     packs.append({**obj, "day": obj.get("day") or day, "start_min": start})
             return packs
 
+        def do_HEAD(self):
+            self.do_GET()
+
         def do_GET(self):
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
@@ -368,9 +373,6 @@ def make_handler(
 
             if path == "/":
                 self._send_file(WEB_DIR / "index.html")
-                return
-            if path == "/admin":
-                self._send_file(WEB_DIR / "admin.html")
                 return
             if path == "/admin":
                 self._send_file(WEB_DIR / "admin.html")
@@ -574,7 +576,7 @@ def make_handler(
                             "peer_name": other.get("name", ""),
                             "bond": int(p["bond"]),
                             "stage": ss.bond_stage(int(p["bond"])),
-                            "note": scheduler.social.get_bond_note(aid, oid),
+                            "note": scheduler.social.get_bond_note(aid, oid, include_meta=False),
                             "open_loops": scheduler.social.open_loop_topics(aid, oid),
                             "relationship_title": p.get("relationship_title"),
                             "conflict": bool(p.get("conflict") and not (p.get("conflict") or {}).get("resolved_day")),
@@ -665,90 +667,13 @@ def make_handler(
                     minute = scheduler.current_minute or 0
                     live_day, live_min = self._live_now()
                     agenda = scheduler.today_agenda(aid) if ag.get("alive") else None
-                    now_doing = None
-                    if agenda is None and ag.get("alive"):
-                        win = scheduler.continuity_night(aid)
-                        use_min = int(live_min if live_day == (scheduler.current_day or live_day) else minute)
-                        if win is not None and scheduler.continuity_asleep(aid, use_min):
-                            now_doing = {
-                                "intent": "sleep",
-                                "ai": "none",
-                                "atoms": ["uyu"],
-                                "room": "Yatak",
-                                "start_min": int(win.get("bedtime") or 0),
-                                "end_min": int(win.get("wake") or 0),
-                            }
-                        else:
-                            room = ag.get("current_room") or "Salon"
-                            if win is not None and room == "Yatak":
-                                room = "Salon"
-                            now_doing = {
-                                "intent": "dinlen",
-                                "ai": "none",
-                                "atoms": [],
-                                "room": room,
-                            }
-                    elif agenda:
-                        import agenda_model as agm
-                        for b in agenda.get("blocks") or []:
-                            start = int(b.get("start_min") or 0)
-                            dur = int(b.get("dur_min") or 0)
-                            end = start + dur
-                            in_block = (
-                                (start <= minute < end)
-                                if end <= 1440
-                                else (minute >= start or minute < (end - 1440))
-                            )
-                            if in_block:
-                                place = outp.place_of_block(b) if outp.is_out_block(b) else None
-                                pres = agm.resolve_presence(agenda, minute)
-                                now_doing = {
-                                    "intent": b.get("intent") or "",
-                                    "activity": b.get("activity") or agm.activity_of(b, scheduler.catalog),
-                                    "block_id": b.get("block_id") or agm.block_id_for(
-                                        str(agenda.get("day") or ""), aid, start
-                                    ),
-                                    "ai": b.get("ai") or "none",
-                                    "atoms": list(b.get("atoms") or [])[:4],
-                                    "room": ws.room_for_block(b, scheduler.catalog),
-                                    "place": place,
-                                    "presence": pres["presence"],
-                                    "away_place": pres["away_place"],
-                                    "start_min": start,
-                                    "end_min": start + dur,
-                                    "note": str(b.get("note") or "").strip()[:140],
-                                }
-                                break
-                    if now_doing is None and ag.get("alive"):
-                        win = ls.slm.sleep_window(agenda) if agenda else None
-                        if win is not None and ls.slm.in_night_window(minute, win):
-                            now_doing = {
-                                "intent": "sleep",
-                                "ai": "none",
-                                "atoms": ["uyu"],
-                                "room": "Yatak",
-                                "start_min": int(win.get("bedtime") or 0),
-                                "end_min": int(win.get("wake") or 480),
-                            }
-                    alerts = []
-                    needs = ag.get("needs") or {}
-                    # watch SSOT — yüksek=iyi; mesane dahil
-                    bad_th = int(ws.NEED_BANDS["bad"])
-                    warn_th = int(ws.NEED_BANDS["warn"])
-                    for key, label in ws.NEED_ALERT_LABELS:
-                        v = int(needs.get(key) or 0)
-                        if v < bad_th:
-                            alerts.append({"level": "bad", "text": f"{label} kritik ({v})"})
-                        elif v < warn_th:
-                            alerts.append({"level": "warn", "text": f"{label} düşük ({v})"})
-                    if int(ag.get("rent_due_in_days") or 99) <= 2:
-                        alerts.append({"level": "warn", "text": f"Kira {ag.get('rent_due_in_days')} gün içinde"})
-                    if int(ag.get("debt") or 0) > 0:
-                        alerts.append({"level": "warn", "text": f"Borç {ag.get('debt')}"})
-                    if int(ag.get("depression") or 0) >= 50:
-                        alerts.append({"level": "bad", "text": "Ruh hali ağır"})
-                    if not ag.get("alive"):
-                        alerts = [{"level": "bad", "text": "Vefat etti"}]
+                    use_min = (
+                        int(live_min if live_day == (scheduler.current_day or live_day) else minute)
+                        if agenda is None
+                        else int(minute)
+                    )
+                    now_doing = scheduler.resolve_now_doing(aid, use_min)
+                    alerts = ws.agent_alerts(ag)
                     # Kişisel portal: takip edilebilir tüm mekanikler (layout slotları)
                     bonds = []
                     for other in scheduler.living_cast():
@@ -761,7 +686,7 @@ def make_handler(
                             "peer_name": other.get("name", ""),
                             "bond": int(p["bond"]),
                             "stage": ss.bond_stage(int(p["bond"])),
-                            "note": scheduler.social.get_bond_note(aid, oid),
+                            "note": scheduler.social.get_bond_note(aid, oid, include_meta=False),
                             "open_loops": scheduler.social.open_loop_topics(aid, oid),
                             "relationship_title": p.get("relationship_title"),
                             "conflict": bool(p.get("conflict") and not (p.get("conflict") or {}).get("resolved_day")),
@@ -856,7 +781,11 @@ def make_handler(
                         "digest": scheduler.social.get_digest(aid, c.get("digest", "")),
                         "digest_day": scheduler.social.get_agent(aid).get("digest_day"),
                         "sleep": sleep_payload,
-                        "life_log": list(reversed(episodes)),
+                        "life_log": sorted(
+                            episodes,
+                            key=lambda e: (str(e.get("day") or ""), int(e.get("minute") or 0)),
+                            reverse=True,
+                        ),
                         "memory_timeline": memm.timeline_for_web(
                             scheduler.social.memory_of(aid),
                             episodes=visible_eps,
@@ -1196,11 +1125,10 @@ def main() -> int:
     print("  portal giriş: /  (kullanıcı + PIN)", flush=True)
     for c in scheduler.cast:
         pu = c.get("portal_user") or "?"
-        pp = c.get("portal_pin") or "?"
         if own.is_living(c):
-            print(f"  {c['agent_id']} {c.get('name') or ''} portal={pu}/{pp}", flush=True)
+            print(f"  {c['agent_id']} {c.get('name') or ''} portal={pu}", flush=True)
         else:
-            print(f"  isim bekliyor {c['agent_id']} portal={pu}/{pp}", flush=True)
+            print(f"  isim bekliyor {c['agent_id']} portal={pu}", flush=True)
 
     stopping = threading.Event()
 

@@ -778,28 +778,35 @@ console.log("ok");
         self.assertIn("token=", amap)
         self.assertIn("401", amap)
 
-    def test_wait_intent_label(self) -> None:
+    def test_continuity_doing_label(self) -> None:
         out = self._run_node(API_NODE_PRELUDE + r"""
 const A = window.DESP_API;
 const ag = {
-  agent_id: "a", name: "Mira", alive: true, current_room: "Salon", money: 100, debt: 0,
+  agent_id: "a", name: "Mira", alive: true, current_room: "Yatak", money: 100, debt: 0,
   invested: 0, rent_due_in_days: 5, rent_amount: 50, health: 80, mood: 70, depression: 0,
   depression_stage: "none", vitality: 60, illness: 0, age: 34, life_stage: "yetişkin",
   retired: false, life_satisfaction: 60, device_online: true,
 };
-const ctx = { todayIso: "2026-12-07", nowMin: 600, names: {} };
+const ctx = { todayIso: "2026-12-07", nowMin: 390, names: {} };
 const home = {
   agent: ag, archetype: "night_owl", blurb: "x",
   descriptors: ["çok gece kuşu"],
-  now_doing: { intent: "wait", ai: "none", atoms: [], room: "Salon", note: "Bugünün planı bekleniyor" },
+  now_doing: { intent: "sleep", ai: "none", atoms: ["uyu"], room: "Yatak" },
   needs: { hunger: 80, energy: 70, hygiene: 60, fun: 50, social: 40 },
   traits: { sociability: 0.8 }, thoughts: [], orders: [], life_log: [], economy_log: [],
 };
 const m = A.mapHome(home, ctx);
-if (m.doing !== "Bugünün planı bekleniyor") throw new Error("wait " + m.doing);
+if (m.doing !== "Uyuyor") throw new Error("sleep " + m.doing);
+if (String(m.doing).includes("planı bekleniyor")) throw new Error("wait copy " + m.doing);
+const awake = A.mapHome(Object.assign({}, home, {
+  agent: Object.assign({}, ag, { current_room: "Salon" }),
+  now_doing: { intent: "dinlen", ai: "none", atoms: [], room: "Salon" },
+}), ctx);
+if (awake.doing !== "Dinleniyor" && awake.doing !== "Dinlen" && awake.doing !== "dinleniyor") throw new Error("home " + awake.doing);
+if (String(awake.doing).toLowerCase().includes("bekleniyor")) throw new Error("wait home " + awake.doing);
 const canli = fs.readFileSync("lab/canli.js", "utf8");
-if (!canli.includes("Bugünün planı bekleniyor")) throw new Error("canli wait copy missing");
-if (canli.includes('S.doing === "Bugünün planı bekleniyor" ? "Henüz güncellenmedi"')) {
+if (canli.includes("Bugünün planı bekleniyor")) throw new Error("canli wait copy remains");
+if (canli.includes('S.doing === "Bugünün planı bekleniyor"')) {
   throw new Error("wait copy rewritten");
 }
 if (canli.includes("orders ? `<div class=\"card\"><div class=\"lab\">Siparişleri</div>")) {

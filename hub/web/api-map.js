@@ -1429,7 +1429,7 @@
       bond: Number(b.bond) || 0,
       title: b.relationship_title || null,
       conflict: !!b.conflict,
-      note: b.note || null,
+      note: b.note ? String(b.note).replace(/\s*\[not:[^\]]*\]\s*$/u, "").trim() || null : null,
       topics: Array.isArray(b.open_loops)
         ? b.open_loops
         : Array.isArray(b.open_topics)

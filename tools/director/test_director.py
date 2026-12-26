@@ -62,10 +62,10 @@ class ValidatorTests(unittest.TestCase):
     def test_good_plan_passes(self):
         self.assertEqual(va.validate(self.wire(good_blocks()), CATALOG), [])
 
-    def test_missing_bath_block_rejected(self):
+    def test_missing_bath_block_accepted(self):
         blocks = [b for b in good_blocks() if b["intent"] != "banyo"]
         errs = va.validate(self.wire(blocks), CATALOG)
-        self.assertIn("rule:need_bath_block", errs)
+        self.assertEqual(errs, [])
 
     def test_sleep_without_uyu_rejected(self):
         blocks = [dict(b) for b in good_blocks()]
@@ -91,20 +91,20 @@ class ValidatorTests(unittest.TestCase):
         errs = va.validate(self.wire(b), CATALOG)
         self.assertTrue(any("banned_atom:teslimat" in e for e in errs), errs)
 
-    def test_needs_two_meals(self):
+    def test_one_meal_accepted(self):
         b = good_blocks()
-        # Öğün hem intent=meal hem ye_masa/atistir atomu ile sayılır; ikisini de kaldır.
         b[3]["intent"] = "snack"
         b[3]["atoms"] = ["kitap"]
         errs = va.validate(self.wire(b), CATALOG)
-        self.assertIn("rule:need_2_meal_blocks", errs)
+        self.assertEqual(errs, [])
 
-    def test_total_minutes_bounds(self):
+    def test_short_total_minutes_accepted(self):
         b = good_blocks()
         for x in b:
             x["dur_min"] = 5
+        b[-1]["dur_min"] = 1440 - b[-1]["start_min"]
         errs = va.validate(self.wire(b), CATALOG)
-        self.assertTrue(any(e.startswith("rule:total_minutes") for e in errs), errs)
+        self.assertFalse(any(str(e).startswith("rule:total_minutes") for e in errs), errs)
 
     def test_spot_room_map_matches_firmware(self):
         src = (ROOT / "src/spots.cpp").read_text(encoding="utf-8")
@@ -1426,6 +1426,49 @@ class CastTests(unittest.TestCase):
                 self.assertIn(k, c["traits"], (c["agent_id"], k))
                 self.assertGreaterEqual(c["traits"][k], 0.0)
                 self.assertLessEqual(c["traits"][k], 1.0)
+
+
+class Packet3ArchitectureTests(unittest.TestCase):
+    def test_bond_note_include_meta_false_strips_technical_stamp(self):
+        import social_state as ss
+
+        with tempfile.TemporaryDirectory() as td:
+            soc = ss.SocialState(Path(td) / "social.json")
+            soc.set_bond_note("a1", "a2", "Samimi sohbet oldu.", day="2026-12-26", stage="arkadaş")
+            self.assertIn("[not:2026-12-26|arkadaş]", soc.get_bond_note("a1", "a2"))
+            self.assertEqual(soc.get_bond_note("a1", "a2", include_meta=False), "Samimi sohbet oldu.")
+
+    def test_session_writer_prompt_includes_clock_note_and_career_and_natural_truncate(self):
+        import content_tone as ct
+        import session_writer as sw
+
+        ch = {"agent_id": "a1", "name": "Haldun", "traits": {"sociability": 0.5}}
+        blk = {"start_min": 905, "dur_min": 45, "intent": "surf", "ai": "surf", "atoms": ["pc_surf"], "note": "Akşamüstü mola"}
+        ws_state = {
+            "mood": 70, "money": 5000, "debt": 0,
+            "career": {"status": "employed", "title": "Sistem Operatörü", "employer": "Kuzey", "shift": "gunduz"},
+        }
+        prompt = json.loads(sw.build_prompt("surf", ch, "2026-12-26", blk, "özet", None, CATALOG, [], world_state=ws_state))
+        self.assertEqual(prompt["saat"], "15:05")
+        self.assertEqual(prompt["block_note"], "Akşamüstü mola")
+        self.assertEqual(prompt["state"]["career"]["title"], "Sistem Operatörü")
+        cut = ct.truncate_natural("Sabah kahvesi içerken uzun uzun düşündü ve plan yaptı", 40)
+        self.assertLessEqual(len(cut), 40)
+        self.assertFalse(cut.endswith("düşün"))  # kelime ortasından kesme yok
+
+    def test_base_sessions_prioritizes_ai_chat_blocks(self):
+        import messaging as ms
+
+        agenda = {"blocks": [
+            {"start_min": 480, "dur_min": 25, "intent": "banyo", "ai": "none", "atoms": ["tuvalet", "dus"]},
+            {"start_min": 540, "dur_min": 180, "intent": "is", "ai": "none", "atoms": ["pc_surf"]},
+            {"start_min": 780, "dur_min": 40, "intent": "chat", "ai": "chat", "atoms": ["tel_chat"]},
+            {"start_min": 900, "dur_min": 180, "intent": "is", "ai": "none", "atoms": ["pc_surf"]},
+            {"start_min": 1380, "dur_min": 60, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+        ]}
+        rng = ms.seed_rng("2026-12-26", "a1")
+        picks = ms.base_sessions_for_day("a1", "2026-12-26", agenda, rng, social_trait=0.3)
+        self.assertTrue(any(780 <= m < 820 for m in picks), f"ai=chat bloğu seçilmedi: {picks}")
 
 
 if __name__ == "__main__":

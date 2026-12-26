@@ -984,14 +984,12 @@ class LiveScheduler:
             media_cache_path=self.media_cache_path,
             feed=self.feed,
         )
-        # K8 ortak Akış: bilinçli postlar (bütçe rezervi altında)
-        # Sabah (10:00) taban; yeniden başlatmada bugün gerçek saat (gelecekteki/geri tarihli post olmasın).
+        # K8 ortak Akış: yalnız o an gerçekten uyanık olan karakterler için (sabit 10:00 / gece yarısı uyurken geleceğe post yok).
         now_dt = datetime.now()
-        post_minute = (
-            max(600, now_dt.hour * 60 + now_dt.minute) if day == now_dt.date().isoformat() else 600
-        )
+        live_min = (now_dt.hour * 60 + now_dt.minute) if day == now_dt.date().isoformat() else int(self.current_minute or 0)
         feed_posts = []
         planned_cast = [c for c in cast if self.today_agenda(c["agent_id"]) is not None]
+        awake_ids = self._awake_planned_ids(planned_cast, live_min)
         try:
             feed_posts = feed_soc.run_daily_posts(
                 feed=self.feed,
@@ -999,17 +997,34 @@ class LiveScheduler:
                 world=self.world,
                 social=self.social,
                 day=day,
-                minute=post_minute,
+                minute=live_min,
                 client=self.client,
                 budget=self.budget,
                 surf_hud_fn=self._surf_hud_lines,
                 cache_path=self.media_cache_path,
+                awake_ids=awake_ids,
             )
         except Exception as exc:
             self._append_log(f"FEED_POST_ERR {type(exc).__name__}: {exc}")
         self._feed_comment_minute = -1
         self._save_scheduler_state()
         return {"day": day, "agents": day_report, "feed_posts": len(feed_posts)}
+
+    def _awake_planned_ids(self, planned_cast: list[dict], minute: int) -> set[str]:
+        """O an ajandasına göre uyanık olan (gece uyku penceresinde olmayan) ajan id'leri."""
+        out: set[str] = set()
+        for c in planned_cast:
+            aid = c["agent_id"]
+            if not self.world.get_agent(aid).get("alive", True):
+                continue
+            ag_plan = self.today_agenda(aid)
+            if ag_plan is None:
+                continue
+            win = slm.sleep_window(ag_plan)
+            if win is not None and slm.in_night_window(minute, win):
+                continue
+            out.add(aid)
+        return out
 
     def _publish_news_walls(self, day: str, news: dict) -> None:
         """Duvar yansısı: yalnız LLM haber başlığı (published ⇒ LLM). 'Dünya:' host öneki yok."""
@@ -1510,6 +1525,36 @@ class LiveScheduler:
                         self.social.save()
                 world_retry = self.retry_world_pendings(day)
                 retried_world = sum(world_retry.values())
+
+            # Canlı gün içi paylaşımlar: karakter kendi AI uyanış saatinde uyandığında gerçek dakika+odasıyla paylaşır
+            if (
+                self.client is not None
+                and feed_soc.feed_budget_ok(self.budget)
+                and (self.feed.data.get("meta") or {}).get("posts_done_day") != day
+            ):
+                try:
+                    with self.lock:
+                        planned_cast = [
+                            c for c in self.living_cast()
+                            if self.today_agenda(c["agent_id"]) is not None
+                        ]
+                        awake_ids = self._awake_planned_ids(planned_cast, minute)
+                    if awake_ids:
+                        feed_soc.run_daily_posts(
+                            feed=self.feed,
+                            cast=planned_cast,
+                            world=self.world,
+                            social=self.social,
+                            day=day,
+                            minute=minute,
+                            client=self.client,
+                            budget=self.budget,
+                            surf_hud_fn=self._surf_hud_lines,
+                            cache_path=self.media_cache_path,
+                            awake_ids=awake_ids,
+                        )
+                except Exception as exc:
+                    self._append_log(f"FEED_TICK_POST_ERR {type(exc).__name__}: {exc}")
 
             # Feed yorumları: günde birkaç tur (öğlen+akşam bandı), rezerv korunur
             feed_comments = 0
@@ -2211,32 +2256,107 @@ class LiveScheduler:
 
     # ---- Admin Panel API yardımcıları ----
 
+    def resolve_now_doing(self, aid: str, minute: int | None = None) -> dict | None:
+        """Şu an ne yapıyor (SSOT): hem /api/home hem /api/admin/overview aynı sonucu kullanır."""
+        ag = self.world.get_agent(aid)
+        if not ag.get("alive"):
+            return None
+        use_min = int(self.current_minute or 0) if minute is None else int(minute)
+        agenda = self.today_agenda(aid)
+        if agenda is None:
+            win = self.continuity_night(aid)
+            if win is not None and self.continuity_asleep(aid, use_min):
+                wake = int(win.get("wake") or 0)
+                bedtime = int(win.get("bedtime") or 0)
+                if use_min < wake:
+                    s_min, e_min = 0, wake
+                else:
+                    s_min, e_min = bedtime, 1440
+                return {
+                    "intent": "sleep",
+                    "ai": "none",
+                    "atoms": ["uyu"],
+                    "room": "Yatak",
+                    "start_min": s_min,
+                    "end_min": e_min,
+                }
+            room = ag.get("current_room") or "Salon"
+            if win is not None and room == "Yatak":
+                room = "Salon"
+            return {
+                "intent": "dinlen",
+                "ai": "none",
+                "atoms": [],
+                "room": room,
+            }
+
+        import agenda_model as agm
+        blocks = agenda.get("blocks") or []
+        for b in blocks:
+            start = int(b.get("start_min") or 0)
+            dur = int(b.get("dur_min") or 0)
+            end = start + dur
+            in_block = (
+                (start <= use_min < end)
+                if end <= 1440
+                else (use_min >= start or use_min < (end - 1440))
+            )
+            if in_block:
+                place = outp.place_of_block(b) if outp.is_out_block(b) else None
+                pres = agm.resolve_presence(agenda, use_min)
+                return {
+                    "intent": b.get("intent") or "",
+                    "activity": b.get("activity") or agm.activity_of(b, self.catalog),
+                    "block_id": b.get("block_id") or agm.block_id_for(
+                        str(agenda.get("day") or ""), aid, start
+                    ),
+                    "ai": b.get("ai") or "none",
+                    "atoms": list(b.get("atoms") or [])[:4],
+                    "room": ws.room_for_block(b, self.catalog),
+                    "place": place,
+                    "presence": pres["presence"],
+                    "away_place": pres["away_place"],
+                    "start_min": start,
+                    "end_min": min(1440, start + dur),
+                    "note": str(b.get("note") or "").strip()[:140],
+                }
+
+        win = slm.sleep_window(agenda)
+        if win is not None and slm.in_night_window(use_min, win):
+            bedtime = int(win.get("bedtime") or 0)
+            wake = int(win.get("wake") or 480)
+            sb = next((b for b in reversed(blocks) if b.get("intent") == "sleep"), None)
+            if use_min >= bedtime:
+                s_min, e_min = bedtime, 1440
+            else:
+                s_min, e_min = 0, wake
+            out = {
+                "intent": "sleep",
+                "activity": "sleep",
+                "ai": "none",
+                "atoms": ["uyu"],
+                "room": "Yatak",
+                "presence": "home",
+                "away_place": None,
+                "start_min": s_min,
+                "end_min": e_min,
+            }
+            if sb is not None and use_min >= bedtime:
+                out["block_id"] = sb.get("block_id") or agm.block_id_for(
+                    str(agenda.get("day") or ""), aid, bedtime
+                )
+                note = str(sb.get("note") or "").strip()[:140]
+                if note:
+                    out["note"] = note
+            return out
+        return None
+
     def _admin_now_doing(self, aid: str, ag: dict) -> dict | None:
         if not ag.get("alive"):
             return None
-        minute = int(self.current_minute or 0)
-        agenda = self.today_agenda(aid)
-        if agenda:
-            for b in agenda.get("blocks") or []:
-                start = int(b.get("start_min") or 0)
-                dur = int(b.get("dur_min") or 0)
-                end = start + dur
-                in_block = (
-                    (start <= minute < end)
-                    if end <= 1440
-                    else (minute >= start or minute < (end - 1440))
-                )
-                if in_block:
-                    return {
-                        "intent": b.get("intent") or "",
-                        "room": ws.room_for_block(b, self.catalog),
-                        "atoms": list(b.get("atoms") or [])[:4],
-                        "start_min": start,
-                        "end_min": start + dur,
-                    }
-        win = slm.sleep_window(agenda) if agenda else self.continuity_night(aid)
-        if win is not None and slm.in_night_window(minute, win):
-            return {"intent": "sleep", "room": "Yatak", "atoms": ["uyu"]}
+        nd = self.resolve_now_doing(aid)
+        if nd is not None:
+            return nd
         return {"intent": "dinlen", "room": ag.get("current_room") or "Salon", "atoms": []}
 
     def _admin_slot_row(self, c: dict, now: datetime) -> dict:
@@ -2292,13 +2412,7 @@ class LiveScheduler:
                 crit.append({"key": key, "label": label, "value": v, "level": "bad"})
             elif v < warn_th:
                 crit.append({"key": key, "label": label, "value": v, "level": "warn"})
-        alerts_count = len(crit)
-        if int(ag.get("rent_due_in_days") or 99) <= 2:
-            alerts_count += 1
-        if int(ag.get("debt") or 0) > 0:
-            alerts_count += 1
-        if int(ag.get("depression") or 0) >= 50:
-            alerts_count += 1
+        alerts_count = len(ws.agent_alerts(ag))
         career = ag.get("career") or {}
         base.update({
             "alive": alive,

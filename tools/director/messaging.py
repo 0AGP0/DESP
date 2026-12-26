@@ -214,9 +214,15 @@ def seed_rng(day: str, salt: str = "") -> random.Random:
     return random.Random(int(h[:16], 16))
 
 
+_HYGIENE_ATOMS = frozenset({"tuvalet", "dus", "yika", "dis_fircala"})
+
+
 def base_sessions_for_day(agent_id: str, day: str, agenda: dict, rng: random.Random,
                           social_trait: float = 0.5) -> list[int]:
-    """Ajandanın uyanık bloklarından gün içi 4–8 taban oturum dakikası üretir."""
+    """Ajandanın uyanık bloklarından gün içi 4–8 taban oturum dakikası üretir.
+
+    AI'nin ajandaya özel koyduğu `ai == "chat"` blokları öncelikli oturum noktası olur.
+    """
     awake_blocks = [
         b for b in sorted(agenda.get("blocks", []), key=lambda x: x["start_min"])
         if b.get("intent") != "sleep"
@@ -226,10 +232,27 @@ def base_sessions_for_day(agent_id: str, day: str, agenda: dict, rng: random.Ran
     if not awake_blocks:
         return []
     target = max(4, min(8, round(4 + 4 * max(0.0, min(1.0, social_trait)))))
+    picked: list[int] = []
+    # Öncelik: AI'nin özellikle sohbet (ai == "chat") planladığı bloklar
+    for b in awake_blocks:
+        if b.get("ai") == "chat":
+            dur = max(5, int(b.get("dur_min") or 15))
+            m = int(b["start_min"]) + rng.randint(2, min(12, max(2, dur - 1)))
+            if all(abs(m - x) >= 25 for x in picked):
+                picked.append(m)
+            if len(picked) >= target:
+                return sorted(picked)
+
     candidates: list[tuple[int, float]] = []
     for b in awake_blocks:
         mode = activity_mode(agenda, b["start_min"])
-        weight = 0.35 if mode == "work" else 1.0
+        atoms = set(b.get("atoms") or [])
+        if atoms and atoms <= _HYGIENE_ATOMS:
+            weight = 0.15
+        elif mode == "work":
+            weight = 0.35
+        else:
+            weight = 1.0
         # Blok içinde her 45 dk'da bir aday nokta
         step = max(25, min(60, b["dur_min"]))
         t = b["start_min"] + rng.randint(5, min(20, max(5, b["dur_min"] - 1)))
@@ -237,8 +260,7 @@ def base_sessions_for_day(agent_id: str, day: str, agenda: dict, rng: random.Ran
             candidates.append((t, weight))
             t += step
     if not candidates:
-        return []
-    picked: list[int] = []
+        return sorted(picked)
     pool = list(candidates)
     while pool and len(picked) < target:
         total_w = sum(w for _, w in pool)

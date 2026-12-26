@@ -94,9 +94,24 @@ def _unsplash(query: str, api_key: str) -> list[str]:
     return out
 
 
+def _canonical_url(url: str) -> str:
+    """Query/fragment hariç kanonik görsel kimliği (Unsplash ixid vb. değişse de aynı foto)."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path.rstrip('/')}"
+    except Exception:
+        pass
+    return raw
+
+
 def _pick(urls: list[str], used: set[str]) -> str | None:
+    used_canon = {_canonical_url(u) for u in used if u}
     for url in urls:
-        if url not in used:
+        if url not in used and _canonical_url(url) not in used_canon:
             return url
     return None
 
@@ -133,9 +148,12 @@ def resolve_image_url(
     if not fetched and unsplash_key:
         fetched = _as_urls(_unsplash(q, unsplash_key))
     merged = []
+    seen_merged: set[str] = set()
     for item in candidates + fetched:
-        if item not in merged:
+        c_item = _canonical_url(item)
+        if item not in merged and c_item not in seen_merged:
             merged.append(item)
+            seen_merged.add(c_item)
     url = _pick(merged, used)
     if url:
         _remember(cache, cache_file, key, merged, url, used)
@@ -147,7 +165,10 @@ def resolve_image_url(
 
 def _remember(cache: dict, cache_file: Path, key: str, candidates: list[str], url: str, used: set[str]) -> None:
     cache[key] = candidates
-    seen = list(dict.fromkeys(_as_urls(cache.get("_used")) + [url]))
+    canon = _canonical_url(url)
+    seen = list(dict.fromkeys(_as_urls(cache.get("_used")) + ([canon] if canon else [url])))
     cache["_used"] = seen
     used.add(url)
+    if canon:
+        used.add(canon)
     _save_cache(cache_file, cache)

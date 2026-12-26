@@ -144,6 +144,7 @@ def execute_due_blocks(
             for b in blocks
             if agm.activity_of(b, catalog) == "work"
         ]
+        first_work_bid = work_bids[0] if work_bids else None
         last_work_bid = work_bids[-1] if work_bids else None
 
         for b in blocks:
@@ -221,7 +222,7 @@ def execute_due_blocks(
                 meal_changed = True
                 meal_mode = str(meal_res.get("mode") or "")
 
-            if daily.get("day") == day and activity == "work" and daily.get("work_focus"):
+            if daily.get("day") == day and activity == "work" and bid == first_work_bid and daily.get("work_focus"):
                 focus = medm._collapse_repeat_words(str(daily["work_focus"]))
                 if focus:
                     ep_lines.append(f"Odak: {focus}")

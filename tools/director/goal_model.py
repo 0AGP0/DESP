@@ -169,8 +169,9 @@ def parse_llm_goal(
     kind = str(obj.get("kind", "")).strip()
     if kind not in GOAL_KINDS:
         return None
-    title = str(obj.get("title", "")).strip()[:80]
-    why = str(obj.get("why", "")).strip()[:160]
+    import content_tone as ct
+    title = ct.truncate_natural(str(obj.get("title", "")), 80)
+    why = ct.truncate_natural(str(obj.get("why", "")), 160)
     if not title or not why:
         return None
     ms = obj.get("milestones")

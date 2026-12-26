@@ -146,18 +146,18 @@ class RhythmWindowTests(unittest.TestCase):
         ]
         return {"day": "2026-12-16", "agent_id": "x", "blocks": blocks}
 
-    def test_haldun_early_bed_rejected(self) -> None:
+    def test_haldun_early_bed_accepted(self) -> None:
         traits = {k: 0.5 for k in pers.TRAIT_KEYS}
         traits["chronotype"] = 0.221
         traits["orderliness"] = 0.55
         g = pers.daily_plan_guidance(traits, {"career": {"status": "employed", "shift": "gündüz"}}, "2026-12-16")
         rhythm = {"wake_pref_min": g["wake_pref_min"], "sleep_pref_min": g["sleep_pref_min"]}
-        errs = va.validate(self._agenda(wake=g["wake_pref_min"], bed=1100), CATALOG, rhythm=rhythm)
-        self.assertTrue(any(e.startswith("rule:bedtime_pref:") for e in errs), errs)
-        ok = va.validate(self._agenda(wake=g["wake_pref_min"], bed=g["sleep_pref_min"]), CATALOG, rhythm=rhythm)
-        self.assertEqual(ok, [])
+        errs = va.validate(self._agenda(wake=430, bed=1130), CATALOG, rhythm=rhythm)
+        self.assertEqual(errs, [])
+        self.assertFalse(any(str(e).startswith("rule:bedtime_pref:") for e in errs))
+        self.assertFalse(any(str(e).startswith("rule:wake_pref:") for e in errs))
 
-    def test_refik_night_shift_early_bed_rejected(self) -> None:
+    def test_refik_night_shift_early_bed_accepted(self) -> None:
         traits = {k: 0.5 for k in pers.TRAIT_KEYS}
         traits["chronotype"] = 0.708
         world = {"career": {"status": "employed", "shift": "gece", "title": "çağrı"}}
@@ -165,7 +165,7 @@ class RhythmWindowTests(unittest.TestCase):
         self.assertGreaterEqual(g["sleep_pref_min"], 1380)
         rhythm = {"wake_pref_min": g["wake_pref_min"], "sleep_pref_min": g["sleep_pref_min"]}
         errs = va.validate(self._agenda(wake=g["wake_pref_min"], bed=1130), CATALOG, rhythm=rhythm)
-        self.assertTrue(any(e.startswith("rule:bedtime_pref:") for e in errs), errs)
+        self.assertEqual(errs, [])
 
     def test_rhythm_prefs_shared(self) -> None:
         a = slm.rhythm_prefs(chronotype=0.5, orderliness=0.6, day="2026-12-16")

@@ -286,7 +286,8 @@ class SleepPromptTests(unittest.TestCase):
         self.assertNotIn("180 dk", rd.SYSTEM_PROMPT)
         self.assertIn("sleep_pref_min", rd.SYSTEM_PROMPT)
         self.assertIn("wake_pref_min", rd.SYSTEM_PROMPT)
-        self.assertIn("1080–1439", rd.SYSTEM_PROMPT)
+        self.assertNotIn("mutlak güvenlik 1080–1439", rd.SYSTEM_PROMPT)
+        self.assertIn("ipucu", rd.SYSTEM_PROMPT)
         self.assertIn("dur_min uyku süresi değildir", rd.SYSTEM_PROMPT)
         self.assertIn('intent tam olarak "meal"', rd.SYSTEM_PROMPT)
 
@@ -361,10 +362,11 @@ class SleepValidatorTests(unittest.TestCase):
         errs = va.validate(self._blocks(1000, 60, extra), CATALOG)
         self.assertIn("rule:day_must_end_with_sleep", errs)
 
-    def test_bedtime_window_lower_bound(self) -> None:
-        # Yatış 1000 (18:00 öncesi) ve gün sonunda: son blok uyku olmalı, pencere dışı reddedilmeli.
+    def test_bedtime_before_18_accepted_if_day_ends_with_sleep(self) -> None:
+        # Yatış saati yapay zekânındır; 18:00 tabanı red nedeni değildir.
         errs = va.validate(self._blocks(1000, 60, meals=(800, 850)), CATALOG)
-        self.assertIn("rule:bedtime_window:1000", errs)
+        self.assertFalse(any(str(e).startswith("rule:bedtime_window:") for e in errs), errs)
+        self.assertFalse(any(str(e).startswith("rule:bedtime_pref:") for e in errs), errs)
 
     def test_past_midnight_rejected(self) -> None:
         errs = va.validate(self._blocks(1420, 60), CATALOG)
@@ -374,6 +376,30 @@ class SleepValidatorTests(unittest.TestCase):
         extra = [{"start_min": 800, "dur_min": 30, "intent": "sleep", "ai": "none", "atoms": ["uyu"]}]
         errs = va.validate(self._blocks(1410, 30, extra), CATALOG)
         self.assertIn("rule:one_sleep_block", errs)
+
+    def test_normalize_extends_terminal_sleep_to_midnight_preserving_ai_bedtime(self) -> None:
+        """AI yatış saatini seçer; son sleep bloğu gün sonuna (1440) tamamlanır ve 480 sınırına takılmaz."""
+        import run_director as rd  # noqa: E402
+
+        raw = {"blocks": [
+            {"start_min": 485, "dur_min": 30, "intent": "meal", "atoms": ["ye_masa"]},
+            {"start_min": 1080, "dur_min": 254, "intent": "sleep", "atoms": ["uyu"]},
+        ]}
+        norm = rd.normalize(raw, {"agent_id": "x"}, "2026-12-26", "")
+        sleep = [b for b in norm["blocks"] if b["intent"] == "sleep"][0]
+        self.assertEqual(sleep["start_min"], 1080)
+        self.assertEqual(sleep["dur_min"], 360)
+        self.assertEqual(va.validate(norm, CATALOG), [])
+
+        early = {"blocks": [
+            {"start_min": 480, "dur_min": 30, "intent": "meal", "atoms": ["ye_masa"]},
+            {"start_min": 900, "dur_min": 180, "intent": "sleep", "atoms": ["uyu"]},
+        ]}
+        norm_early = rd.normalize(early, {"agent_id": "x"}, "2026-12-26", "")
+        sleep_e = [b for b in norm_early["blocks"] if b["intent"] == "sleep"][0]
+        self.assertEqual(sleep_e["start_min"], 900)
+        self.assertEqual(sleep_e["dur_min"], 540)
+        self.assertEqual(va.validate(norm_early, CATALOG), [])
 
 
 if __name__ == "__main__":

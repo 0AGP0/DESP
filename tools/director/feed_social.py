@@ -141,6 +141,7 @@ def try_create_post(
     budget: bg.DailyBudget | None,
     cache_path: Path | None = None,
     others_today: list[str] | None = None,
+    peer_pets: list[dict] | None = None,
 ) -> dict | None:
     """Bir ajan için en fazla 1 post/gün. Bütçe/LLM yoksa None (K10)."""
     aid = character["agent_id"]
@@ -162,23 +163,28 @@ def try_create_post(
         return None
 
     hints = _life_hints(ag, episodes, surf_huds)
+    peer_pet_notes = [
+        f"{p.get('owner_name') or ''}: {p.get('name')} ({p.get('species')})".strip(": ")
+        for p in (peer_pets or [])
+        if isinstance(p, dict) and p.get("alive", True) and p.get("species")
+    ]
     # Ham float/blurb yok: chips+punch (tekrarlayan blurb tuzağı)
-    user = json.dumps(
-        {
-            "day": day,
-            "saat": f"{int(minute) // 60:02d}:{int(minute) % 60:02d}",
-            "character": {
-                "agent_id": aid,
-                "name": character.get("name", ""),
-                "personality": pers.llm_personality(traits, character.get("values")),
-            },
-            "digest": (digest or "")[:400],
-            "life_hints": hints,
-            "bugun_diger_paylasimlar": [str(x)[:90] for x in (others_today or [])[:6]],
-            "instruction": "Bugün hayatından bir an paylaşmak ister misin? share true/false + caption + image_query.",
+    user_payload = {
+        "day": day,
+        "saat": f"{int(minute) // 60:02d}:{int(minute) % 60:02d}",
+        "character": {
+            "agent_id": aid,
+            "name": character.get("name", ""),
+            "personality": pers.llm_personality(traits, character.get("values")),
         },
-        ensure_ascii=False,
-    )
+        "digest": (digest or "")[:400],
+        "life_hints": hints,
+        "bugun_diger_paylasimlar": [str(x)[:90] for x in (others_today or [])[:6]],
+        "instruction": "Bugün hayatından bir an paylaşmak ister misin? share true/false + caption + image_query.",
+    }
+    if peer_pet_notes:
+        user_payload["komsularin_evcilleri"] = peer_pet_notes[:8]
+    user = json.dumps(user_payload, ensure_ascii=False)
     try:
         raw = rd.llm_complete(client, POST_SYSTEM, user, "feed")
         obj = rd.parse_json_object(raw)
@@ -197,7 +203,10 @@ def try_create_post(
     if ws.WorldState.claims_item_parcel(caption) and not ws.WorldState.has_item_order(ag):
         LOG.info("feed skip invented order %s", aid)
         return None
-    if petm.talk_invents_pet(caption, ag.get("pet")) or petm.talk_invents_pet(image_query, ag.get("pet")):
+    if (
+        petm.talk_invents_pet(caption, ag.get("pet"), peer_pets=peer_pets)
+        or petm.talk_invents_pet(image_query, ag.get("pet"), peer_pets=peer_pets)
+    ):
         LOG.info("feed skip invented pet %s", aid)
         return None
 
@@ -385,33 +394,55 @@ def run_daily_posts(
     budget: bg.DailyBudget | None,
     surf_hud_fn,
     cache_path: Path | None = None,
+    awake_ids: set[str] | None = None,
 ) -> list[dict]:
-    """start_day sonunda: hayatta ajanlar için post denemeleri (gün başına bir kez).
+    """Hayatta ve uyanık ajanlar için günlük paylaşım denemeleri (gerçek saat + oda).
 
-    Hub yeniden başladığında start_day tekrar çalışıyordu; her yeniden başlatmada yeni post
-    üretilip (eski kodda 10:00 sabit saatle) gerçek zamandan geri tarihleniyordu.
-    `posts_done_day` ile gün içinde tekrar post üretilmez; beğeni adımı yine çalışır.
+    `awake_ids` verilirse yalnız o an gerçekten uyanık olan ve bugün henüz denenmemiş karakterler
+    denenir; uyuyanlar için gün mühürlenmez, uyandıklarında gerçek saatleriyle paylaşırlar.
     """
+    feed.ensure_day(day)
     created = []
     meta = feed.data.setdefault("meta", {})
+    if meta.get("posts_tried_day") != day:
+        meta["posts_tried_day"] = day
+        meta["posts_tried"] = {}
+    tried: dict = meta.setdefault("posts_tried", {})
     can_post = feed_budget_ok(budget) and client is not None
     if can_post and meta.get("posts_done_day") != day:
-        # sociability yüksek olanlar önce (dramayı erken bas)
+        living_cast = [c for c in cast if world.get_agent(c["agent_id"]).get("alive", True)]
+        # sociability yüksek olanlar önce
         ordered = sorted(
-            cast,
+            living_cast,
             key=lambda c: -float(pers.life_axes(c.get("traits")).get("sociability", 0.5)),
         )
+        # Diğer karakterlerin yaşayan evcilleri (tür halüsinasyonu önleme)
+        all_pets: dict[str, dict] = {}
+        for c in living_cast:
+            oid = c["agent_id"]
+            p = petm.living_pet(world.get_agent(oid).get("pet"))
+            if p:
+                row = dict(p)
+                row["owner_name"] = c.get("name", "")
+                all_pets[oid] = row
+
         for c in ordered:
             aid = c["agent_id"]
+            if awake_ids is not None and aid not in awake_ids:
+                continue
+            if tried.get(aid):
+                continue
             ag = world.get_agent(aid)
             if not ag.get("alive", True):
                 continue
+            tried[aid] = True
             # Bugün önceki karakterlerin paylaşımları: aynı konuyu tekrar etmesinler
             others = [
                 str(p.get("caption") or "")
                 for p in feed.data.get("posts", [])
                 if p.get("day") == day and p.get("caption")
             ]
+            peer_pets = [row for oid, row in all_pets.items() if oid != aid]
             post = try_create_post(
                 feed=feed,
                 character=c,
@@ -425,6 +456,7 @@ def run_daily_posts(
                 budget=budget,
                 cache_path=cache_path,
                 others_today=others,
+                peer_pets=peer_pets,
             )
             if post:
                 created.append(post)
@@ -442,11 +474,13 @@ def run_daily_posts(
             meta_posts = sum(int(v) for v in (meta or {}).get("posts_today", {}).values())
             if meta_posts >= MAX_POST_LLM_DAY:
                 break
-        # Yalnız post üretildiyse veya bütçe/tavan tükendiyse mühürle.
-        # 0 post + hâlâ bütçe varken mühür → gün boyu kilit (erken seal bug).
+        # Mühürleme: bütçe/tavan bittiyse veya tüm yaşayan karakterler denendiyse (veya legacy awake_ids=None + post oluştuysa)
         meta_posts = sum(int(v) for v in (meta or {}).get("posts_today", {}).values())
         budget_exhausted = not feed_budget_ok(budget)
-        if created or budget_exhausted or meta_posts >= MAX_POST_LLM_DAY:
+        all_tried = bool(living_cast) and all(tried.get(c["agent_id"]) for c in living_cast)
+        if budget_exhausted or meta_posts >= MAX_POST_LLM_DAY or (all_tried and (created or awake_ids is not None)):
+            meta["posts_done_day"] = day
+        elif awake_ids is None and created:
             meta["posts_done_day"] = day
         feed.save()
     if created:

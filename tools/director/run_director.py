@@ -51,7 +51,7 @@ ROOMS = ["Yatak", "Salon", "Banyo"]
 
 SYSTEM_PROMPT = """Sen DESP yaşam planlayıcısısın. Tek bir agent için TEK günün GERÇEKÇİ MİKRO AJANDASINI yaz (çoğunlukla ev; isteğe bağlı kısa dışarı).
 
-Kurallar (ihlal = reddedilir):
+Kurallar (yaşanabilirlik ihlali reddedilir; ritim ve süre öneridir):
 - Yalnızca verilen katalog `id` değerlerini kullan. Uydurma atom yazma.
 - Her EV bloğunda atomlar AYNI ODADA olmalı (room alanına bak). Oda geçişi cihazda otomatik.
 - Yasak atomlar: teslimat, hol_s, hol_b, hol_y, banyoya, salona, yataga.
@@ -59,7 +59,7 @@ Kurallar (ihlal = reddedilir):
   atoms yalnız o yerin atomu (örn. place=market → atoms:["out_market"]). ai="none".
   Süre places.dur_min aralığında. Ev atomları (dizi, pc_surf…) out bloğuna KONMAZ.
   out_* atomları ev bloğuna KONMAZ. Para düşükse pahalı yerleri (kafe) yazma.
-- MİKRO-PLAN (gerçekçi günlük ritim): Günü 18–26 mikro bloğa böl (en fazla 32 blok). Her şeye 60 dk yazma!
+- MİKRO-PLAN (gerçekçi günlük ritim, öneri): Günü 18–26 mikro bloğa bölmek iyidir (en fazla 32 blok). Her şeye 60 dk yazma!
   * Tuvalet / el-yüz yıkama / duş: 5–25 dk (günde 2–3 kısa banyo bloğu: sabah uyanınca, gün ortası/akşam).
   * Kahve / atıştırma / camdan bakma / kısa egzersiz / toparlama: 5–20 dk.
   * Öğünler (dışardan yemek veya stoktan yeme — evde mutfak yok): 15–30 dk (ASLA 35 dk'yı geçme).
@@ -76,17 +76,16 @@ Kurallar (ihlal = reddedilir):
   * Açık cinsel betimleme yok — mahrem örtük. Reşit-altı flört/mahrem yok.
   * Dünkü konfor kopyasını çekme; guidance ağırlıkları, ekonomi, ruh hali ve digest'i yansıt.
   * Blok notu o günün havasına uysun. Kar varken yağmur veya güneş yazma.
-- En az 2 öğün bloğu: intent tam olarak "meal" olmalı (kahvalti/oglen_yemegi/aksam_yemegi YAZMA) ve atoms ye_masa / atistir içermeli; her biri en fazla 35 dk.
+- Öğün için intent tam olarak "meal" yaz (kahvalti/oglen_yemegi/aksam_yemegi YAZMA) ve atoms ye_masa / atistir kullan. Öğün sayısı ve süresi karaktere göre senin kararın.
   En az 1 blok intent="sleep" (uyu).
-- Toplam planlı süre (tüm dur_min toplamı) 480–1080 dakika arası olmalı; hedef 820–980 dk. Yazmadan önce topla.
+- Toplam planlı süre için 480–1080 dakika iyi bir aralıktır; hedef 820–980 dk. Bu bir ipucudur, saati sen seçersin.
 - ZORUNLU: Gün intent="sleep" (atoms: ["uyu"]) bloğu ile BİTER: bu blok yatağa giriş saatidir.
-  Yatış start_min, guidance.sleep_pref_min ± 90 dk içinde olmalı; mutlak güvenlik 1080–1439.
-  İlk bloğun start_min'i guidance.wake_pref_min ± 90 dk içinde olmalı.
+  guidance.sleep_pref_min ve guidance.wake_pref_min kişilik ipucudur; yatış ve uyanışı sen seçersin.
   start_min+dur_min ≤ 1440; dur_min'i gün sonuna kadar (1440 − start_min) yaz. Uyku süresini SEN seçersin:
   yatış saatin (sleep bloğunun start_min'i) ile ertesi günkü ilk blok (uyanma) gerçek uyku süreni belirler. dur_min uyku süresi değildir.
   Yetersiz uyku verimi, iş performansını ve sağlığı düşürür; bunların sonuçları oyunda hesaplanır.
 - İsteğe bağlı: intent="nap" (atoms: ["uyu"]) gündüz şekerlemesi, en fazla 2 blok, her biri en çok 90 dk sayılır.
-- Gün 0–1439 dakikadır; toplam 1080 dk'yı aşan plan reddedilir. Bloklar çakışmaz, start_min 0–1439.
+- Gün 0–1439 dakikadır. Toplam süre senin kararın. Bloklar çakışmaz, start_min 0–1439.
 - dur_min 5–480. intent: küçük harf, [a-z0-9_], en fazla 23 karakter.
 - ai alanı: "none" | "surf" | "chat" (surf/chat atom kuralları yukarıdakiyle aynı).
 - Karakterin sürekli kişilik özelliklerini, world.guidance ağırlıklarını (uyanış/uyku penceresi, çalışma/sosyal/dinlenme baskısı),
@@ -405,12 +404,11 @@ def build_user_prompt(
     }
     if errors:
         payload["previous_errors"] = errors[:20]
-        payload["rule_reminder"] = ("toplam dur_min 480–1080; en az 2 öğün (intent tam 'meal' + ye_masa/atistir, ≤40 dk); "
-                                    "günde en az 1 banyo/tuvalet bloğu (tuvalet/yika/dus, ≤30 dk); "
-                                    "tek sleep bloğu ve gün onunla bitmeli (start 1080–1435, atoms içinde 'uyu', start+dur ≤1440); "
+        payload["rule_reminder"] = ("tek sleep bloğu ve gün onunla bitmeli (atoms içinde 'uyu', start+dur ≤1440); "
                                     "start_min asla 1440 olamaz; blok içi tek oda; "
+                                    "yatış ve uyanış saati senin kararın, guidance yalnız ipucu; "
                                     "kısa toparlama atomları (sehpa, masa_topla, yatak_topla, dis_fircala…) 30 dk üzeri bloklara konmaz; "
-                                    "18–26 mikro blok hedefle; son 3 günle birebir aynı ajanda yazma")
+                                    "son 3 günle birebir aynı ajanda yazma")
         payload["instruction"] = "Önceki denemen reddedildi. previous_errors'ı düzelt ve yeniden yaz."
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
@@ -457,8 +455,10 @@ def normalize(raw: dict, character: dict, day: str, digest: str,
         if isinstance(dur, (int, float)):
             dur = int(dur)
             if isinstance(start, int):
-                # Gece yarısını aşan sleep (canlı hata: start=1440 / start+dur>1440) kırpılır
-                dur = int(max(5, min(480, dur, 1440 - start)))
+                # Gece yarısını aşan sleep (canlı hata: start=1440 / start+dur>1440) kırpılır;
+                # sleep bloğunda 480 dk tavanı uygulanmaz (AI erken yatabilir).
+                cap = 1440 - start if intent == "sleep" else min(480, 1440 - start)
+                dur = int(max(5, min(cap, dur)))
         note = str(b.get("note", "") or "").strip()[:120]
         atoms = b.get("atoms", [])
         if not isinstance(atoms, list):
@@ -488,6 +488,12 @@ def normalize(raw: dict, character: dict, day: str, digest: str,
             blk["note"] = note
         blk = agm.enrich_block(blk, day, agent_id, catalog)
         blocks.append(blk)
+    # Son blok gün sonu uykusuysa (AI yatış saatine karar vermiştir) 1440'a kadar uzat: gece boşluğu kalmasın.
+    int_blocks = [b for b in blocks if isinstance(b.get("start_min"), int)]
+    if int_blocks:
+        last = max(int_blocks, key=lambda b: int(b["start_min"]))
+        if last.get("intent") == "sleep":
+            last["dur_min"] = max(5, 1440 - int(last["start_min"]))
     return {
         "day": day,
         "agent_id": agent_id,

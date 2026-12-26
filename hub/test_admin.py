@@ -309,6 +309,27 @@ class AdminApiTests(unittest.TestCase):
         self.assertEqual(st_css, 200)
         self.assertIn("text/css", ct_css)
 
+    def test_admin_js_matches_live_api_contracts(self):
+        js = (HUB_DIR / "web" / "admin.js").read_text(encoding="utf-8")
+        # 1) Bütçe alanı: /api/admin/overview → budget.requests + pacific_day
+        self.assertIn("b.requests", js)
+        self.assertIn("b.pacific_day", js)
+        # 2) Günlük olayları: /api/home → life_log (zaten yeni→eski)
+        self.assertIn("home.life_log", js)
+        # 3) Düşünceler: /api/home → thoughts[].label
+        self.assertIn("t.label", js)
+        # 4) Siparişler: /api/home → orders[].status (yolda/kapida/teslim/yendi)
+        self.assertIn("o.status", js)
+        for st_key in ("yolda", "kapida", "teslim", "yendi"):
+            self.assertIn(st_key, js)
+        # 5) Mesajlar: /api/threads → th.pair içinden muhatap adı çözümü
+        self.assertIn("th.pair", js)
+        # 6) Geniş Türkçe intent haritası
+        for k in ("meal:", "is:", "hobi:", "hijyen:", "giyinme:"):
+            self.assertIn(k, js)
+        # 7) Aynı-origin canlı ekran açılışında sessionStorage korunması için rel="noopener" yok
+        self.assertNotIn('rel="noopener"', js)
+
 
 if __name__ == "__main__":
     unittest.main()

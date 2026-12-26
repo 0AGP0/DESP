@@ -31,7 +31,7 @@
 #define DESP_HUB_PORT 8080
 #endif
 #ifndef DESP_PORTAL_HOST
-#define DESP_PORTAL_HOST "desp.pages.dev"
+#define DESP_PORTAL_HOST "desptv.vercel.app"
 #endif
 #ifndef DESP_PROVISION_KEY
 #ifdef DESP_DEVICE_SECRET

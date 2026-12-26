@@ -1,0 +1,29 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/device",
+      "destination": "/api/not-found"
+    },
+    {
+      "source": "/api/device/(.*)",
+      "destination": "/api/not-found"
+    },
+    {
+      "source": "/",
+      "destination": "https://desp-hub-production.up.railway.app/web/index.html"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "https://desp-hub-production.up.railway.app/$1"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    }
+  ]
+}

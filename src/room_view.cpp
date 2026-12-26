@@ -214,6 +214,12 @@ void rotate180(uint8_t *buf, size_t n) {
   if (n & 1) buf[n / 2] = rev8(buf[n / 2]);
 }
 
+void drawHolDoorHandle(int ox, int oy) {
+  // Hol dış kapı: havada duran kapı çerçevesi yok, sol kenarda yalnızca kapı kolu
+  s_room.fillRect(0 + ox, 37 + oy, 2, 4, SSD1306_WHITE);
+  s_room.drawFastHLine(2 + ox, 38 + oy, 3, SSD1306_WHITE);
+}
+
 void drawFrame() {
   const int ox = oledCareShiftX();
   const int oy = oledCareShiftY();
@@ -277,10 +283,9 @@ void drawFrame() {
     s_room.fillRect(58 + ox, fy - 4, 12, 4, SSD1306_WHITE);
     // K6: görsel ölüm anı — kod adı/etiket yok (doğal sahne)
   } else if (s_away) {
-    // Dışarıda: ev boş — agent yok; Hol kapı + kısa yer etiketi
+    // Dışarıda: ev boş — agent yok; Hol kapı kolu + kısa yer etiketi
     if (s_roomId == DespRoom::Hol) {
-      s_room.drawRect(0 + ox, 20 + oy, 10, 36, SSD1306_WHITE);
-      s_room.drawPixel(7 + ox, 38 + oy, SSD1306_WHITE);
+      drawHolDoorHandle(ox, oy);
     }
     s_room.fillRect(18 + ox, 22 + oy, 92, 24, SSD1306_BLACK);
     s_room.drawRect(18 + ox, 22 + oy, 92, 24, SSD1306_WHITE);
@@ -294,10 +299,9 @@ void drawFrame() {
     }
   } else {
     drawAgentSide(s_room, agentGet(), ox, oy);
-    // Hol: sol duvar kapı + teslimat kutusu (K1)
+    // Hol: sol duvar kapı kolu + teslimat kutusu (K1)
     if (s_roomId == DespRoom::Hol) {
-      s_room.drawRect(0 + ox, 20 + oy, 10, 36, SSD1306_WHITE);
-      s_room.drawPixel(7 + ox, 38 + oy, SSD1306_WHITE);  // kapı kolu
+      drawHolDoorHandle(ox, oy);
       if (eventsAnyDoor()) {
         s_room.fillRect(12 + ox, 44 + oy, 10, 8, SSD1306_WHITE);
         s_room.drawRect(12 + ox, 44 + oy, 10, 8, SSD1306_BLACK);

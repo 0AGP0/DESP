@@ -149,7 +149,7 @@ void setup() {
   hubDeviceBegin();
   boardBlueLedOff();  // WiFi init sonrası GPIO8 tekrar
   Serial.printf("DESP hub status: %s\n", hubDeviceStatus());
-  Serial.println("DESP OLED care: low contrast, sleep/away dim");
+  Serial.println("DESP OLED care: low contrast, sleep/away dim, scene 1px shift");
 }
 
 // --- Teşhis telemetrisi: döngü boşlukları + 10 sn'lik DESP perf satırı ---

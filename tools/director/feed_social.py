@@ -16,6 +16,7 @@ import llm_resilience as lr
 import media_resolve as mr
 import personality as pers
 import pet_model as petm
+import repetition_model as rpm
 import run_director as rd
 import social_state as ss
 import world_sim as ws
@@ -168,6 +169,11 @@ def try_create_post(
         for p in (peer_pets or [])
         if isinstance(p, dict) and p.get("alive", True) and p.get("species")
     ]
+    own_recent = [
+        str(p.get("caption") or "").strip()
+        for p in feed.data.get("posts", [])
+        if p.get("author_id") == aid and str(p.get("caption") or "").strip()
+    ][-6:]
     # Ham float/blurb yok: chips+punch (tekrarlayan blurb tuzağı)
     user_payload = {
         "day": day,
@@ -179,8 +185,9 @@ def try_create_post(
         },
         "digest": (digest or "")[:400],
         "life_hints": hints,
+        "onceki_paylasimlarin": [c[:110] for c in own_recent],
         "bugun_diger_paylasimlar": [str(x)[:90] for x in (others_today or [])[:6]],
-        "instruction": "Bugün hayatından bir an paylaşmak ister misin? share true/false + caption + image_query.",
+        "instruction": "Bugün hayatından bir an paylaşmak ister misin? Önceki paylaşımlarını tekrar etme. share true/false + caption + image_query.",
     }
     if peer_pet_notes:
         user_payload["komsularin_evcilleri"] = peer_pet_notes[:8]
@@ -200,6 +207,14 @@ def try_create_post(
     image_query = str(obj.get("image_query") or "").strip()
     if not caption:
         return None
+    cap_norm = " ".join(caption.casefold().split())
+    for prev in list(own_recent) + [str(x or "").strip() for x in (others_today or [])]:
+        prev_norm = " ".join(prev.casefold().split())
+        if not prev_norm:
+            continue
+        if cap_norm == prev_norm or rpm.ngram_similarity(caption, prev) >= 0.72:
+            LOG.info("feed skip repeated post %s", aid)
+            return None
     if ws.WorldState.claims_item_parcel(caption) and not ws.WorldState.has_item_order(ag):
         LOG.info("feed skip invented order %s", aid)
         return None

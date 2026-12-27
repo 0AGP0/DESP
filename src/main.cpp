@@ -5,6 +5,7 @@
 #include <esp_mac.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <string.h>
 
 #include "action_queue.h"
@@ -148,6 +149,15 @@ void setup() {
 
   hubDeviceBegin();
   boardBlueLedOff();  // WiFi init sonrası GPIO8 tekrar
+  // Saha dayanıklılığı (USB'siz 7/24): loop() 30 sn donarsa donanım WDT temiz reboot atar
+  esp_task_wdt_config_t wdtCfg{};
+  wdtCfg.timeout_ms = 30000;
+  wdtCfg.idle_core_mask = 0;
+  wdtCfg.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&wdtCfg) != ESP_OK) {
+    esp_task_wdt_init(&wdtCfg);
+  }
+  esp_task_wdt_add(nullptr);
   Serial.printf("DESP hub status: %s\n", hubDeviceStatus());
   Serial.println("DESP OLED care: low contrast, sleep/away dim, scene 1px shift");
 }
@@ -188,6 +198,7 @@ static void perfReport(uint32_t now) {
 }
 
 void loop() {
+  esp_task_wdt_reset();
   const uint32_t tStart = millis();
   if (s_lastIterMs != 0) {
     const uint32_t gap = tStart - s_lastIterMs;

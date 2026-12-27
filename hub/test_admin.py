@@ -330,6 +330,44 @@ class AdminApiTests(unittest.TestCase):
         # 7) Aynı-origin canlı ekran açılışında sessionStorage korunması için rel="noopener" yok
         self.assertNotIn('rel="noopener"', js)
 
+    def test_pending_device_rebind_ignores_stale_claim_token(self):
+        """Admin assign-device (pending_device_id) varken cihazın bayat NVS claim_token'ı rebind'ı bozmamalı."""
+        _, b1 = self.req("POST", "/api/device/bind", {"device_id": "esp-stale-1"})
+        _, act1 = self.req("POST", f"/api/setup/{b1['setup_code']}", {"name": "Refik", "pin": "1111"})
+
+        st_as, _ = self.req(
+            "POST",
+            f"/api/admin/slots/{act1['agent_id']}/assign-device",
+            {"device_id": "esp-stale-1"},
+            headers=self.admin_h(),
+        )
+        self.assertEqual(st_as, 200)
+
+        # Cihaz NVS'sinde kalmış eski/geçersiz claim_token gönderse bile admin pending_device_id kazanmalı
+        st_b, b_new = self.req(
+            "POST",
+            "/api/device/bind",
+            {"device_id": "esp-stale-1", "claim_token": "eski-bayat-nvs-token"},
+        )
+        self.assertEqual(st_b, 200, f"Bayat claim_token pending_device_id'yi engellememeli: {b_new}")
+        self.assertEqual(b_new["agent_id"], act1["agent_id"])
+        self.assertTrue(b_new["life_started"])
+
+    def test_device_rebind_accepts_x_device_secret_header(self):
+        """Firmware X-Device-Secret header'ıyla mevcut sırrı gönderdiğinde yaşayan cihaz rebind olabilmeli."""
+        _, b1 = self.req("POST", "/api/device/bind", {"device_id": "esp-hdr-1"})
+        _, act1 = self.req("POST", f"/api/setup/{b1['setup_code']}", {"name": "Haldun", "pin": "2222"})
+
+        st_re, b2 = self.req(
+            "POST",
+            "/api/device/bind",
+            {"device_id": "esp-hdr-1", "claim_token": ""},
+            headers={"X-Device-Secret": b1["device_secret"]},
+        )
+        self.assertEqual(st_re, 200, f"X-Device-Secret header'ı rebind için tanınmalı: {b2}")
+        self.assertEqual(b2["agent_id"], act1["agent_id"])
+        self.assertNotEqual(b2["device_secret"], b1["device_secret"])
+
 
 if __name__ == "__main__":
     unittest.main()

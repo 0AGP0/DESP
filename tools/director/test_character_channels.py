@@ -129,6 +129,8 @@ class StepMinuteChannelTests(unittest.TestCase):
 
     def test_passion_does_not_decay_while_asleep(self) -> None:
         self._agent("sl", passions=["muzik"], sat=60.0)
+        # Sabit 450/1380 saat kuralı yok: uyku ajanda sleep bloğu veya _continuity_win ile tanımlanır.
+        self.w.get_agent("sl")["_continuity_win"] = {"bedtime": 1380, "wake": 450}
         self.w.step_minute_needs("sl", 200, None, 60)  # gece penceresi → uyku
         self.assertEqual(self.w.get_agent("sl")["passion_sat"]["muzik"], 60.0)
 

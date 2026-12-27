@@ -937,6 +937,7 @@ def make_handler(
                 cur_secret = (
                     body.get("device_secret")
                     or body.get("current_device_secret")
+                    or (self.headers.get("X-Device-Secret") or "").strip()
                     or (bind_qs.get("device_secret") or [None])[0]
                 )
                 err, out = scheduler.bind_device(

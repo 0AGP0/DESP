@@ -260,7 +260,7 @@ void agentAnimUpdate() {
     if (s.pose == AgentPose::Walk) s.pose = AgentPose::Idle;
     // Otururken/uzanırken serbest gezinme yok — kalkıp idle'a zorlama
     if (s.seated || isBusyPose(s.pose)) return;
-    if (now >= s_nextRetargetMs) pickWaypoint(now);
+    if ((int32_t)(now - s_nextRetargetMs) >= 0) pickWaypoint(now);
   }
 }
 

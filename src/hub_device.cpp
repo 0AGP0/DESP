@@ -67,6 +67,7 @@ bool s_hubAway = false;
 bool s_portal = false;
 bool s_apRadio = false;
 bool s_apFirstWindow = true;
+bool s_apClientActive = false;
 uint32_t s_lastSyncMs = 0;
 uint32_t s_lastHbMs = 0;
 uint32_t s_lastWifiTryMs = 0;
@@ -85,18 +86,36 @@ const uint32_t kSyncMs = 4000;
 const uint32_t kHbMs = 8000;
 const uint32_t kWifiRetryMs = 30000;  // STA retry; arada radyo yükü
 const uint32_t kFirstWifiFailMs = 25UL * 1000UL;  // Yeni Wi-Fi bilgisi yanlışsa 25 sn'de SoftAP kurtarma
-const uint32_t kSoftApReopenMs = 15UL * 60UL * 1000UL;  // ~15 dk STA yok → SoftAP kurtarma (doc SSOT; 24sa değil — ısı)
+const uint32_t kSoftApReopenMs = 3UL * 60UL * 1000UL;  // 3 dk STA yok → SoftAP kurtarma (yeni eve geçiş hızlı; eski ağ gelince otomatik çıkar)
 const uint32_t kPortalWifiProbeMs = 60UL * 1000UL;  // portaldayken kayıtlı Wi-Fi'yi her 60 sn dene
-// 7/24 USB: SoftAP sürekli yayın = ısınma. Kısa pencere + WIFI_OFF dinlenme.
-const uint32_t kApFirstOnMs = 180UL * 1000UL;  // boot: 3 dk kurulum
-const uint32_t kApOnMs = 90UL * 1000UL;        // sonraki: 90 sn
-const uint32_t kApOffMs = 10UL * 60UL * 1000UL;  // 10 dk radyo kapalı
+const uint32_t kNetWifiResetMs = 5UL * 60UL * 1000UL;  // Wi-Fi bağlı ama 5 dk 0 HTTP OK → Wi-Fi stack reset
+const uint32_t kNetRebootMs = 15UL * 60UL * 1000UL;  // Wi-Fi bağlı ama 15 dk 0 HTTP OK → temiz restart (NVS korunur)
+uint32_t s_lastHttpOkMs = 0;
+uint32_t s_lastNetResetMs = 0;
+// 7/24 USB: SoftAP sürekli yayın = ısınma. Kısa pencere + WIFI_OFF dinlenme (kullanıcı 10 dk beklemez).
+const uint32_t kApFirstOnMs = 300UL * 1000UL;  // boot: 5 dk kurulum
+const uint32_t kApOnMs = 120UL * 1000UL;       // sonraki: 2 dk
+const uint32_t kApOffMs = 120UL * 1000UL;      // 2 dk radyo kapalı (ısı koruma)
 
 void refreshDeviceId() {
   uint8_t mac[6] = {0};
   if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
     snprintf(s_deviceId, sizeof(s_deviceId), "esp-%02X%02X%02X", mac[3], mac[4],
              mac[5]);
+  }
+}
+
+void clearBindAuth() {
+  s_bound = false;
+  s_agentId[0] = 0;
+  s_deviceSecret[0] = 0;
+  s_claimOrView[0] = 0;
+  if (s_prefs.begin("desp_hub", false)) {
+    s_prefs.remove("agent_id");
+    s_prefs.remove("dev_secret");
+    s_prefs.remove("claim");
+    s_prefs.remove("bound");
+    s_prefs.end();
   }
 }
 
@@ -112,6 +131,24 @@ bool loadNvs() {
   s_bound = s_agentId[0] && s_deviceSecret[0];
   s_wifiOk = s_prefs.getBool("wifi_ok", s_bound);
   s_prefs.end();
+
+  // Firmware üretim hub adresiyle derlendiyse ve NVS eski hub'ta kaldıysa otomatik hizala (Wi-Fi korunur).
+  const bool compiledRemote =
+      DESP_HUB_HOST[0] != 0 && strcmp(DESP_HUB_HOST, "192.168.1.114") != 0;
+  if (compiledRemote && s_wifiSsid[0] &&
+      (strcmp(s_hubHost, DESP_HUB_HOST) != 0 || s_hubPort != (uint16_t)DESP_HUB_PORT)) {
+    Serial.printf("DESP hub NVS migrate %s:%u -> %s:%u\n", s_hubHost,
+                  (unsigned)s_hubPort, DESP_HUB_HOST, (unsigned)DESP_HUB_PORT);
+    strncpy(s_hubHost, DESP_HUB_HOST, sizeof(s_hubHost) - 1);
+    s_hubHost[sizeof(s_hubHost) - 1] = 0;
+    s_hubPort = (uint16_t)DESP_HUB_PORT;
+    if (s_prefs.begin("desp_hub", false)) {
+      s_prefs.putString("hub_host", s_hubHost);
+      s_prefs.putUShort("hub_port", s_hubPort);
+      s_prefs.end();
+    }
+    clearBindAuth();
+  }
   return s_wifiSsid[0] && s_hubHost[0];
 }
 
@@ -152,7 +189,9 @@ void saveBind(const char *agentId, const char *secret) {
   s_prefs.putString("dev_secret", secret);
   s_prefs.end();
   strncpy(s_agentId, agentId, sizeof(s_agentId) - 1);
+  s_agentId[sizeof(s_agentId) - 1] = 0;
   strncpy(s_deviceSecret, secret, sizeof(s_deviceSecret) - 1);
+  s_deviceSecret[sizeof(s_deviceSecret) - 1] = 0;
   s_bound = true;
 }
 
@@ -364,6 +403,10 @@ void handleSave() {
   ssid.trim();
   host.trim();
   claim.trim();
+  if (!ssid.length()) {
+    s_srv->send(400, "text/plain; charset=utf-8", "Wi-Fi adi bos olamaz.");
+    return;
+  }
   if (!host.length()) host = DESP_HUB_HOST;
   uint16_t port = (uint16_t)portS.toInt();
   if (port == 0) port = DESP_HUB_PORT;
@@ -395,11 +438,13 @@ void startPortalRadio() {
   stopPortalServers();
   fillApCreds();
   WiFi.persistent(false);
+  WiFi.setAutoReconnect(false);  // AP+STA'da sürekli 13-kanal arka plan taraması telefonu AP'den düşürmesin
   WiFi.mode(WIFI_AP_STA);
   // Şifresiz SoftAP (max bağlantı 2; TX 8.5 dBm)
   WiFi.softAP(s_apSsid, nullptr, 1, 0, 2);
   applyWifiHeatLimits(true);
   delay(150);
+  s_apClientActive = false;
   s_dns = new DNSServer();
   s_dns->start(53, "*", WiFi.softAPIP());
   s_srv = new WebServer(80);
@@ -444,11 +489,15 @@ void exitPortalToConnectedSta() {
   stopPortalServers();
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
   applyWifiHeatLimits(false);
   s_apRadio = false;
+  s_apClientActive = false;
   s_portal = false;
   roomViewClearPortal();
   s_lastSyncMs = 0;  // hemen hub senkronu başlat
+  s_lastHttpOkMs = millis();
+  s_lastNetResetMs = s_lastHttpOkMs;
   snprintf(s_status, sizeof(s_status), "wifi: ok");
   Serial.println("DESP portal auto-exit: kayitli WiFi geri geldi");
 }
@@ -462,11 +511,16 @@ void updatePortalDuty() {
   }
   if (s_dns) s_dns->processNextRequest();
   if (s_srv) s_srv->handleClient();
-  // Telefon bağlıysa pencereyi uzat (form doldururken kapanmasın)
+  // Telefon bağlıysa pencereyi uzat (form doldururken kapanmasın) ve STA kanal taramasını sustur
   if (WiFi.softAPgetStationNum() > 0) {
+    if (!s_apClientActive) {
+      s_apClientActive = true;
+      WiFi.disconnect(false);  // AP kanalını kilitle: telefon kopmasın
+    }
     s_apWindowStartMs = millis();
     return;
   }
+  s_apClientActive = false;
   // Kayıtlı ev Wi-Fi'si geri geldiyse kurulum modundan otomatik çık (sonsuza kadar takılmasın)
   if (s_wifiSsid[0]) {
     if (WiFi.status() == WL_CONNECTED) {
@@ -497,6 +551,7 @@ bool ensureWifiSta() {
   delay(30);
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
   WiFi.begin(s_wifiSsid, s_wifiPass);
   applyWifiHeatLimits(false);
   strncpy(s_status, "wifi: try", sizeof(s_status) - 1);
@@ -511,7 +566,8 @@ bool httpJson(const char *method, const String &path, const String &body,
   HTTPClient http;
   String url = String("http://") + s_hubHost + ":" + String(s_hubPort) + path;
   http.begin(url);
-  http.setTimeout(8000);
+  http.setConnectTimeout(5000);
+  http.setTimeout(6000);
   if (s_deviceSecret[0]) http.addHeader("X-Device-Secret", s_deviceSecret);
   if (DESP_PROVISION_KEY[0]) http.addHeader("X-Provision-Key", DESP_PROVISION_KEY);
   http.addHeader("Content-Type", "application/json");
@@ -559,6 +615,7 @@ QueueHandle_t s_doneQ = nullptr;
 // Yalnız tek iş uçuşta iken worker yazar; ana döngü done gelince okur.
 JsonDocument s_resDoc;
 bool s_jobInFlight = false;
+volatile bool s_workerBusy = false;
 uint32_t s_jobSeq = 0;
 uint32_t s_jobStartMs = 0;
 uint32_t s_lastBindTryMs = 0;
@@ -569,10 +626,12 @@ void hubWorkerTask(void *) {
   HubJob job;
   for (;;) {
     if (xQueueReceive(s_jobQ, &job, portMAX_DELAY) != pdTRUE) continue;
+    s_workerBusy = true;
     s_resDoc.clear();
     int code = -1;
     const bool ok =
         httpJson(job.method, String(job.path), String(job.body), s_resDoc, &code);
+    s_workerBusy = false;
     HubDone done{job.seq, job.kind, code, ok};
     xQueueSend(s_doneQ, &done, portMAX_DELAY);
   }
@@ -580,7 +639,7 @@ void hubWorkerTask(void *) {
 
 bool dispatchJob(JobKind kind, const char *method, const String &path,
                  const String &body) {
-  if (s_jobInFlight || !s_jobQ) return false;
+  if (s_jobInFlight || s_workerBusy || !s_jobQ) return false;
   HubJob job{};
   job.seq = ++s_jobSeq;
   job.kind = kind;
@@ -611,6 +670,17 @@ void applyBindResult(const HubDone &d) {
       s_pendingName = true;
       roomViewSetPendingName(true);
       strncpy(s_status, "isim bekliyor", sizeof(s_status) - 1);
+    } else if (d.code == 403 || d.code == 404) {
+      // Bayat claim tokenı kilit yaratmasın: temizleyip bir sonraki denemede boş tokenla dene
+      if (s_claimOrView[0]) {
+        s_claimOrView[0] = 0;
+        if (s_prefs.begin("desp_hub", false)) {
+          s_prefs.remove("claim");
+          s_prefs.end();
+        }
+      }
+      snprintf(s_status, sizeof(s_status), "bind err %d", (int)d.code);
+      Serial.printf("DESP bind failed code=%d\n", (int)d.code);
     }
     return;
   }
@@ -725,6 +795,9 @@ void applySync(JsonDocument &doc) {
       const char *ns = suc["device_secret"] | "";
       if (na[0] && ns[0]) {
         saveBind(na, ns);
+        agendaClearFromHub();
+        s_hubAway = false;
+        roomViewSetAway(false, nullptr);
         roomViewSetDeadFloor(false);
         s_pendingName = false;
         roomViewSetPendingName(false);
@@ -902,14 +975,10 @@ void applySyncResult(const HubDone &d) {
       roomViewSetPendingName(true);
       strncpy(s_status, "isim bekliyor", sizeof(s_status) - 1);
     } else if (d.code == 403 || d.code == 404) {
-      // Kimlik geçersiz — sessiz döngü yok; yeniden bind (!s_bound → dispatchBind)
-      s_bound = false;
-      if (s_prefs.begin("desp_hub", false)) {
-        s_prefs.putBool("bound", false);
-        s_prefs.end();
-      }
+      // Kimlik geçersiz — sessiz döngü yok; bayat kimliği temizle ve yeniden bind (!s_bound → dispatchBind)
+      clearBindAuth();
       strncpy(s_status, "yeniden baglan", sizeof(s_status) - 1);
-      Serial.printf("DESP hub sync %d → rebind\n", (int)d.code);
+      Serial.printf("DESP hub sync %d -> clear auth & rebind\n", (int)d.code);
     }
     return;
   }
@@ -952,6 +1021,10 @@ void pollHubDone() {
   while (xQueueReceive(s_doneQ, &d, 0) == pdTRUE) {
     if (!s_jobInFlight || d.seq != s_jobSeq) continue;
     s_jobInFlight = false;
+    if (d.ok) {
+      s_lastHttpOkMs = millis();
+      s_lastNetResetMs = s_lastHttpOkMs;
+    }
     switch (d.kind) {
       case JobKind::Bind:
         applyBindResult(d);
@@ -960,6 +1033,11 @@ void pollHubDone() {
         applySyncResult(d);
         break;
       case JobKind::Heartbeat:
+        if (!d.ok && (d.code == 403 || d.code == 404)) {
+          clearBindAuth();
+          strncpy(s_status, "yeniden baglan", sizeof(s_status) - 1);
+          Serial.printf("DESP hub hb %d -> clear auth & rebind\n", (int)d.code);
+        }
         break;
     }
   }
@@ -968,7 +1046,34 @@ void pollHubDone() {
 void checkJobStuck(uint32_t now) {
   if (s_jobInFlight && now - s_jobStartMs > kJobStuckMs) {
     Serial.println("DESP hub is zaman asimi (ag takildi)");
-    s_jobInFlight = false;  // geç gelen sonuç seq farkıyla atlanır
+    // Worker hâlâ s_resDoc üstündeyse yeni job basılmaz (s_workerBusy korur)
+    if (!s_workerBusy) s_jobInFlight = false;
+  }
+}
+
+void checkNetHealth(uint32_t now) {
+  if (s_lastHttpOkMs == 0) {
+    s_lastHttpOkMs = now;
+    s_lastNetResetMs = now;
+    return;
+  }
+  const uint32_t sinceOk = now - s_lastHttpOkMs;
+  if (sinceOk >= kNetRebootMs) {
+    Serial.println("DESP net watchdog: 15 dk HTTP yok -> temiz restart");
+    delay(100);
+    ESP.restart();
+  }
+  if (sinceOk >= kNetWifiResetMs && (now - s_lastNetResetMs) >= kNetWifiResetMs) {
+    s_lastNetResetMs = now;
+    Serial.println("DESP net watchdog: 5 dk HTTP yok -> Wi-Fi stack reset");
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    delay(30);
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(s_wifiSsid, s_wifiPass);
+    applyWifiHeatLimits(false);
+    strncpy(s_status, "wifi: reset", sizeof(s_status) - 1);
   }
 }
 
@@ -991,6 +1096,7 @@ void hubDeviceBegin() {
   }
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
   WiFi.begin(s_wifiSsid, s_wifiPass);
   applyWifiHeatLimits(false);
   strncpy(s_status, "wifi: boot", sizeof(s_status) - 1);
@@ -1019,6 +1125,7 @@ void hubDeviceUpdate() {
   }
   s_offlineSince = 0;
   markWifiOk();
+  checkNetHealth(millis());
 
   if (!s_bound) {
     dispatchBind(millis());

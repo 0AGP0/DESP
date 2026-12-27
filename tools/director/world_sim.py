@@ -2450,23 +2450,29 @@ class WorldState:
         nd = ag.get("need_day") if isinstance(ag.get("need_day"), dict) else {}
         nd_needs = nd.get("needs") if isinstance(nd.get("needs"), dict) else {}
         hunger_h = float((nd_needs.get("hunger") or {}).get("harm_hours") or 0)
+        energy_h = float((nd_needs.get("energy") or {}).get("harm_hours") or 0)
         hygiene_h = float((nd_needs.get("hygiene") or {}).get("harm_hours") or 0)
         fun_h = float((nd_needs.get("fun") or {}).get("harm_hours") or 0)
         social_h = float((nd_needs.get("social") or {}).get("harm_hours") or 0)
         poor_care = int(hunger_h >= npol.HARM_HOURS_BILL) + int(hygiene_h >= npol.HARM_HOURS_BILL)
         tier = slm.tier_for(ag.get("sleep_debt_min", 0))
         if tier.illness_per_day:
-            # Ağır uyku borcu hastalığı kendiliğinden besler (§13.3); enerji harm birincil sleep_tier
+            # Ağır uyku borcu hastalığı kendiliğinden besler (§13.3)
             ag["illness"] = int(_clamp(ag["illness"] + tier.illness_per_day, 0, 100))
 
         if poor_care > 0:
             ag["illness"] = int(_clamp(ag["illness"] + poor_care * 7, 0, 100))
             ag["health"] = int(_clamp(ag["health"] - poor_care * 4, 0, 100))
             self.add_thought(ag, "body_neglect", "kendini ihmal ediyor, halsiz", -10, days=2)
+        if energy_h >= npol.HARM_HOURS_BILL:
+            self.add_thought(ag, "energy_neglect", "gün boyu enerjisi tükendi, dinlenemedi", -7, days=2)
+            if energy_h >= 4.0:
+                ag["illness"] = int(_clamp(ag["illness"] + 3, 0, 100))
+                ag["health"] = int(_clamp(ag["health"] - 2, 0, 100))
         if fun_h >= 3.0:
-            self.add_thought(ag, "fun_neglect", "sıkıldı, gün tatsız geçti", -6, days=1)
+            self.add_thought(ag, "fun_neglect", "sıkıldı, gün tatsız geçti", -6, days=2)
         if social_h >= 3.0:
-            self.add_thought(ag, "social_neglect", "kimseyle yeterince bağ kuramadı", -6, days=1)
+            self.add_thought(ag, "social_neglect", "kimseyle yeterince bağ kuramadı", -6, days=2)
 
         if ag["illness"] > 0:
             # İlaç uyanık bakım dakikasında alınır; gece yarışı ilaçsız işler, ilaç alınınca telafi edilir.
@@ -2500,7 +2506,12 @@ class WorldState:
                 }
         else:
             # İyi bakımda sağlık toparlanır
-            if hunger_h < npol.HARM_HOURS_BILL and hygiene_h < npol.HARM_HOURS_BILL and tier.name == "normal":
+            if (
+                hunger_h < npol.HARM_HOURS_BILL
+                and hygiene_h < npol.HARM_HOURS_BILL
+                and energy_h < npol.HARM_HOURS_BILL
+                and tier.name == "normal"
+            ):
                 ag["health"] = min(100, ag["health"] + 4)
 
         # Yaşa bağlı sağlık gideri (§13.4) + L5 enflasyon
@@ -4526,11 +4537,22 @@ class WorldState:
         cal = self._calendar()
         ctx = cal.get("today") or calm.day_context(day)
         eco = self._economy(day)
-        recent = [
-            {"day": n.get("day"), "headline": n.get("headline"), "body": n.get("body")}
-            for n in (cal.get("news") or [])[-5:]
-            if isinstance(n, dict)
-        ]
+        all_news = [n for n in (cal.get("news") or []) if isinstance(n, dict)]
+        # Tekrarsızlık penceresi: son 14 haber + geçmiş son 6 haftalık büyük olay (tekilleştirilmiş)
+        recent_rows: list[dict] = []
+        seen_keys: set[tuple[str, str]] = set()
+        for n in all_news[-14:] + [x for x in all_news if x.get("tier") == "weekly"][-6:]:
+            key = (str(n.get("day") or ""), str(n.get("headline") or ""))
+            if key in seen_keys or not key[1]:
+                continue
+            seen_keys.add(key)
+            recent_rows.append({
+                "day": n.get("day"),
+                "tier": n.get("tier"),
+                "headline": n.get("headline"),
+                "body": n.get("body"),
+            })
+        recent = recent_rows
         weekly = cal.get("weekly_event") if isinstance(cal.get("weekly_event"), dict) else None
         open_weekly = None
         if weekly and not weekly.get("news_pending") and weekly.get("headline"):
@@ -4539,40 +4561,61 @@ class WorldState:
                 "headline": weekly.get("headline"),
                 "body": weekly.get("body"),
             }
-        prompt = json.dumps(
-            {
+        tier = str(slot.get("tier") or "daily")
+        previous_error: str | None = None
+        parsed: dict | None = None
+        last_reject = "invalid_response"
+        for attempt in range(2):
+            if attempt > 0 and budget is not None and budget.remaining() <= 0:
+                return {"status": "skipped_budget"}
+            payload = {
                 "day": day,
-                "tier": slot.get("tier"),
+                "tier": tier,
                 "calendar": ctx,
                 "market_regime": (eco.get("market") or {}).get("regime"),
                 "recent_headlines": recent,
                 "open_weekly_event": open_weekly,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        try:
-            obj = rd.parse_json_object(
-                rd.llm_complete(client, calm.NEWS_SYSTEM, prompt, "news")
-            )
-        except bg.BudgetExhaustedError:
-            return {"status": "skipped_budget"}
-        except Exception as exc:
-            return {"status": "pending", "reason": f"llm_failed:{type(exc).__name__}"}
+            }
+            if previous_error:
+                payload["previous_error"] = previous_error
+            prompt = json.dumps(payload, ensure_ascii=False, indent=2)
+            try:
+                obj = rd.parse_json_object(
+                    rd.llm_complete(client, calm.NEWS_SYSTEM, prompt, "news")
+                )
+            except bg.BudgetExhaustedError:
+                return {"status": "skipped_budget"}
+            except Exception as exc:
+                return {"status": "pending", "reason": f"llm_failed:{type(exc).__name__}"}
 
-        parsed = calm.parse_llm_news(obj)
+            cand = calm.parse_llm_news(obj)
+            if cand is None:
+                last_reject = "invalid_response"
+                previous_error = "Önceki yanıt geçersiz JSON şemasındaydı; headline, body ve axes zorunlu."
+                continue
+
+            if calm.news_repeats_story(cand["headline"], cand["body"], recent):
+                last_reject = "repeated_headline"
+                previous_error = (
+                    f"Önceki başlık ({cand['headline']!r}) son haberlerden birini tekrarladı. "
+                    "recent_headlines içindeki konularla tamamen ilgisiz, yepyeni bir olay yaz."
+                )
+                continue
+            if tier == "daily" and calm.news_contradicts_open_weekly(
+                cand["headline"], cand["body"], open_weekly
+            ):
+                last_reject = "contradicts_weekly"
+                previous_error = (
+                    "Önceki günlük bülten açık haftalık büyük olayla çelişti; çelişmeyen başka bir günlük konu yaz."
+                )
+                continue
+            parsed = cand
+            break
+
         if parsed is None:
-            return {"status": "invalid_response"}
-
-        tier = str(slot.get("tier") or "daily")
-        if tier == "daily" and calm.news_repeats_story(
-            parsed["headline"], parsed["body"], recent
-        ):
-            return {"status": "pending", "reason": "repeated_headline"}
-        if tier == "daily" and calm.news_contradicts_open_weekly(
-            parsed["headline"], parsed["body"], open_weekly
-        ):
-            return {"status": "pending", "reason": "contradicts_weekly"}
+            if last_reject == "invalid_response":
+                return {"status": "invalid_response"}
+            return {"status": "pending", "reason": last_reject}
         effects = calm.clamp_axes(tier, parsed.get("axes"))
         slot["news_pending"] = False
         slot["headline"] = parsed["headline"]

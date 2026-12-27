@@ -137,6 +137,8 @@ struct State {
   bool wasBusy;
   uint32_t idleSince;
   bool fromNvs;
+  uint32_t hubFp;
+  bool nvsHasPlan;
 
 };
 
@@ -246,6 +248,7 @@ void clearToEmpty(const char *why) {
   s.curBlock = -2;
   s.ix = IxMode::None;
   s.holdUntilMs = 0;
+  s.hubFp = 0;
   s.label = "ajanda:bos";
   strncpy(s.intentBuf, "-", kIntentLen - 1);
   Serial.printf("DESP AGENDA empty (%s)\n", why ? why : "?");
@@ -462,9 +465,9 @@ bool runBlockAtom(uint32_t now) {
   }
   pickBlockAtom(b, now);
   if (b.atomN == 0) return false;
-  // Kalan dwell kadar bekle: duş/oturma her 7 sn'de yeniden başlamasın
+  // Kalan dwell kadar bekle: duş/oturma her 7 sn'de yeniden başlamasın (wrap-safe)
   int16_t waitOver = 0;
-  if (s.holdUntilMs > now) {
+  if (s.holdUntilMs != 0 && (int32_t)(s.holdUntilMs - now) > 0) {
     const uint32_t rem = s.holdUntilMs - now;
     if (rem >= 5000UL) {
       waitOver = (int16_t)((rem > 30000UL) ? 30000UL : rem);
@@ -503,7 +506,7 @@ bool parseBlockLine(char *line) {
   if (!tok) return false;
   char *atomList = tok;
 
-  if (start < 0 || start > 1439 || dur < 5 || dur > 480) return false;
+  if (start < 0 || start > 1439 || dur < 5 || dur > 960) return false;
   if (strlen(intent) >= kIntentLen) return false;
   if (s.rxN >= s.rxExpect || s.rxN >= kMaxBlocks) return false;
 
@@ -596,7 +599,7 @@ bool applyHubAgendaObject(JsonObjectConst agenda) {
     if (n >= kMaxBlocks) break;
     int start = bl["start_min"] | -1;
     int dur = bl["dur_min"] | bl["duration_min"] | -1;
-    if (start < 0 || start > 1439 || dur < 5 || dur > 480) continue;
+    if (start < 0 || start > 1439 || dur < 5 || dur > 960) continue;
     const char *intent = bl["intent"] | "block";
     if (strlen(intent) >= kIntentLen) intent = "block";
     const char *place = bl["place"] | "";
@@ -633,8 +636,7 @@ bool applyHubAgendaObject(JsonObjectConst agenda) {
   }
   if (n == 0) return false;
 
-  static uint32_t s_hubFp = 0;
-  if (s.usePush && s_hubFp == fp && s.blockN == n) return true;
+  if (s.usePush && s.hubFp == fp && s.blockN == n) return true;
 
   // Kayan pencere (16 blok) güncellenirken şu an süren blok yeni dizide de varsa
   // indeksini eşle ve dwell'i sıfırlama (her blok geçişinde animasyon kesilmesin).
@@ -661,8 +663,8 @@ bool applyHubAgendaObject(JsonObjectConst agenda) {
     s.ix = IxMode::None;
     s.holdUntilMs = 0;
   }
-  s_hubFp = fp;
-  saveAgendaNvs();
+  s.hubFp = fp;
+  if (saveAgendaNvs()) s.nvsHasPlan = true;
   Serial.printf("DESP AGENDA hub push blocks=%u fp=%08lx\n", (unsigned)n,
                 (unsigned long)fp);
   return true;
@@ -686,8 +688,11 @@ void agendaSetHubDay(const char *day) {
 }
 
 void agendaClearFromHub() {
+  // Zaten boş ve NVS temizse her 4 sn sync'te flash'a tekrar yazma (wear-out koruması)
+  if (s.blockN == 0 && !s.fromNvs && !s.nvsHasPlan) return;
   clearToEmpty("hub_null");
   clearAgendaNvs();
+  s.nvsHasPlan = false;
   Serial.println("DESP AGENDA cleared from hub (null/empty)");
 }
 

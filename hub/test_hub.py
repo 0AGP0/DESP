@@ -552,6 +552,47 @@ class HubIntegrationTests(unittest.TestCase):
             self.assertEqual(body, b"", f"HEAD {p} body boş olmalı")
             self.assertGreater(clen, 0, f"HEAD {p} Content-Length pozitif olmalı")
 
+    def test_heartbeat_and_sync_skip_redundant_disk_saves(self):
+        """Değişiklik yokken her 4–8 sn sync/heartbeat world.json/social.json'u gereksiz diske yazmamalı."""
+        aid = "desp-cast-01"
+        ag = self.sched.world.get_agent(aid)
+        ag["current_room"] = "Yatak"
+        # İlk sync + heartbeat durumu oturtur
+        self.sched.device_sync_payload(aid)
+        self.sched.record_heartbeat(aid, {"room": "Yatak", "pose": "uyu"})
+
+        world_saves = 0
+        social_saves = 0
+        orig_ws = self.sched.world.save
+        orig_ss = self.sched.social.save
+
+        def count_ws():
+            nonlocal world_saves
+            world_saves += 1
+            return orig_ws()
+
+        def count_ss():
+            nonlocal social_saves
+            social_saves += 1
+            return orig_ss()
+
+        self.sched.world.save = count_ws
+        self.sched.social.save = count_ss
+        try:
+            # Değişiklik yok: 5 sync + 5 aynı oda heartbeat → 0 disk yazımı
+            for _ in range(5):
+                self.sched.device_sync_payload(aid)
+                self.sched.record_heartbeat(aid, {"room": "Yatak", "pose": "uyu"})
+            self.assertEqual(world_saves, 0, "Değişiklik yokken world.save() çağrılmamalı")
+            self.assertEqual(social_saves, 0, "Değişiklik yokken social.save() çağrılmamalı")
+
+            # Gerçek oda değişikliği → world.save() 1 kez çağrılır
+            self.sched.record_heartbeat(aid, {"room": "Salon", "pose": "idle"})
+            self.assertEqual(world_saves, 1, "Oda değişince world.save() çağrılmalı")
+        finally:
+            self.sched.world.save = orig_ws
+            self.sched.social.save = orig_ss
+
         src = (ROOT / "hub" / "server.py").read_text(encoding="utf-8")
         self.assertEqual(src.count('if path == "/admin":'), 1)
         self.assertNotIn("portal={pu}/{pp}", src)

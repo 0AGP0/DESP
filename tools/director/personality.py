@@ -796,6 +796,7 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
     need_day = w.get("need_day") if isinstance(w.get("need_day"), dict) else None
     nd_needs = (need_day or {}).get("needs") if isinstance((need_day or {}).get("needs"), dict) else {}
     hunger_h = float((nd_needs.get("hunger") or {}).get("harm_hours") or 0)
+    energy_h = float((nd_needs.get("energy") or {}).get("harm_hours") or 0)
     hygiene_h = float((nd_needs.get("hygiene") or {}).get("harm_hours") or 0)
     fun_h = float((nd_needs.get("fun") or {}).get("harm_hours") or 0)
     social_h = float((nd_needs.get("social") or {}).get("harm_hours") or 0)
@@ -803,6 +804,11 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
         rest_weight = _clamp01(rest_weight + 0.08)
         notes.append(
             f"Dün tokluk ihmali {hunger_h:.1f} saat sürdü; bugün öğün temposu daha düzenli olsun."
+        )
+    if energy_h >= 2.0:
+        rest_weight = _clamp01(rest_weight + 0.10)
+        notes.append(
+            f"Dün enerji {energy_h:.1f} saat kritik düşük kaldı; bugün dinlenme ve uyku temposu daha dengeli olsun."
         )
     if hygiene_h >= 2.0:
         notes.append(

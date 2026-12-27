@@ -908,7 +908,7 @@ class LiveScheduler:
                     media_res = medm.ensure_media_for_agenda(
                         ag_now, day, wire, c, digest, self.client, self.budget
                     )
-                    if media_res.get("reason") == "repeated_music":
+                    if media_res.get("reason") in ("repeated_music", "repeated_daily"):
                         medm.ensure_media_for_agenda(
                             ag_now, day, wire, c, digest, self.client, self.budget
                         )
@@ -1284,7 +1284,7 @@ class LiveScheduler:
             media_res = medm.ensure_media_for_agenda(
                 ag_now, day, wire, cast_row, digest, self.client, self.budget,
             )
-            if media_res.get("reason") == "repeated_music":
+            if media_res.get("reason") in ("repeated_music", "repeated_daily"):
                 medm.ensure_media_for_agenda(
                     ag_now, day, wire, cast_row, digest, self.client, self.budget,
                 )
@@ -1605,23 +1605,32 @@ class LiveScheduler:
         dt = now or datetime.now()
         with self.lock:
             ag = self.world.get_agent(agent_id)
+            world_dirty = False
+            social_dirty = False
             room = payload.get("room")
-            if room in ws.VALID_ROOMS and ag["alive"]:
+            if room in ws.VALID_ROOMS and ag["alive"] and ag.get("current_room") != room:
                 ag["current_room"] = room
+                world_dirty = True
             # M5: cihaz Take ack → kapida siparişler teslim
             ack = payload.get("event_ack") if isinstance(payload.get("event_ack"), dict) else {}
             if ack and ag["alive"]:
                 day = self.current_day or dt.date().isoformat()
-                self.world.ack_door_take(
+                acked = self.world.ack_door_take(
                     agent_id, day,
                     food=bool(ack.get("FoodArrive")),
                     parcel=bool(ack.get("ParcelArrive")),
                     minute=int(self.current_minute or (dt.hour * 60 + dt.minute)),
                 )
-                self._flush_journal(agent_id, day)
+                if acked:
+                    world_dirty = True
+                if self._flush_journal(agent_id, day) > 0:
+                    world_dirty = True
+                    social_dirty = True
             # K12: needs hub SSOT — cihaz needs yazamaz (gönderirse yok say)
-            self.world.save()
-            self.social.save()
+            if world_dirty:
+                self.world.save()
+            if social_dirty:
+                self.social.save()
             hb = {
                 "last_seen_iso": dt.isoformat(timespec="seconds"),
                 "room": ag["current_room"],
@@ -1700,22 +1709,35 @@ class LiveScheduler:
             else:
                 presence = ag.get("presence") or "home"
                 away_place = ag.get("away_place") if presence == "away" else None
+            world_dirty = False
+            social_dirty = False
             if presence == "away":
                 hint_pose = "away"
                 hint_room = "Hol"
                 # Sync presence SSOT; world bayatsa hard interrupt sızmasın
-                ag["presence"] = "away"
-                ag["away_place"] = away_place
+                if ag.get("presence") != "away" or ag.get("away_place") != away_place:
+                    ag["presence"] = "away"
+                    ag["away_place"] = away_place
+                    world_dirty = True
             else:
                 # Eve dönüş: away kilitlenmesin (kapı alma + hard event)
-                ag["presence"] = "home"
-                ag["away_place"] = None
+                if ag.get("presence") != "home" or ag.get("away_place") is not None:
+                    ag["presence"] = "home"
+                    ag["away_place"] = None
+                    world_dirty = True
+            orders_before = [(o.get("id"), o.get("status")) for o in (ag.get("orders") or [])]
+            needs_before = dict(ag.get("needs") or {})
             body_events = (
                 self.world.body_events_for(agent_id, day, minute, agenda=agenda)
                 if ag["alive"] else []
             )
             if ag.get("alive"):
-                self._flush_journal(agent_id, day)
+                orders_after = [(o.get("id"), o.get("status")) for o in (ag.get("orders") or [])]
+                if body_events or orders_after != orders_before or dict(ag.get("needs") or {}) != needs_before:
+                    world_dirty = True
+                if self._flush_journal(agent_id, day) > 0:
+                    world_dirty = True
+                    social_dirty = True
             # Tick'te biriken hard sinyalleri (cihaz o dakikada yoksa kaçmasın)
             pending = self.pending_body_events.pop(agent_id, [])
             if pending:
@@ -1725,8 +1747,9 @@ class LiveScheduler:
                     if key not in seen:
                         body_events.append(e)
                         seen.add(key)
-            if ag.get("alive"):
+            if world_dirty:
                 self.world.save()
+            if social_dirty:
                 self.social.save()
             # agenda: None → JSON null → cihaz clear; boş blocks da clear
             agenda_wire = device_agenda_window(agenda, minute) if agenda else None
@@ -2069,30 +2092,30 @@ class LiveScheduler:
         with self.lock:
             raw = (pair_pin or token or "").strip()
             allow_rebind_without_secret = False
-            if not raw:
-                # 1) Admin tarafından bu cihaza özel atanan slot
+            # 0) Admin tarafından bu device_id için açıkça işaretlenen aktarım/yeniden bağlama:
+            # Cihazın NVS'sinde kalmış bayat claim_token gelmiş olsa bile admin ataması önceliklidir.
+            row = next(
+                (
+                    c for c in self.cast
+                    if not c.get("reborn_as")
+                    and (c.get("pending_device_id") or "").strip() == did
+                ),
+                None,
+            )
+            if row is not None:
+                allow_rebind_without_secret = True
+            elif not raw:
+                # 2) Aynı device_id ile zaten bağlı slot
                 row = next(
                     (
                         c for c in self.cast
                         if not c.get("reborn_as")
-                        and (c.get("pending_device_id") or "").strip() == did
+                        and (c.get("device_id") or "").strip() == did
                     ),
                     None,
                 )
-                if row is not None:
+                if row is not None and not own.is_living(row):
                     allow_rebind_without_secret = True
-                # 2) Aynı device_id ile zaten bağlı slot
-                if row is None:
-                    row = next(
-                        (
-                            c for c in self.cast
-                            if not c.get("reborn_as")
-                            and (c.get("device_id") or "").strip() == did
-                        ),
-                        None,
-                    )
-                    if row is not None and not own.is_living(row):
-                        allow_rebind_without_secret = True
                 # 3) İlk boş ve rezervesiz slot
                 if row is None:
                     row = next(

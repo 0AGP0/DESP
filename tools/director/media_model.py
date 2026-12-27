@@ -83,6 +83,7 @@ def empty_media() -> dict[str, Any]:
         "music": None,
         "recent_music": [],
         "daily_details": None,
+        "recent_daily": [],
         "media_gen_day": None,
     }
 
@@ -94,7 +95,7 @@ def normalize_media(raw: dict | None) -> dict[str, Any]:
     for k in ("book", "series", "music", "daily_details", "media_gen_day"):
         if k in raw:
             base[k] = raw[k]
-    for k in ("finished_books", "finished_series", "recent_music"):
+    for k in ("finished_books", "finished_series", "recent_music", "recent_daily"):
         v = raw.get(k)
         if isinstance(v, list):
             base[k] = list(v)
@@ -138,10 +139,29 @@ def ensure_media_for_agenda(
     if media.get("media_gen_day") == day and not (need_book or need_series or need_daily):
         return {"status": "already_done_today"}
 
+    recent_daily = [d for d in (media.get("recent_daily") or [])[-7:] if isinstance(d, dict)]
+    if not recent_daily and isinstance(media.get("daily_details"), dict):
+        recent_daily = [media["daily_details"]]
+    avoid_restaurants = list(dict.fromkeys(
+        str(d.get("restaurant") or "").strip() for d in recent_daily if str(d.get("restaurant") or "").strip()
+    ))[-7:]
+    avoid_meals = list(dict.fromkeys(
+        str(d.get(mk) or "").strip()
+        for d in recent_daily[-5:]
+        for mk in ("breakfast", "lunch", "dinner")
+        if str(d.get(mk) or "").strip()
+    ))[-18:]
+    avoid_work = list(dict.fromkeys(
+        str(d.get("work_focus") or "").strip() for d in recent_daily if str(d.get("work_focus") or "").strip()
+    ))[-7:]
+
     avoid = {
         "books": [b.get("title", "") for b in media["finished_books"][-10:]],
         "series": [s.get("title", "") for s in media["finished_series"][-10:]],
         "music": [m.get("title", "") for m in media["recent_music"][-10:]],
+        "restaurants": avoid_restaurants,
+        "meals": avoid_meals,
+        "work_focus": avoid_work,
     }
     payload = {
         "day": day,
@@ -245,8 +265,21 @@ def ensure_media_for_agenda(
             "work_focus": _collapse_repeat_words(str(d.get("work_focus") or "").strip())[:140],
             "luxury_item": str(d.get("luxury_item") or "").strip()[:80],
         }
+        norm = lambda s: " ".join(str(s or "").casefold().split())
+        prev_work = {norm(x) for x in avoid_work if norm(x)}
+        prev_meals = {norm(x) for x in avoid_meals if norm(x)}
+        meal_hits = sum(
+            1 for mk in ("breakfast", "lunch", "dinner")
+            if norm(daily[mk]) and norm(daily[mk]) in prev_meals
+        )
+        if (norm(daily["work_focus"]) and norm(daily["work_focus"]) in prev_work) or meal_hits >= 2:
+            media["media_gen_day"] = None
+            return {"status": "failed", "reason": "repeated_daily"}
         if any(daily[k] for k in ("breakfast", "lunch", "dinner", "work_focus", "luxury_item")):
             media["daily_details"] = daily
+            media["recent_daily"] = (
+                [x for x in media["recent_daily"] if isinstance(x, dict) and x.get("day") != day] + [daily]
+            )[-7:]
             updated.append("daily")
 
     ag["media"] = media

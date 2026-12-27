@@ -428,7 +428,10 @@ class InventoryJournalStampTests(_MechanicCase):
             "id": "o2", "item": "Kitap", "shop": "Dükkân", "price": 400,
             "status": "yolda", "day": DAY0, "ordered_min": 600, "eta_min": 45,
         })
-        lived_ag = {"blocks": [{"start_min": 480, "dur_min": 60, "intent": "dinlen", "atoms": ["dinlen"]}]}
+        lived_ag = {"blocks": [
+            {"start_min": 480, "dur_min": 60, "intent": "dinlen", "atoms": ["dinlen"]},
+            {"start_min": 1380, "dur_min": 60, "intent": "sleep", "atoms": ["uyu"]},
+        ]}
         h.w.step_day(h.aid, DAY1, traits=h.t, agenda=lived_ag, skip_sleep=True)
         h.w.apply_due_lived_actions(h.aid, DAY1, 5, agenda=lived_ag, traits=h.t)
         rich_night = h.w.take_rich_events(h.aid)

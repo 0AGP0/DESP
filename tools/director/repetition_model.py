@@ -183,27 +183,62 @@ def open_loop_ages(pairs: dict, today: str) -> dict[str, Any]:
 
 
 def director_anti_repeat_hint(recent_days: list[dict]) -> str:
-    """recent_days: [{day, signature_preview:str}] en yeni sonda."""
+    """recent_days: [{day, signature_preview:str, signature?:list[str]}] en yeni sonda."""
     if not recent_days:
         return ""
     lines = []
+    avoid_atoms: list[str] = []
+    seen_atoms: set[str] = set()
     for row in recent_days[-3:]:
-        prev = str(row.get("signature_preview") or "")[:100]
+        prev = str(row.get("signature_preview") or "")[:90]
         lines.append(f"{row.get('day')}: {prev}")
+        for item in _variable_signature(list(row.get("signature") or [])):
+            _, _, atom_s = str(item).partition(":")
+            for a in atom_s.split("+"):
+                a = a.strip()
+                if a and a not in seen_atoms and a not in ("pc_surf", "mail", "ders", "tel_chat"):
+                    seen_atoms.add(a)
+                    avoid_atoms.append(a)
     joined = " | ".join(lines)
-    return (
-        "Son 3 günün ajanda özeti (aynısını yapma): " + joined
-    )[:320]
+    suffix = ""
+    if avoid_atoms:
+        suffix = " — yeni hobi/mekan seç, son günlerdekileri tekrarlama: " + ", ".join(avoid_atoms[:10])
+    return ("Son 3 günün ajanda özeti (aynısını yapma): " + joined + suffix)[:420]
 
 
 CLONE_SIM_DAYS = 3
+_ROUTINE_INTENTS = frozenset({
+    "sleep", "meal", "kahvalti", "oglen", "oglen_yemegi", "aksam", "aksam_yemegi", "yemek",
+    "banyo", "bath", "bakim", "hygiene", "uyanma", "temizlik",
+})
+_ROUTINE_ATOMS = frozenset({
+    "uyu", "ye_masa", "atistir", "tuvalet", "yika", "dus", "dis_fircala", "cilt_bakim",
+    "tirnak_kes", "giyin", "yatak_topla", "kahve",
+})
+
+
+def _variable_signature(sig: list[str]) -> list[str]:
+    """Zorunlu biyolojik rutin dışı (hobi, dışarı, dinlenme, sosyal, iş) blok imzaları."""
+    out: list[str] = []
+    for item in sig or []:
+        intent, _, atom_s = str(item).partition(":")
+        atoms = [a for a in atom_s.split("+") if a]
+        if intent.lower() in _ROUTINE_INTENTS or (atoms and all(a in _ROUTINE_ATOMS for a in atoms)):
+            continue
+        out.append(str(item))
+    return out
 
 
 def reject_similar_agenda(history: list[dict], candidate: dict, today: str) -> str | None:
-    """Son 3 günden herhangi biriyle atom imza Jaccard ≥ eşik ise red."""
+    """Son 3 günden herhangi biriyle atom imza Jaccard ≥ eşik ise red.
+
+    Zorunlu banyo/öğün/uyku rutini doğal olarak her gün tekrarlanır; hobi/dışarı/boş zaman
+    blokları anlamlı ölçüde farklılaştıysa (<0.70) sahte klon reddi üretilmez.
+    """
     sig = agenda_atom_signature(candidate)
     if not sig:
         return None
+    var_sig = _variable_signature(sig)
     cut = _day_cut(today, CLONE_SIM_DAYS)
     best = 0.0
     best_day = ""
@@ -211,8 +246,12 @@ def reject_similar_agenda(history: list[dict], candidate: dict, today: str) -> s
         day = str(h.get("day") or "")
         if not day or day >= today or day < cut:
             continue
-        other = h.get("signature") or []
-        s = jaccard_seq(list(sig), list(other))
+        other = list(h.get("signature") or [])
+        s = jaccard_seq(list(sig), other)
+        if s >= AGENDA_SIM_THRESHOLD:
+            other_var = _variable_signature(other)
+            if var_sig and other_var and jaccard_seq(var_sig, other_var) < 0.70:
+                continue
         if s > best:
             best = s
             best_day = day

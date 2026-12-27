@@ -49,6 +49,11 @@ void applySeat(int16_t arg, AgentPose pose) {
   s.atTarget = true;
   s.yBias = (int8_t)arg;
   s.prop = s_pendingProp;  // cisim oturunca / kullanınca görünür
+  if (pose == AgentPose::Lie) {
+    // Uyku / uzanma: önceki yatakta_tel cismi Lie üzerinde kalmasın
+    s.prop = HandProp::None;
+    s_pendingProp = HandProp::None;
+  }
   if (s_interactFacing != 0) {
     s.facing = s_interactFacing;
     s_interactFacing = 0;
@@ -303,6 +308,7 @@ void agentApplyHubPoseHint(const char *pose) {
     s.seated = true;
     s.seatSpot = static_cast<uint8_t>(sp);
     s.prop = HandProp::None;
+    s_pendingProp = HandProp::None;
     s.atTarget = true;
     return;
   }
@@ -356,6 +362,17 @@ void agentApplyHubPoseHint(const char *pose) {
     s.seated = false;
     s.yBias = 0;
   }
+}
+
+const char *agentHeartbeatPose() {
+  if (s.pose == AgentPose::Lie) return "uyu";
+  if (s.prop == HandProp::Phone) {
+    if (roomViewGet() == DespRoom::Yatak) return "yatakta_tel";
+    return "tel_chat";
+  }
+  if (s.pose == AgentPose::SitSide) return "pc_surf";
+  if (s.seated || isBusyPose(s.pose)) return "sit";
+  return "idle";
 }
 
 bool agentIsSeatedAt(uint8_t spotId) {

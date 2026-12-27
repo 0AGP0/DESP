@@ -53,6 +53,8 @@ void agentSetPendingSeat(uint8_t spotId);  // Sit/Lie adımı bayrağı basar
 bool agentIsSeatedAt(uint8_t spotId);
 // Hub hint_pose (uyu/idle/…) — kuyruk boşken Presence pozu
 void agentApplyHubPoseHint(const char *pose);
+// OLED'de çizilen poz — kalp atışı hub ipucunu yankılamasın
+const char *agentHeartbeatPose();
 
 namespace RoomSpot {
 constexpr int16_t kFloorY = 63;

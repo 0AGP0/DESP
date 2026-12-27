@@ -738,7 +738,18 @@ void stepRoomTransit() {
 
 void applyPendingPose() {
   if (!s_pendingPose[0]) return;
-  if (!actionQueueEmpty()) return;
+  const bool sleepHint =
+      !strcmp(s_pendingPose, "uyu") || !strcmp(s_pendingPose, "sleep");
+  if (!actionQueueEmpty()) {
+    // yatakta_tel Wait kuyruğu doluyken uyku ipucu uygulanamıyordu
+    if (!sleepHint) return;
+    const ActionStep *cur = actionQueueCurrent();
+    if (!cur || cur->kind != ActionKind::Wait) return;
+    if (roomViewGet() != DespRoom::Yatak) return;
+    // Zaten uyuyorsa 12 sn'lik uyu Wait'ini her sync'te kesme
+    if (agentGet().pose == AgentPose::Lie && agentGet().prop == HandProp::None) return;
+    actionQueueInterrupt();
+  }
   if (s_wantRoomSet && roomViewGet() != s_wantRoom) return;
   if (s_pendingPoseRoomSet && roomViewGet() != s_pendingPoseRoom) return;
   const DespRoom here = roomViewGet();
@@ -958,7 +969,7 @@ void applySync(JsonDocument &doc) {
     }
     notePendingPose(hintPose, chosen, haveRoom);
   } else if (!away && !hintPose[0] && !haveTlPose && strcmp(s_hbPose, "dead") != 0) {
-    strncpy(s_hbPose, "idle", sizeof(s_hbPose) - 1);
+    // Gündüz ipucu yok: bekleyen pozu bırak; kalp atışı çizilen pozu söyler
     notePendingPose(nullptr, DespRoom::Hol, false);
   }
 
@@ -1000,7 +1011,11 @@ bool dispatchHeartbeat() {
   if (ri >= 4) ri = 3;
   JsonDocument doc;
   doc["room"] = kRooms[ri];
-  doc["pose"] = roomViewDeadFloor() ? "dead" : s_hbPose;
+  const char *pose = "idle";
+  if (roomViewDeadFloor()) pose = "dead";
+  else if (roomViewAway()) pose = "away";
+  else pose = agentHeartbeatPose();
+  doc["pose"] = pose;
   if (s_doorAckFood || s_doorAckParcel) {
     JsonObject ack = doc["event_ack"].to<JsonObject>();
     if (s_doorAckFood) ack["FoodArrive"] = true;

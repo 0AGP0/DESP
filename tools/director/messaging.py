@@ -44,14 +44,14 @@ ROOT = HERE.parents[1]
 THREAD_DIR = ROOT / "state" / "threads"
 
 MAX_ACTIONS_PER_SESSION = 3
-MAX_TURNS_PER_PAIR_DAY = 15
-MAX_MSGS_PER_AGENT_DAY = 25
-MAX_ACTIVE_PEERS_DAY = 4
+MAX_TURNS_PER_PAIR_DAY = 8
+MAX_MSGS_PER_AGENT_DAY = 12
+MAX_ACTIVE_PEERS_DAY = 3
 MAX_NEW_CONV_PER_AGENT_DAY = 2
 TEXT_MAX = 240
 IMAGE_QUERY_MAX = 120
 MAX_ATTEMPTS = 2
-MIN_SESSION_GAP_MIN = 4
+MIN_SESSION_GAP_MIN = 12
 SESSION_DUR_RANGE = (2, 8)  # oyun dakikası
 
 PC_ATOMS = {"pc_surf", "mail", "ders"}
@@ -219,7 +219,7 @@ _HYGIENE_ATOMS = frozenset({"tuvalet", "dus", "yika", "dis_fircala"})
 
 def base_sessions_for_day(agent_id: str, day: str, agenda: dict, rng: random.Random,
                           social_trait: float = 0.5) -> list[int]:
-    """Ajandanın uyanık bloklarından gün içi 4–8 taban oturum dakikası üretir.
+    """Ajandanın uyanık bloklarından gün içi 3–6 taban oturum dakikası üretir.
 
     AI'nin ajandaya özel koyduğu `ai == "chat"` blokları öncelikli oturum noktası olur.
     """
@@ -231,7 +231,7 @@ def base_sessions_for_day(agent_id: str, day: str, agenda: dict, rng: random.Ran
     ]
     if not awake_blocks:
         return []
-    target = max(4, min(8, round(4 + 4 * max(0.0, min(1.0, social_trait)))))
+    target = max(3, min(6, round(3 + 3 * max(0.0, min(1.0, social_trait)))))
     picked: list[int] = []
     # Öncelik: AI'nin özellikle sohbet (ai == "chat") planladığı bloklar
     for b in awake_blocks:

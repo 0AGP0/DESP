@@ -229,11 +229,15 @@ def mood_target_with_satisfaction(thought_sum: float, life_satisfaction: float) 
 
 
 def hedonic_delta(base_delta: int, prior_count: int) -> int:
-    """Aynı kaynaklı tekrar: her seferinde ×0,8."""
-    if prior_count <= 0:
-        return int(base_delta)
+    """Aynı kaynaklı tekrar: her seferinde ×0,8; sıfır dışı duygu asla 0'a donmaz (±1 taban)."""
+    base = int(base_delta)
+    if base == 0 or prior_count <= 0:
+        return base
     factor = HEDONIC_DECAY ** int(prior_count)
-    return int(round(base_delta * factor))
+    eff = int(round(base * factor))
+    if eff == 0:
+        return 1 if base > 0 else -1
+    return eff
 
 
 def pet_joy_mult(days_since_refresh: float) -> float:

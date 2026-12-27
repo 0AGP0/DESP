@@ -1760,10 +1760,17 @@
     return chips.slice(0, 4);
   }
 
-  function mapWorldSlot(ev) {
+  function liveWorldChips(chips, world) {
+    let out = (chips || []).filter(Boolean);
+    if (world && !world.inflation_shock) out = out.filter((c) => c !== "Fiyatlar sert");
+    if (world && !world.outage) out = out.filter((c) => c !== "Bağlantı zor");
+    return out.slice(0, 4);
+  }
+
+  function mapWorldSlot(ev, world) {
     if (!ev || typeof ev !== "object") return null;
     const pending = !!ev.news_pending || !(ev.headline || ev.body);
-    const chips = Array.isArray(ev.chips) && ev.chips.length
+    const chips = Array.isArray(ev.chips)
       ? ev.chips
       : chipsFromEffects(ev.effects);
     return {
@@ -1772,7 +1779,7 @@
       headline: pending ? "" : censorIntimate(ev.headline || ""),
       body: pending ? "" : censorIntimate(ev.body || ""),
       pending,
-      chips: chips.filter(Boolean).slice(0, 4),
+      chips: liveWorldChips(chips, world),
     };
   }
 
@@ -1788,8 +1795,8 @@
         text: wx.label || `${wx.condition} · ${wx.temp_c}°C`,
       });
     }
-    const weekly = mapWorldSlot(world.weekly_event || world.active_event);
-    const daily = mapWorldSlot(world.daily_bulletin);
+    const weekly = mapWorldSlot(world.weekly_event || world.active_event, world);
+    const daily = mapWorldSlot(world.daily_bulletin, world);
     news.forEach((n) => {
       if (typeof n === "string") {
         if (n.trim()) events.push({ kind: "haber", text: n });
@@ -1811,13 +1818,15 @@
         .filter(Boolean)
     );
     const recent = (news || [])
-      .filter((n) => n && typeof n === "object" && (n.headline || n.body))
+      .filter((n) => n && typeof n === "object" && (n.headline || n.body || n.news_pending))
       .filter((n) => !heroHeads.has(String(n.headline || "").trim().toLocaleLowerCase("tr-TR")))
       .slice(-7)
       .reverse()
       .map((n) => ({
         kind: n.tier === "weekly" ? "haftalik" : "haber",
-        text: [n.headline || "", n.body || ""].filter(Boolean).join(" — "),
+        text: n.news_pending && !(n.headline || n.body)
+          ? "Bekliyor"
+          : [n.headline || "", n.body || ""].filter(Boolean).join(" — "),
         day: n.day || "",
         chips: n.chips || [],
       }));

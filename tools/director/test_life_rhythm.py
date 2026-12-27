@@ -295,5 +295,256 @@ class CloneGateTests(unittest.TestCase):
         self.assertIsNone(rpm.reject_copied_notes(hist, varied, "2026-12-25"))
 
 
+class CriticalLifeFixesTests(unittest.TestCase):
+    """Uzun koşum denetiminde bulunan 6 kritik bug'ın regresyon korumaları."""
+
+    def _world(self) -> tuple[tempfile.TemporaryDirectory, ws.WorldState]:
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        w = ws.WorldState(Path(td.name) / "world.json")
+        w.get_agent("a1", "Mira", "socialite")
+        return td, w
+
+    def test_tuvalet_plus_dus_and_yika_restore_hygiene(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        ag["needs"]["hygiene"] = 40.0
+        ag["needs"]["bladder"] = 40.0
+        agenda_dus = {"blocks": [_block("banyo", ["tuvalet", "dus"], 480, 15)]}
+        w._apply_needs_segment("a1", "2026-12-20", 480, 495, agenda_dus)
+        self.assertGreater(ag["needs"]["hygiene"], 55.0)
+        self.assertGreater(ag["needs"]["bladder"], 60.0)
+
+        ag["needs"]["hygiene"] = 40.0
+        agenda_yika = {"blocks": [_block("banyo", ["tuvalet", "yika", "dis_fircala"], 510, 15)]}
+        w._apply_needs_segment("a1", "2026-12-20", 510, 525, agenda_yika)
+        self.assertGreater(ag["needs"]["hygiene"], 48.0)
+
+    def test_door_take_eaten_on_delivery_restores_hunger_without_meal_block(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        ag["money"] = 2000
+        ag["needs"]["hunger"] = 40.0
+        ag["food_stock"] = []
+        ag["orders"] = [{
+            "id": "ord-1",
+            "day": "2026-12-20",
+            "item": "Izgara",
+            "shop": "Lokanta",
+            "kind": "food",
+            "portions": 1,
+            "status": "kapida",
+            "arrived_day": "2026-12-20",
+            "arrived_min": 720,
+        }]
+        taken = w.ack_door_take("a1", "2026-12-20", food=True, minute=725)
+        self.assertEqual(len(taken), 1)
+        self.assertGreaterEqual(ag["needs"]["hunger"], 65.0)
+        # İkinci çağrı aynı paketi yeniden saymaz
+        h_after = ag["needs"]["hunger"]
+        self.assertEqual(w.ack_door_take("a1", "2026-12-20", food=True, minute=730), [])
+        self.assertEqual(ag["needs"]["hunger"], h_after)
+
+    def test_social_daily_budget_stays_balanced_with_normal_routine(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        ag["needs"]["social"] = 70.0
+        # 8 saat uyku (480 dk) + 15 saat uyanık (900 dk) + 40 dk sohbet bloğu
+        agenda = {
+            "blocks": [
+                _block("sleep", ["uyu"], 0, 480),
+                _block("is", ["pc_surf"], 480, 900),
+                _block("sosyal", ["tel_chat"], 1380, 40),
+            ]
+        }
+        w._apply_needs_segment("a1", "2026-12-20", 0, 480, agenda)
+        w._apply_needs_segment("a1", "2026-12-20", 480, 1380, agenda)
+        w._apply_needs_segment("a1", "2026-12-20", 1380, 1420, agenda)
+        self.assertGreaterEqual(ag["needs"]["social"], 65.0)
+
+    def test_thought_repeats_cools_daily_and_hedonic_floor_never_zeroes(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        for _ in range(30):
+            w.add_thought(ag, "work_done", "işi bitirdi", 6, days=2)
+        # Tavan + ±1 taban sayesinde delta asla 0'a kilitlenmez
+        th = [t for t in ag["thoughts"] if t["id"] == "work_done"][0]
+        self.assertGreaterEqual(int(th["delta"]), 1)
+        self.assertLessEqual(int(ag["thought_repeats"]["work_done"]), 12)
+        before = int(ag["thought_repeats"]["work_done"])
+        w.step_day("a1", "2026-12-21")
+        self.assertLess(int(ag["thought_repeats"].get("work_done", 0)), before)
+
+    def test_hunger_hard_relief_charges_money_or_debt_never_free(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        ag["food_stock"] = []
+        ag["money"] = 0
+        ag["debt"] = 0
+        ag["health"] = 80
+        ag["needs"]["hunger"] = 10.0
+        applied = w.apply_body_interrupt_relief("a1", "2026-12-20", 600, {"hunger": True})
+        self.assertIn("hunger_hard_relief", applied)
+        self.assertGreater(ag["debt"], 0)
+        self.assertLess(ag["health"], 80)
+        self.assertTrue(any(t["id"] == "hunger_starving" for t in ag["thoughts"]))
+
+        # Nakit varken borç değil nakit harcanır
+        ag["money"] = 1000
+        ag["debt"] = 0
+        ag["needs"]["hunger"] = 10.0
+        ag["hunger_hard_relieved"] = False
+        w.apply_body_interrupt_relief("a1", "2026-12-20", 720, {"hunger": True})
+        self.assertLess(ag["money"], 1000)
+        self.assertEqual(ag["debt"], 0)
+
+    def test_eczane_requires_payment_and_market_gives_two_portions(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        ag["money"] = 0
+        ag["illness"] = 40
+        ag["health"] = 60
+        agenda_ecz = {"blocks": [{"intent": "out", "place": "eczane", "atoms": ["out_eczane"], "start_min": 600, "dur_min": 25}]}
+        w.settle_out_costs("a1", "2026-12-20", agenda_ecz, minute=610)
+        self.assertEqual(ag["illness"], 40)
+        self.assertEqual(ag["health"], 60)
+
+        ag["money"] = 500
+        ag["out_settled_day"] = ""
+        ag["out_settled_blocks"] = []
+        w.settle_out_costs("a1", "2026-12-20", agenda_ecz, minute=610)
+        self.assertEqual(ag["illness"], 32)
+        self.assertGreater(ag["health"], 60)
+
+        agenda_mkt = {"blocks": [{"intent": "out", "place": "market", "atoms": ["out_market"], "start_min": 700, "dur_min": 30}]}
+        w.settle_out_costs("a1", "2026-12-20", agenda_mkt, minute=710)
+        self.assertEqual(sum(int(x.get("portions") or 0) for x in ag["food_stock"]), 2)
+
+    def test_medicine_taken_yesterday_counts_in_next_night_illness_race(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        ag["illness"] = 45
+        ag["immunity"] = 0
+        ag["needs"]["energy"] = 70
+        ag["meds_day"] = "2026-12-19"
+        w._step_physical_health(ag, "2026-12-20", [])
+        # Dünkü ilaç (med_bonus +18, rise -6) işlendi: immunity 8+10+18=36, rise=12-6-5=1 → illness=46 (eski bug'da +7 → 52 olurdu)
+        self.assertGreaterEqual(ag["immunity"], 36)
+        self.assertLessEqual(ag["illness"], 47)
+
+    def test_night_sleep_bladder_decay_does_not_wake_healthy_agent(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        ag["needs"]["bladder"] = 50.0
+        agenda = {"blocks": [_block("sleep", ["uyu"], 0, 480)]}
+        w._apply_needs_segment("a1", "2026-12-20", 0, 480, agenda)
+        self.assertGreaterEqual(ag["needs"]["bladder"], 35.0)
+
+    def test_life_goal_retries_with_previous_error_and_caps_daily_attempt(self) -> None:
+        import json as _json
+        _, w = self._world()
+        char = {"agent_id": "a1", "name": "Mira", "archetype": "socialite", "traits": {}}
+
+        class FixOnSecondTry:
+            model = "fake"
+            def __init__(self) -> None:
+                self.calls = 0
+                self.saw_prev_err = False
+            def complete(self, system: str, user: str) -> str:
+                self.calls += 1
+                u = _json.loads(user)
+                if u.get("previous_error"):
+                    self.saw_prev_err = True
+                    return _json.dumps({
+                        "kind": "career_peak", "title": "Zirve", "why": "Büyümek",
+                        "milestones": ["İlk adım", "Orta adım", "Son adım"], "target": {"tier": 4},
+                    })
+                return _json.dumps({"kind": "career_peak", "title": "Eksik", "why": "Kısa", "milestones": ["1", "2"], "target": {"tier": 4}})
+
+        c1 = FixOnSecondTry()
+        res = w.ensure_life_goal("a1", "2026-12-20", char, c1)
+        self.assertEqual(res["status"], "active")
+        self.assertTrue(c1.saw_prev_err)
+        self.assertEqual(c1.calls, 2)
+
+        # Sürekli geçersiz dönen istemci aynı gün ikinci kez çağrılmaz
+        _, w2 = self._world()
+        class AlwaysBad:
+            model = "fake"
+            def __init__(self) -> None:
+                self.calls = 0
+            def complete(self, system: str, user: str) -> str:
+                self.calls += 1
+                return "{}"
+        c2 = AlwaysBad()
+        w2.ensure_life_goal("a1", "2026-12-20", char, c2)
+        calls_after_first = c2.calls
+        r2 = w2.ensure_life_goal("a1", "2026-12-20", char, c2)
+        self.assertEqual(r2["reason"], "already_attempted_today")
+        self.assertEqual(c2.calls, calls_after_first)
+
+    def test_reject_similar_agenda_allows_varied_hobbies_with_same_routine(self) -> None:
+        base_routine = [
+            _block("banyo", ["tuvalet", "yika", "dis_fircala"], 460, 15),
+            _block("uyanma", ["giyin", "yatak_topla"], 480, 15),
+            _block("meal", ["ye_masa"], 500, 20),
+            _block("mola", ["kahve"], 525, 15),
+            _block("meal", ["ye_masa"], 780, 25),
+            _block("banyo", ["tuvalet", "dus"], 1080, 15),
+            _block("meal", ["ye_masa"], 1110, 25),
+            _block("sleep", ["uyu"], 1360, 80),
+        ]
+        day1 = {"blocks": base_routine + [
+            _block("hobi", ["kitap"], 900, 45),
+            _block("out", ["out_park"], 960, 40),
+        ]}
+        day2_varied = {"blocks": base_routine + [
+            _block("hobi", ["cizim"], 900, 45),
+            _block("out", ["out_kafe"], 960, 40),
+        ]}
+        day2_clone = {"blocks": list(day1["blocks"])}
+        hist = [{
+            "day": "2026-12-19",
+            "fingerprint": rpm.agenda_fingerprint(day1),
+            "signature": rpm.agenda_atom_signature(day1),
+        }]
+        self.assertIsNone(rpm.reject_similar_agenda(hist, day2_varied, "2026-12-20"))
+        self.assertIsNotNone(rpm.reject_similar_agenda(hist, day2_clone, "2026-12-20"))
+
+    def test_anti_repeat_hint_lists_recent_variable_hobbies_and_places(self) -> None:
+        hist = [
+            {
+                "day": "2026-12-19",
+                "signature_preview": "banyo→hobi→out",
+                "signature": ["banyo:tuvalet+yika", "hobi:kitap", "out:out_park", "sleep:uyu"],
+            }
+        ]
+        hint = rpm.director_anti_repeat_hint(hist)
+        self.assertIn("Son 3 gün", hint)
+        self.assertIn("kitap", hint)
+        self.assertIn("out_park", hint)
+        self.assertNotIn("tuvalet", hint)
+
+    def test_daytime_bladder_stays_balanced_with_three_bath_blocks(self) -> None:
+        _, w = self._world()
+        ag = w.get_agent("a1")
+        ag["needs"]["bladder"] = 70.0
+        agenda = {
+            "blocks": [
+                _block("banyo", ["tuvalet", "yika"], 480, 15),
+                _block("is", ["pc_surf", "mail"], 495, 240),
+                _block("banyo", ["tuvalet", "yika"], 735, 10),
+                _block("meal", ["ye_masa"], 745, 25),
+                _block("is", ["pc_surf", "ders"], 770, 240),
+                _block("banyo", ["tuvalet", "dus"], 1010, 15),
+                _block("hobi", ["kitap"], 1025, 240),
+                _block("sleep", ["uyu"], 1265, 175),
+            ]
+        }
+        for b in agenda["blocks"]:
+            w._apply_needs_segment("a1", "2026-12-20", b["start_min"], b["start_min"] + b["dur_min"], agenda)
+        self.assertGreaterEqual(ag["needs"]["bladder"], 45.0)
+
+
 if __name__ == "__main__":
     unittest.main()

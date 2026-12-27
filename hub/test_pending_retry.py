@@ -43,8 +43,8 @@ class RoutedClient:
             raise RuntimeError("llm_down")
         if system == calm.NEWS_SYSTEM:
             return json.dumps({
-                "headline": "Şehirde büyük kar",
-                "body": "Bütün gün kar yağdı.",
+                "headline": "Şehirde sağanak",
+                "body": "Bütün gün yağmur yağdı.",
                 "axes": {"mood": -2, "rest": 0.05},
             }, ensure_ascii=False)
         if system == ws.WorldState.MEMORIAL_SYSTEM:
@@ -119,7 +119,7 @@ class WorldPendingRetryTests(unittest.TestCase):
         out = self.s.retry_world_pendings(DAY)
         self.assertEqual(out, {"news": 1, "memorial": 1, "year_chapter": 1, "weekly": 0, "daily_digest": 0})
         self.assertFalse(self._active()["news_pending"])
-        self.assertEqual(self._active()["headline"], "Şehirde büyük kar")
+        self.assertEqual(self._active()["headline"], "Şehirde sağanak")
         dead = self.s.world.get_agent(self.dead)
         self.assertFalse(dead["memorial_pending"])
         self.assertEqual(dead["death_note"], "Sessizce ayrıldı.")
@@ -645,6 +645,29 @@ class DayPlanLockTests(unittest.TestCase):
         self.s.tick_now(datetime(2026, 11, 29, 19, 0))
         self.assertTrue(tomorrow_meta.exists() or tomorrow_agenda.exists())
         self.assertEqual(self.s.today_agenda(self.AID).get("day"), "2026-11-29")
+
+    def test_world_pending_retry_applies_backoff_and_daily_cap(self) -> None:
+        """Sürekli fail olan world_news her tick'te LLM spam'lemez; backoff + günlük tavan uygular."""
+        fail_client = RoutedClient(ok=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ls.LiveScheduler(cast_path=FIXTURE, data_root=Path(tmp), client=fail_client, budget_limit=1000)
+            seed_pendings(s)
+            # 1 gün boyunca 20 dk arayla 72 kez çağır -> günde en fazla WORLD_RETRY_MAX_PER_DAY deneme (slot başına)
+            for m in range(10, 1440, 20):
+                s.retry_world_pendings(DAY, now=datetime(2026, 11, 29, m // 60, m % 60))
+            news_calls = [c for c in fail_client.calls if c == calm.NEWS_SYSTEM[:40]]
+            self.assertGreaterEqual(len(news_calls), 1)
+            self.assertLessEqual(len(news_calls), ls.LiveScheduler.WORLD_RETRY_MAX_PER_DAY * 2)
+
+    def test_first_day_retry_does_not_summarize_unlived_previous_day(self) -> None:
+        """İlk günde hiç yaşanmamış (day0 - 1) gün için daily_digest LLM çağrısı yapılmaz."""
+        client = RoutedClient(ok=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ls.LiveScheduler(cast_path=FIXTURE, data_root=Path(tmp), client=client, budget_limit=1000)
+            s.current_day = DAY
+            out = s.retry_world_pendings(DAY, now=datetime(2026, 11, 29, 10, 0))
+            self.assertEqual(out["daily_digest"], 0)
+            self.assertEqual(len(client.calls), 0)
 
 
 if __name__ == "__main__":

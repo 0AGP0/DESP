@@ -42,6 +42,7 @@ import media_model as medm  # noqa: E402
 import memory_model as memm  # noqa: E402
 import memory_summarizer as ms_sum  # noqa: E402
 import messaging as msg  # noqa: E402
+import out_places as outp  # noqa: E402
 import pending as pq  # noqa: E402
 import personality as pers  # noqa: E402
 import retry_pending as rp  # noqa: E402
@@ -220,12 +221,14 @@ class LiveScheduler:
         self.needs_integ_day: str | None = None
         self.needs_integ_min: int = 0
         self.summary_done_day: str | None = None  # günlük özetleyici bu güne kadar bitti (restart'ta çift LLM yok)
+        self.summary_pending_day: str | None = None  # gerçekten yaşanıp özetlemesi yarım kalan gün
         # Yüklemeden ve genesis wipe kaydından önce durmalı; aksi halde restart haritayı siler.
         self._plan_arrived_min: dict[str, int] = {}
         self._load_scheduler_state()
         if genesis_boot:
             self._wipe_previous_world()
         self._last_retry_minute: int = -100
+        self._world_retry_state: dict[str, dict] = {}  # {slot_key: {day, attempts, next_try_at}}
         self._tomorrow_evening_done: dict[str, set[str]] = {}
         self.agendas: dict[str, dict] = {}
         self.engine: msg.SessionEngine | None = None
@@ -300,6 +303,7 @@ class LiveScheduler:
         self.needs_integ_day = None
         self.needs_integ_min = 0
         self.summary_done_day = None
+        self.summary_pending_day = None
         self._plan_arrived_min = {}
         self._save_scheduler_state()
 
@@ -372,6 +376,8 @@ class LiveScheduler:
             self.current_minute = int(d.get("current_minute", 0) or 0)
             sd = d.get("summary_done_day")
             self.summary_done_day = sd if isinstance(sd, str) and sd else None
+            sp = d.get("summary_pending_day")
+            self.summary_pending_day = sp if isinstance(sp, str) and sp else None
             nd = d.get("needs_integ_day")
             if isinstance(nd, str) and nd:
                 datetime.fromisoformat(nd)
@@ -396,6 +402,7 @@ class LiveScheduler:
                 "current_day": self.current_day,
                 "current_minute": self.current_minute,
                 "summary_done_day": self.summary_done_day,
+                "summary_pending_day": self.summary_pending_day,
                 "needs_integ_day": self.needs_integ_day,
                 "needs_integ_min": int(self.needs_integ_min or 0),
                 "plan_arrived_min": dict(self._plan_arrived_min),
@@ -654,7 +661,10 @@ class LiveScheduler:
             # Tüm ajanlar bittikten sonra tek mühür (erken True → kısmi özet kilidi yok)
             if summary_ok:
                 self.summary_done_day = prev_day
+                if self.summary_pending_day == prev_day:
+                    self.summary_pending_day = None
             else:
+                self.summary_pending_day = prev_day
                 self._append_log(f"summary_pending {prev_day}")
                 # summary_done_day ilerletilmez → retry_world_pendings / sonraki start_day dener
 
@@ -1035,21 +1045,64 @@ class LiveScheduler:
             if self.world.get_agent(c["agent_id"])["alive"]:
                 self.social.add_wall_post(c["agent_id"], day, "world_news", headline)
 
-    def retry_world_pendings(self, day: str) -> dict:
-        """K10: bekleyen dünya haberi / anıt metni / yıllık bölüm. Fail → pending kalır, sonraki tick dener."""
+    WORLD_RETRY_MAX_PER_DAY = 6
+    WORLD_RETRY_BASE_MIN = 5
+    WORLD_RETRY_MAX_WAIT_MIN = 180
+
+    def _world_retry_due(self, key: str, day: str, now: datetime | None) -> bool:
+        # now=None: doğrudan manuel retry çağrısı (admin/test) → backoff atlanır
+        if now is None:
+            return True
+        st = self._world_retry_state.get(key)
+        if not st or st.get("day") != day:
+            return True
+        if int(st.get("attempts") or 0) >= self.WORLD_RETRY_MAX_PER_DAY:
+            return False
+        nxt = st.get("next_try_at")
+        if isinstance(nxt, datetime) and now < nxt:
+            return False
+        return True
+
+    def _world_retry_note(self, key: str, day: str, now: datetime | None, ok: bool) -> None:
+        if ok:
+            self._world_retry_state.pop(key, None)
+            return
+        if now is None:
+            return
+        st = self._world_retry_state.get(key)
+        attempts = (int(st.get("attempts") or 0) + 1) if (st and st.get("day") == day) else 1
+        wait_min = min(self.WORLD_RETRY_MAX_WAIT_MIN, self.WORLD_RETRY_BASE_MIN * (3 ** (attempts - 1)))
+        self._world_retry_state[key] = {
+            "day": day,
+            "attempts": attempts,
+            "next_try_at": now + timedelta(minutes=wait_min),
+        }
+
+    def retry_world_pendings(self, day: str, now: datetime | None = None) -> dict:
+        """K10: bekleyen dünya haberi / anıt metni / yıllık bölüm. Fail → üstel backoff ile tekrar dener."""
         out = {"news": 0, "memorial": 0, "year_chapter": 0, "weekly": 0, "daily_digest": 0}
         if self.client is None:
             return out
+        now_dt = now
         try:
-            # Günlük digest: summary_done_day geride kaldıysa yeniden dene (Faz 6)
+            # Günlük digest: yalnızca gerçekten yaşanmış ve pending kalmış önceki gün için dene
             prev = None
-            if self.current_day:
+            if self.summary_pending_day and self.summary_pending_day != self.summary_done_day:
+                prev = self.summary_pending_day
+            elif self.current_day:
                 try:
                     from datetime import date as _date
-                    prev = (_date.fromisoformat(self.current_day) - timedelta(days=1)).isoformat()
+                    cand = (_date.fromisoformat(self.current_day) - timedelta(days=1)).isoformat()
+                    if cand != self.summary_done_day and (self.out_root / cand).exists():
+                        prev = cand
                 except Exception:
                     prev = None
-            if prev and self.summary_done_day != prev and self.budget.remaining() > 0:
+            if (
+                prev
+                and self.summary_done_day != prev
+                and self.budget.remaining() > 0
+                and self._world_retry_due(f"daily_digest:{prev}", day, now_dt)
+            ):
                 name_map = {x["agent_id"]: x.get("name", x["agent_id"]) for x in self.living_cast()}
                 all_msgs = msg.load_all_messages(self.threads_root)
                 summary_ok = True
@@ -1068,8 +1121,11 @@ class LiveScheduler:
                     st = (sres or {}).get("status")
                     if st not in ("done", "ok", "skipped_empty"):
                         summary_ok = False
+                self._world_retry_note(f"daily_digest:{prev}", day, now_dt, summary_ok)
                 if summary_ok:
                     self.summary_done_day = prev
+                    if self.summary_pending_day == prev:
+                        self.summary_pending_day = None
                     out["daily_digest"] = 1
                     self._save_scheduler_state()
 
@@ -1080,33 +1136,40 @@ class LiveScheduler:
                 if isinstance(slot, dict) and slot.get("day") == day and slot.get("news_pending"):
                     need_news = True
                     break
-            if need_news and self.budget.remaining() > 0:
+            if need_news and self.budget.remaining() > 0 and self._world_retry_due("world_news", day, now_dt):
                 res = self.world.generate_world_news(day, self.client, self.budget)
                 if res.get("status") == "published":
+                    self._world_retry_note("world_news", day, now_dt, True)
                     for row in res.get("all") or [res.get("news")]:
                         if isinstance(row, dict) and row.get("headline"):
                             self._publish_news_walls(day, row)
                             out["news"] += 1
+                else:
+                    self._world_retry_note("world_news", day, now_dt, False)
             for c in self.living_cast():
                 aid = c["agent_id"]
                 ag = self.world.get_agent(aid)
                 if not ag.get("alive") and ag.get("memorial_pending"):
-                    if self.budget.remaining() <= 0:
+                    if self.budget.remaining() <= 0 or not self._world_retry_due(f"memorial:{aid}", day, now_dt):
                         continue
                     res = self.world.generate_memorial_note(aid, self.client, self.budget)
-                    if res.get("status") == "published":
+                    ok_m = res.get("status") == "published"
+                    self._world_retry_note(f"memorial:{aid}", day, now_dt, ok_m)
+                    if ok_m:
                         out["memorial"] += 1
                 mem = self.social.memory_of(aid)
                 if ag.get("alive") and mem.get("weekly_pending") and mem.get("weekly_pending_end"):
-                    if self.budget.remaining() > 0:
+                    if self.budget.remaining() > 0 and self._world_retry_due(f"weekly:{aid}", day, now_dt):
                         wres = ms_sum.generate_weekly(
                             self.social, aid, str(mem["weekly_pending_end"]),
                             self.client, self.budget, me=c,
                         )
-                        if wres.get("status") == "published":
+                        ok_w = wres.get("status") == "published"
+                        self._world_retry_note(f"weekly:{aid}", day, now_dt, ok_w)
+                        if ok_w:
                             out["weekly"] += 1
                 if ag.get("alive") and mem.get("year_chapter_pending") and mem.get("year_chapter_pending_age") is not None:
-                    if self.budget.remaining() <= 0:
+                    if self.budget.remaining() <= 0 or not self._world_retry_due(f"year:{aid}", day, now_dt):
                         continue
                     res = ms_sum.generate_year_chapter(
                         self.social, aid, mem.get("year_chapter_pending_day") or day,
@@ -1114,7 +1177,9 @@ class LiveScheduler:
                         self.client, self.budget,
                         world_state=self.world.agent_prompt_state(aid, day=day),
                     )
-                    if res.get("status") == "published":
+                    ok_y = res.get("status") == "published"
+                    self._world_retry_note(f"year:{aid}", day, now_dt, ok_y)
+                    if ok_y:
                         out["year_chapter"] += 1
         except Exception as exc:
             self._append_log(f"WORLD_RETRY_ERR {type(exc).__name__}: {exc}")
@@ -1523,7 +1588,7 @@ class LiveScheduler:
                             )
                         self.world.save()
                         self.social.save()
-                world_retry = self.retry_world_pendings(day)
+                world_retry = self.retry_world_pendings(day, now=now)
                 retried_world = sum(world_retry.values())
 
             # Canlı gün içi paylaşımlar: karakter kendi AI uyanış saatinde uyandığında gerçek dakika+odasıyla paylaşır

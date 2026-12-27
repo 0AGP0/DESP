@@ -3,9 +3,9 @@
 
 Ürün:
 - Gerçek takvim (Europe/Istanbul): mevsim, hafta sonu, tatil, hava.
-- Dünyada ne olduğuna LLM karar verir (filtresiz konu; dördüncü duvar yok).
-- Host yalnız ritim (günlük gazete / Pazartesi büyük olay) ve sayısal etki tavanı (clamp).
-- Sabit EVENT_TAGS / arketip olay listesi yok.
+- LLM taslak yazar (filtresiz konu; dördüncü duvar yok). Host editördür:
+  konu kilidi, haftalık/günlük ayrımı, hava tutarlılığı, tekrar ve sayısal tavan.
+- Ritim: günlük gazete / Pazartesi büyük olay. Sabit EVENT_TAGS / arketip olay listesi yok.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ AXIS_KEYS = (
 )
 
 DAILY_BIAS_DAYS = 1
-WEEKLY_BIAS_DAYS = 6
+WEEKLY_BIAS_DAYS = 7  # ISO haftası: Pazartesi olay, Pazar hâlâ aynı hafta
 
 # Sabit ay-gün tatilleri (her yıl)
 FIXED_HOLIDAYS = {
@@ -84,9 +84,10 @@ Kurallar:
 - tier=daily → küçük günlük gazete (yerel/şehir/dijital gündem).
 - tier=weekly → daha büyük haftalık olay; şehirde herkes hisseder.
 - headline ≤80 karakter, body ≤220 karakter, Türkçe.
-- Açık haftalık olay varsa günlük gazete onunla çelişmesin: bitmiş gibi yazma, tersine çevirme. Olay sürüyorsa devamını veya mahalledeki izini yaz. Kriz sürerken "sona erdi" veya "anlaşmaya varıldı" yazma.
-- recent_headlines içindeki başlığı veya aynı olayı aynı cümleyle tekrar etme. Yeni bir gelişme yoksa başka bir mahalle haberi yaz.
-- Hava takvimdeki haliyle kalsın; kar varken güneşli deme.
+- Günlük gazete haftalık olayın kopyası değildir. Haftalık kart büyük olayı taşır; günlük gazete başka bir mahalle/şehir haberi yazar.
+- Açık haftalık olay varsa günlük gazete onunla çelişmesin: bitmiş gibi yazma, tersine çevirme, aynı olayı yeniden anlatma. Kriz sürerken "sona erdi" veya "anlaşmaya varıldı" yazma.
+- recent_headlines ve banned_topics içindeki konuyu tekrar etme. Aynı konu yeni cümleyle de yeni haber sayılmaz.
+- Hava takvimdeki haliyle kalsın; kar yokken kar, kar varken güneşli deme.
 - axes: habere uygun yaşam dokunuşu öner (yoksa boş {} gönder).
   Anahtarlar: mood (-8..8 tam sayı), social/rest/spend/work/outdoor (0..0.2 float),
   prices (bool), market ("bull"|"bear"|null), net (bool).
@@ -405,6 +406,29 @@ def active_event_bias(cal: dict | None, day: str = "") -> dict[str, float]:
     return {k: round(v, 4) for k, v in out.items()}
 
 
+def live_touch_chips(effects: dict | None, cal: dict | None = None) -> list[str]:
+    """Kart etiketleri canlı şok/kesinti durumunu yansıtır; slot üzerindeki eski bayrak yetmez."""
+    chips = touch_chips(effects)
+    state = cal if isinstance(cal, dict) else {}
+    if not float(state.get("inflation_shock") or 0):
+        chips = [c for c in chips if c != "Fiyatlar sert"]
+    if not state.get("outage"):
+        chips = [c for c in chips if c != "Bağlantı zor"]
+    return chips[:4]
+
+
+def public_world_slot(slot: dict | None, cal: dict | None = None) -> dict | None:
+    """API kopyası: metin aynı kalır, etiketler canlı takvimden hesaplanır."""
+    if not isinstance(slot, dict):
+        return None
+    out = dict(slot)
+    out["chips"] = live_touch_chips(
+        slot.get("effects") if isinstance(slot.get("effects"), dict) else {},
+        cal,
+    )
+    return out
+
+
 def touch_chips(effects: dict | None) -> list[str]:
     """UI için kısa Türkçe dokunuş etiketleri."""
     if not isinstance(effects, dict):
@@ -469,7 +493,7 @@ def headline_repeats(headline: str, recent: list) -> bool:
     return False
 
 
-NEWS_STORY_SIM = 0.72
+NEWS_STORY_SIM = 0.78
 
 
 def news_repeats_story(headline: str, body: str, recent: list) -> bool:
@@ -485,6 +509,156 @@ def news_repeats_story(headline: str, body: str, recent: list) -> bool:
         other = f"{row.get('headline') or ''} {row.get('body') or ''}".strip()
         if other and rpm.ngram_similarity(blob, other) >= NEWS_STORY_SIM:
             return True
+    return False
+
+
+_NEWS_STOP = frozenset({
+    "acaba", "açık", "açıldı", "açılmaz", "açmadı", "açılmadı", "aldı", "almak",
+    "altı", "altında", "ancak", "arasında", "ardından", "artık", "başladı",
+    "belirtti", "bile", "birçok", "birkaç", "bitti", "boş", "bugün", "bulutlu",
+    "buna", "bunu", "daha", "dedi", "değil", "diye", "dolayı", "emin", "etti",
+    "fakat", "gece", "geldi", "gibi", "gitti", "göre", "günlerdir", "hala",
+    "hâlâ", "hafta", "haftanın", "hava", "havaya", "iken", "için", "ile",
+    "kadar", "kaldı", "kalan", "karşı", "kendi", "kent", "kısa", "mahalle",
+    "mahallenin", "oldu", "olarak", "oluştu", "oluşturdu", "önce", "önünde",
+    "rağmen", "saat", "sabah", "sabahı", "sonra", "söyledi", "sürdü", "süren",
+    "sürüyor", "şehir", "tamamen", "taraf", "taraflar", "taze", "üzere",
+    "üzerinde", "üzerindeki", "yağmur", "yağışına", "yaptı", "yerine", "yine",
+    "yoksa", "zaman", "zamanda", "istanbul", "istanbullular", "gidenler",
+    "işe", "semt", "sokak", "sokakta", "sokaklara", "cadde", "yeni", "eski",
+    "uzun", "bir", "bu", "şu", "ve", "ile", "şok",
+})
+
+
+def _fold_tr(text: str) -> str:
+    return (
+        str(text or "")
+        .replace("İ", "i")
+        .replace("I", "ı")
+        .replace("Ş", "ş")
+        .replace("Ğ", "ğ")
+        .replace("Ü", "ü")
+        .replace("Ö", "ö")
+        .replace("Ç", "ç")
+        .lower()
+    )
+
+
+def news_topic_tokens(text: str) -> set[str]:
+    """Haberdeki ayırt edici konu kökleri. Simit / simitçi aynı konu sayılır."""
+    folded = _fold_tr(text)
+    words = re.findall(r"[0-9a-zçğıöşüâîû]+", folded)
+    out: set[str] = set()
+    for word in words:
+        if word in _NEWS_STOP or len(word) < 4:
+            continue
+        out.add(word)
+        if len(word) >= 6:
+            stem = word[:5]
+            if stem not in _NEWS_STOP:
+                out.add(stem)
+    return out
+
+
+_NEWS_VERB = re.compile(
+    r"(dı|di|du|dü|tı|ti|tu|tü|mış|miş|muş|müş|yor|acak|ecek)$"
+)
+
+
+def news_story_topics(headline: str, body: str = "") -> set[str]:
+    """Konu kimliği: çekimli fiil ve kısa bağlaç değil, en az beş harflik kök."""
+    folded = _fold_tr(f"{headline or ''} {body or ''}")
+    words = re.findall(r"[0-9a-zçğıöşüâîû]+", folded)
+    out: set[str] = set()
+    for word in words:
+        if word in _NEWS_STOP or len(word) < 4 or _NEWS_VERB.search(word):
+            continue
+        if len(word) >= 5:
+            out.add(word)
+        if len(word) >= 6:
+            stem = word[:5]
+            if stem not in _NEWS_STOP and len(stem) >= 5:
+                out.add(stem)
+    return out
+
+
+def _token_overlap(left: set[str], right: set[str]) -> set[str]:
+    hits: set[str] = set()
+    for a in left:
+        for b in right:
+            if a == b or (len(a) >= 5 and len(b) >= 5 and (a in b or b in a)):
+                hits.add(a if len(a) <= len(b) else b)
+                break
+    return hits
+
+
+def news_repeats_topic(headline: str, body: str, recent: list) -> bool:
+    """Aynı konu dün geçtiyse veya pencerede iki haberde duruyorsa kilitlenir."""
+    cand = news_story_topics(headline, body)
+    if not cand:
+        return False
+    key_hits: dict[str, int] = {}
+    yesterday_overlap = False
+    rows = [r for r in (recent or []) if isinstance(r, dict)]
+    for i, row in enumerate(rows):
+        other = news_story_topics(str(row.get("headline") or ""), str(row.get("body") or ""))
+        overlap = _token_overlap(cand, other)
+        if not overlap:
+            continue
+        for key in overlap:
+            key_hits[key] = key_hits.get(key, 0) + 1
+        if i == len(rows) - 1:
+            yesterday_overlap = True
+    return yesterday_overlap or any(n >= 2 for n in key_hits.values())
+
+
+def banned_news_topics(recent: list, weekly: dict | None = None) -> list[str]:
+    counts: dict[str, int] = {}
+    for row in recent or []:
+        if not isinstance(row, dict):
+            continue
+        for tok in news_story_topics(str(row.get("headline") or ""), str(row.get("body") or "")):
+            counts[tok] = counts.get(tok, 0) + 1
+    banned = {tok for tok, n in counts.items() if n >= 2}
+    if isinstance(weekly, dict):
+        banned |= news_story_topics(str(weekly.get("headline") or ""), str(weekly.get("body") or ""))
+    return sorted(banned)
+
+
+def daily_echoes_weekly(headline: str, body: str, weekly: dict | None) -> bool:
+    """Günlük gazete açık haftalık olayın konusunu yeniden anlatamaz."""
+    if not isinstance(weekly, dict):
+        return False
+    if weekly.get("news_pending") or not (weekly.get("headline") or weekly.get("body")):
+        return False
+    cand = news_story_topics(headline, body)
+    # Haftalık olayın kimliği başlıktadır; gövde ayrıntısı günlük başka haberi kilitlemez.
+    other = news_story_topics(str(weekly.get("headline") or ""))
+    if not other:
+        other = news_story_topics("", str(weekly.get("body") or ""))
+    return bool(_token_overlap(cand, other))
+
+
+_WEATHER_CLAIMS = (
+    ("kar", re.compile(r"\bkar\b|karlı|kar yağ", re.IGNORECASE)),
+    ("yağmur", re.compile(r"yağmur|sağanak", re.IGNORECASE)),
+    ("açık", re.compile(r"güneşli|güneş aç", re.IGNORECASE)),
+)
+
+
+def news_contradicts_weather(headline: str, body: str, weather: dict | None) -> bool:
+    """Haber takvimdeki havayı tersine çeviremez."""
+    if not isinstance(weather, dict):
+        return False
+    cond = str(weather.get("condition") or "").strip().lower()
+    text = f"{headline or ''} {body or ''}"
+    claimed = [name for name, rx in _WEATHER_CLAIMS if rx.search(text)]
+    if not claimed:
+        return False
+    if "kar" in claimed and cond != "kar":
+        return True
+    if "açık" in claimed and cond in ("kar", "yağmur"):
+        return True
     return False
 
 

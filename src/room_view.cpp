@@ -122,6 +122,10 @@ void drawHandProp(Adafruit_SSD1306 &d, const AgentState &a, int left, int top,
   if (a.holding) blob(d, sx(16), top + 11, 5, 6);
 
   HandProp prop = a.prop;
+  if (a.pose == AgentPose::Lie) {
+    // Uzanırken telefon/kitap çizilmez; uyku sahnesi boş el ister
+    prop = HandProp::None;
+  }
   if (prop == HandProp::None) {
     if (a.pose == AgentPose::SitEatFront || a.pose == AgentPose::SitEatSide)
       prop = HandProp::Food;

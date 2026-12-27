@@ -497,8 +497,8 @@ def make_handler(
                         today_ctx["weather"] = calm.weather_for_day(
                             day, today_ctx.get("season")
                         )
-                    weekly = cal.get("weekly_event")
-                    daily = cal.get("daily_bulletin")
+                    weekly = calm.public_world_slot(cal.get("weekly_event"), cal)
+                    daily = calm.public_world_slot(cal.get("daily_bulletin"), cal)
                     self._send_json({
                         "day": day,
                         "calendar": today_ctx,

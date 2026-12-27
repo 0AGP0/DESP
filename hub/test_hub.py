@@ -519,6 +519,35 @@ class HubIntegrationTests(unittest.TestCase):
         self.assertEqual(slot["now_doing"]["start_min"], 1080)
         self.assertEqual(slot["now_doing"]["end_min"], 1440)
 
+    def test_home_and_admin_now_doing_inside_active_block(self):
+        """Plan bloğunun içindeyken /api/home ve admin overview 200 dönmeli."""
+        aid = "desp-cast-01"
+        day = self.sched.current_day
+        self.sched.agendas[aid] = {
+            "day": day,
+            "agent_id": aid,
+            "blocks": [
+                {"start_min": 480, "dur_min": 30, "intent": "uyanma", "ai": "none", "atoms": ["kahve"]},
+                {
+                    "start_min": 570, "dur_min": 60, "intent": "out", "ai": "none",
+                    "atoms": ["out_market"], "place": "market",
+                },
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+            ],
+        }
+        self.sched.current_minute = 600  # 10:00, market bloğunun içinde
+        st, raw = self._get(f"/api/home?agent={aid}")
+        self.assertEqual(st, 200)
+        nd = json.loads(raw)["now_doing"]
+        self.assertEqual(nd["intent"], "out")
+        self.assertEqual(nd.get("place"), "market")
+        self.assertEqual(nd["start_min"], 570)
+        st2, raw2 = self._get("/api/admin/overview")
+        self.assertEqual(st2, 200)
+        slot = [s for s in json.loads(raw2)["slots"] if s["agent_id"] == aid][0]
+        self.assertEqual(slot["now_doing"]["intent"], "out")
+        self.assertEqual(slot["now_doing"].get("place"), "market")
+
     def test_home_life_log_sorted_chronologically_and_bond_note_clean(self):
         aid = "desp-cast-01"
         other = "desp-cast-02"

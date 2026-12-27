@@ -854,6 +854,42 @@ console.log("ok");
 """)
         self.assertIn("ok", out)
 
+    def test_world_pending_archive_and_live_chips(self) -> None:
+        """Yayımlanmayan gün Bekliyor kalır; bitmiş fiyat şoku kartta durmaz."""
+        out = self._run_node(API_NODE_PRELUDE + r"""
+const A = window.DESP_API;
+const world = {
+  weather: { label: "Bulutlu · 1°C" },
+  inflation_shock: 0,
+  outage: false,
+  weekly_event: {
+    tier: "weekly", day: "2026-12-21",
+    headline: "Limanda vinç değişimi",
+    body: "Vinç rıhtıma kuruldu.",
+    chips: ["Sosyal hava", "Fiyatlar sert", "Piyasa yükseliş"],
+    effects: { social_bias: 0.05, inflation_shock: 0.022, market_force: "bull" },
+  },
+  daily_bulletin: {
+    tier: "daily", day: "2026-12-27",
+    news_pending: true, headline: "", body: "",
+  },
+  news: [
+    { day: "2026-12-20", tier: "daily", headline: "", body: "", news_pending: true, chips: [] },
+    { day: "2026-12-21", tier: "weekly", headline: "Limanda vinç değişimi", body: "Vinç rıhtıma kuruldu." },
+    { day: "2026-12-26", tier: "daily", headline: "Kütüphane gece açık", body: "Öğrenciler çalıştı." },
+  ],
+};
+const m = A.mapWorld(world);
+const texts = (m.recentNews || []).map((n) => n.text || "");
+if (!texts.some((t) => t === "Bekliyor")) throw new Error("bekleyen gün kayboldu " + JSON.stringify(texts));
+if (!texts.some((t) => t.includes("Kütüphane gece açık"))) throw new Error("dün haberi kayboldu " + JSON.stringify(texts));
+if ((m.weeklyEvent.chips || []).includes("Fiyatlar sert")) throw new Error("bitmiş şok kartta " + JSON.stringify(m.weeklyEvent.chips));
+if (!(m.weeklyEvent.chips || []).includes("Piyasa yükseliş")) throw new Error("canlı piyasa etiketi yok");
+if (!m.dailyBulletin || !m.dailyBulletin.pending) throw new Error("bugünün gazetesi bekliyor olmalı");
+console.log("ok");
+""")
+        self.assertIn("ok", out)
+
     def test_pet_care_journal_kind_is_bakim(self) -> None:
         """Evcil bakımı günlükte Diğer değil Bakım görünür."""
         out = self._run_node(API_NODE_PRELUDE + r"""

@@ -456,5 +456,95 @@ class WeeklySummarizerHookTests(unittest.TestCase):
         self.assertEqual(client.calls, 1)
 
 
+class HurtDmLifeTests(unittest.TestCase):
+    def test_hurt_dm_lowers_recipient_mood_without_social_gain(self) -> None:
+        """Kırıcı DM alıcının ruh halini düşürür; sosyal çubuğu doldurmaz."""
+        import budget as bg
+        import messaging as msg
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        world = ws.WorldState(root / "world.json")
+        social = ss.SocialState(root / "social.json")
+        budget = bg.DailyBudget(root / "budget.json", limit=20)
+        a = {"agent_id": "a1", "name": "Ada", "archetype": "socialite", "blurb": "", "traits": {}, "digest": ""}
+        b = {"agent_id": "b1", "name": "Bora", "archetype": "socialite", "blurb": "", "traits": {}, "digest": ""}
+        for row in (a, b):
+            ag = world.get_agent(row["agent_id"], row["name"])
+            ag["mood"] = 70
+            ag["needs"]["social"] = 50
+        agenda = {
+            "blocks": [
+                {"start_min": 600, "dur_min": 200, "intent": "leisure", "atoms": ["tel_chat"], "ai": "chat"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ]
+        }
+        msg._save_message({
+            "id": "in1", "day": "2026-12-02", "minute": 640, "author": "a1", "to": "b1",
+            "channel": "phone", "text": "bugun konusabilir miyiz biraz", "read": False,
+        }, root / "threads")
+        reply = json.dumps({
+            "channel": "phone",
+            "actions": [{"type": "reply", "to": "a1", "text": "simdi ugrasma benimle lutfen", "tone": "hurt"}],
+        }, ensure_ascii=False)
+        eng = msg.SessionEngine(
+            "2026-12-02", [a, b], {"a1": agenda, "b1": agenda},
+            FakeClient([reply]), root / "threads", social, budget, world=world,
+        )
+        eng._queue.clear()
+        eng.schedule_session(700, "b1", "reply")
+        ran = eng.step_to(700)
+        self.assertEqual(ran[0]["status"], "sent")
+        recipient = world.get_agent("a1")
+        self.assertLess(int(recipient["mood"]), 70)
+        self.assertLessEqual(int(recipient["needs"]["social"]), 50)
+
+    def test_delayed_dm_episode_uses_room_at_session_minute(self) -> None:
+        """Toplu step_to geçmiş DM'yi o anki odaya değil, oturum dakikasındaki odaya yazar."""
+        import budget as bg
+        import messaging as msg
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        world = ws.WorldState(root / "world.json")
+        social = ss.SocialState(root / "social.json")
+        budget = bg.DailyBudget(root / "budget.json", limit=20)
+        a = {"agent_id": "a1", "name": "Ada", "archetype": "socialite", "blurb": "", "traits": {}, "digest": ""}
+        b = {"agent_id": "b1", "name": "Bora", "archetype": "socialite", "blurb": "", "traits": {}, "digest": ""}
+        for row in (a, b):
+            world.get_agent(row["agent_id"], row["name"])
+        world.get_agent("b1")["current_room"] = "Banyo"
+        agenda = {
+            "blocks": [
+                {"start_min": 600, "dur_min": 80, "intent": "is", "atoms": ["mail"], "ai": "none"},
+                {"start_min": 680, "dur_min": 30, "intent": "banyo", "atoms": ["dus"], "ai": "none"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ]
+        }
+        msg._save_message({
+            "id": "in1", "day": "2026-12-02", "minute": 610, "author": "a1", "to": "b1",
+            "channel": "phone", "text": "toplantı notunu gördün mü", "read": False,
+        }, root / "threads")
+        reply = json.dumps({
+            "channel": "phone",
+            "actions": [{"type": "reply", "to": "a1", "text": "gördüm birazdan dönerim", "tone": "neutral"}],
+        }, ensure_ascii=False)
+        eng = msg.SessionEngine(
+            "2026-12-02", [a, b], {"a1": agenda, "b1": agenda},
+            FakeClient([reply]), root / "threads", social, budget, world=world,
+        )
+        eng._queue.clear()
+        eng.schedule_session(630, "b1", "reply")
+        ran = eng.step_to(700)
+        self.assertEqual(ran[0]["status"], "sent")
+        dm_eps = [e for e in social.get_agent("b1")["episodes"] if e.get("kind") == "dm"]
+        self.assertTrue(dm_eps)
+        self.assertEqual(dm_eps[-1].get("minute"), 630)
+        self.assertEqual(dm_eps[-1].get("room"), "Salon")
+        self.assertNotEqual(dm_eps[-1].get("room"), "Banyo")
+
+
 if __name__ == "__main__":
     unittest.main()

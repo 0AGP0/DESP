@@ -178,6 +178,51 @@ class LivedClockTests(unittest.TestCase):
             med_econ = [e for e in ag["economy_log"] if e.get("kind") == "medicine"]
             self.assertTrue(med_econ and med_econ[-1].get("minute") == 615, med_econ)
 
+    def test_wait_day_pet_uses_cast_traits_not_missing_agent_traits(self) -> None:
+        """Plansız günde evcil zarı çağıranın kişiliğini kullanır; dünya kaydında traits yok."""
+        with tempfile.TemporaryDirectory() as td:
+            w = ws.WorldState(Path(td) / "w.json")
+            ag = w.get_agent("a1", "Haldun", "socialite")
+            ag["life_start_day"] = "2026-11-01"
+            ag["last_sim_day"] = "2026-11-15"
+            ag["money"] = 20000
+            ag["debt"] = 0
+            ag["mood"] = 70
+            ag["pet"] = None
+            ag["_continuity_win"] = {"bedtime": 1320, "wake": 480, "morning_only": True}
+            w.step_day("a1", "2026-11-16", skip_sleep=True, agenda=None, wait_day=True)
+            traits = pers.normalize_traits({"spending_drive": 1.0})
+            w.apply_due_lived_actions("a1", "2026-11-16", 600, agenda=None, traits=traits)
+            self.assertIsNotNone(ag.get("pet"))
+
+    def test_work_income_waits_until_last_work_block_ends(self) -> None:
+        """Maaş son iş bloğunun başında değil, iş bitince yatar."""
+        agenda = {
+            "blocks": [
+                {"start_min": 480, "dur_min": 30, "intent": "uyanma", "atoms": ["yika"]},
+                {"start_min": 600, "dur_min": 180, "intent": "is", "atoms": ["mail"]},
+                {"start_min": 900, "dur_min": 120, "intent": "is", "atoms": ["ders"]},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"]},
+            ]
+        }
+        with tempfile.TemporaryDirectory() as td:
+            w = ws.WorldState(Path(td) / "w.json")
+            ag = w.get_agent("a1", "Haldun", "desk_bee")
+            ag["life_start_day"] = "2026-12-01"
+            ag["last_sim_day"] = "2026-12-16"
+            ag["career"] = {"status": "employed", "tier": 2, "xp": 10, "title": "Uzman", "hourly": 500}
+            ag["money"] = 20000
+            traits = pers.normalize_traits({"work_drive": 0.5, "spending_drive": 0.05})
+            w.step_day("a1", "2026-12-17", traits=traits, agenda=agenda, skip_sleep=True)
+            w.apply_due_lived_actions("a1", "2026-12-17", 899, agenda=agenda, traits=traits)
+            before = int(ag["money"])
+            w.apply_due_lived_actions("a1", "2026-12-17", 900, agenda=agenda, traits=traits)
+            self.assertIsNone(ag.get("income_applied_day"))
+            self.assertEqual(int(ag["money"]), before)
+            w.apply_due_lived_actions("a1", "2026-12-17", 1019, agenda=agenda, traits=traits)
+            self.assertEqual(ag.get("income_applied_day"), "2026-12-17")
+            self.assertGreater(int(ag["money"]), before)
+
     def test_agent_alerts_include_health_and_illness(self) -> None:
         """Sağlık düşük ve hastalık yüksekken SSOT agent_alerts uyarı üretmeli."""
         with tempfile.TemporaryDirectory() as td:

@@ -313,6 +313,21 @@ class HubIntegrationTests(unittest.TestCase):
         self.assertEqual(len(end_sync["agenda"]["blocks"]), 1)
         self.assertEqual(end_sync["agenda"]["blocks"][0]["start_min"], blocks[-1]["start_min"])
 
+    def test_device_sync_keeps_sleep_longer_than_960(self):
+        aid = "desp-cast-01"
+        agenda = {
+            "day": "2026-11-29",
+            "agent_id": aid,
+            "blocks": [
+                {"start_min": 300, "dur_min": 30, "intent": "uyanma", "ai": "none", "atoms": ["kahve"]},
+                {"start_min": 420, "dur_min": 1020, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+            ],
+        }
+        self.sched.agendas[aid] = agenda
+        sync = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 8, 0))
+        sleep = [b for b in sync["agenda"]["blocks"] if b["intent"] == "sleep"][0]
+        self.assertEqual(sleep["dur_min"], 1020)
+
     def test_resolve_data_root_layout(self):
         base = Path(self.tmp.name) / "prod"
         paths = ls.resolve_data_paths(base)

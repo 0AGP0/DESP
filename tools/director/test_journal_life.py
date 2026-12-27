@@ -208,6 +208,44 @@ class JournalLifeEventTests(unittest.TestCase):
             self.assertIn("Akşam paketi", meal.get("text") or "")
             self.assertNotIn("Simit", meal.get("text") or "")
 
+    def test_matching_meal_note_is_not_replaced_by_stock_template(self) -> None:
+        """Yenen yemek notla uyuyorsa özgün öğün cümlesi şablona ezilmez."""
+        import block_executor as be
+        import validate_agenda as va
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            w = ws.WorldState(root / "w.json")
+            social = ss.SocialState(root / "social.json")
+            aid = "a1"
+            day = "2026-12-24"
+            ag = w.get_agent(aid, "Haldun", "socialite")
+            ag["food_stock"] = [{
+                "id": "f-soup",
+                "item": "Mercimek çorbası",
+                "restaurant": "Köşe Lokantası",
+                "portions": 1,
+            }]
+            catalog = va.load_catalog_rows(va.DEFAULT_CATALOG)
+            note = "Mercimek çorbasını masada içiyor"
+            be.execute_due_blocks(
+                day=day,
+                minute=480,
+                agendas={aid: {"blocks": [{
+                    "start_min": 480, "dur_min": 30, "intent": "kahvalti",
+                    "ai": "none", "atoms": ["ye_masa"],
+                    "note": note,
+                }]}},
+                by_id={aid: {"agent_id": aid, "traits": {}}},
+                world=w,
+                social=social,
+                catalog=catalog,
+                out_root=root,
+            )
+            meal = next(e for e in social.get_agent(aid)["episodes"] if e.get("kind") == "yemek")
+            self.assertEqual(meal.get("text"), note)
+            self.assertTrue(any("Mercimek çorbası" in str(ln) for ln in (meal.get("lines") or [])))
+
     def test_catchup_journal_keeps_block_minute(self) -> None:
         """Hub geriden gelince sabah bloğu öğlen dakikasına yığılmasın."""
         import block_executor as be

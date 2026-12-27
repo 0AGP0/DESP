@@ -7,6 +7,7 @@ executor world mutasyonunu yapar, ardından episode yazar.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,27 @@ import agenda_model as agm
 import media_model as medm
 import out_places as outp
 import world_sim as ws
+
+_EAT_CLAIM_RE = re.compile(r"yiyor|yedi|içiyor|içti|afiyet", re.IGNORECASE)
+_FOOD_TOKEN_RE = re.compile(r"[a-zçğıöşü0-9]+", re.IGNORECASE)
+
+
+def _meal_note_claims_eating(note: str) -> bool:
+    return bool(_EAT_CLAIM_RE.search(note or ""))
+
+
+def _stock_note_matches_food(note: str, item: str) -> bool:
+    note_l = (note or "").casefold()
+    item_l = (item or "").casefold().strip()
+    if not note_l or not item_l:
+        return False
+    if item_l in note_l:
+        return True
+    tokens = [tok for tok in _FOOD_TOKEN_RE.findall(item_l) if len(tok) >= 4]
+    if not tokens:
+        return False
+    return all(tok in note_l or tok[:4] in note_l for tok in tokens)
+
 
 INTENT_TR = {
     "uyanma": "Uyandı", "kahvalti": "Kahvaltı yaptı", "meal": "Yemek yedi",
@@ -184,6 +206,7 @@ def execute_due_blocks(
             daily = (ag_w.get("media") or {}).get("daily_details") or {}
             meal_changed = False
             meal_mode = ""
+            meal_res: dict[str, Any] = {}
             if activity == "meal":
                 # Intent SSOT; saat yalnız serbest "meal"/yemek için
                 if intent in ("kahvalti",):
@@ -298,10 +321,12 @@ def execute_due_blocks(
 
             if meal_mode == "order_delivery":
                 said = next((ln for ln in ep_lines if str(ln).startswith("Dışardan söyledi")), "")
-                text = said or "Dışarıdan yemek söyledi"
+                if not blk_note or _meal_note_claims_eating(blk_note):
+                    text = said or "Dışarıdan yemek söyledi"
             elif meal_mode == "stock":
                 ate = next((ln for ln in ep_lines if str(ln).startswith("Stoktan yedi")), "")
-                if ate:
+                eaten = str(meal_res.get("item") or "")
+                if ate and (not blk_note or not _stock_note_matches_food(blk_note, eaten)):
                     text = ate
 
             # Tekrarlayan / başlıkla aynı satırları at

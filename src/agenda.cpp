@@ -226,6 +226,12 @@ bool intentIsMeal(const char *intent) {
           !strcmp(intent, "oglen_yemegi") || !strcmp(intent, "aksam_yemegi"));
 }
 
+bool durationOk(const char *intent, int dur) {
+  if (dur < 5) return false;
+  if (intent && !strcmp(intent, "sleep")) return dur <= 1440;
+  return dur <= 960;
+}
+
 int8_t blockAt(uint16_t gmin) {
   for (uint8_t i = 0; i < s.blockN; i++) {
     const DynBlock &b = s.blocks[i];
@@ -506,7 +512,7 @@ bool parseBlockLine(char *line) {
   if (!tok) return false;
   char *atomList = tok;
 
-  if (start < 0 || start > 1439 || dur < 5 || dur > 960) return false;
+  if (start < 0 || start > 1439 || !durationOk(intent, dur)) return false;
   if (strlen(intent) >= kIntentLen) return false;
   if (s.rxN >= s.rxExpect || s.rxN >= kMaxBlocks) return false;
 
@@ -599,9 +605,9 @@ bool applyHubAgendaObject(JsonObjectConst agenda) {
     if (n >= kMaxBlocks) break;
     int start = bl["start_min"] | -1;
     int dur = bl["dur_min"] | bl["duration_min"] | -1;
-    if (start < 0 || start > 1439 || dur < 5 || dur > 960) continue;
     const char *intent = bl["intent"] | "block";
     if (strlen(intent) >= kIntentLen) intent = "block";
+    if (start < 0 || start > 1439 || !durationOk(intent, dur)) continue;
     const char *place = bl["place"] | "";
     if (strlen(place) >= sizeof(tmp[0].place)) place = "";
     const char *aiStr = bl["ai"] | "none";

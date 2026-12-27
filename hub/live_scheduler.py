@@ -993,6 +993,7 @@ class LiveScheduler:
             state_path=day_dir / "engine_state.json",  # restart: işlenmiş oturumlar tekrar basılmaz
             media_cache_path=self.media_cache_path,
             feed=self.feed,
+            catalog=self.catalog,
         )
         # K8 ortak Akış: yalnız o an gerçekten uyanık olan karakterler için (sabit 10:00 / gece yarısı uyurken geleceğe post yok).
         now_dt = datetime.now()
@@ -1370,6 +1371,28 @@ class LiveScheduler:
             )
             if pack is not None:
                 sp.write_text(json.dumps(pack, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                hud = pack.get("hud_line", "")
+                self.world.apply_surf_feedback(agent_id, day, hud)
+                import agenda_model as agm
+                act = agm.activity_of(block, self.catalog)
+                if hud and act == "leisure":
+                    room = ws.room_for_block(block, self.catalog) or self.world.get_agent(agent_id).get("current_room")
+                    bid = block.get("block_id") or agm.block_id_for(
+                        day, agent_id, int(block.get("start_min", 0))
+                    )
+                    import block_executor as be
+                    self.social.add_episode(
+                        agent_id,
+                        day,
+                        int(block.get("start_min", 0)),
+                        "surf",
+                        hud,
+                        room=room,
+                        channel="pc",
+                        block_id=bid,
+                        ref=f"surf:{bid}",
+                        lines=be.surf_step_lines(pack) or None,
+                    )
             else:
                 pp = adir / f"session_{int(block['start_min']):04d}.pending.json"
                 if not pp.exists():
@@ -1391,9 +1414,19 @@ class LiveScheduler:
             and int(ag_now.get("rent_overdue_days") or 0) <= 0
         )
         if can_shop:
-            self.world.generate_ai_order(
+            ord_res = self.world.generate_ai_order(
                 agent_id, day, cast_row, digest, self.client, self.budget, defer=True,
             )
+            if ord_res.get("status") == "goal_set":
+                g = ord_res["savings_goal"]
+                stamp = max(
+                    int(minute),
+                    int(self.world.lived_wake_minute(ag_now, day, wire, traits)),
+                )
+                self.social.add_episode(
+                    agent_id, day, stamp, "goal", str(g["item"]),
+                    ref=f"savings_goal_set:{int(g['target_price'])}",
+                )
             dues = self.world.lived_due_minutes(ag_now, day, wire, traits, self.catalog)
             shop_due = int(dues.get("shop", minute))
             pending = ag_now.get("_pending_shop")
@@ -2372,7 +2405,7 @@ class LiveScheduler:
             if win is not None and room == "Yatak":
                 room = "Salon"
             return {
-                "intent": "dinlen",
+                "intent": "idle",
                 "ai": "none",
                 "atoms": [],
                 "room": room,
@@ -2445,7 +2478,7 @@ class LiveScheduler:
         nd = self.resolve_now_doing(aid)
         if nd is not None:
             return nd
-        return {"intent": "dinlen", "room": ag.get("current_room") or "Salon", "atoms": []}
+        return {"intent": "idle", "room": ag.get("current_room") or "Salon", "atoms": []}
 
     def _admin_slot_row(self, c: dict, now: datetime) -> dict:
         aid = c["agent_id"]

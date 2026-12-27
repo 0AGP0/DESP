@@ -60,6 +60,21 @@ class EconModelUnitTests(unittest.TestCase):
         self.assertAlmostEqual(ecom.pet_joy_mult(30), 0.4)
         self.assertGreater(ecom.pet_joy_mult(15), 0.4)
 
+    def test_pet_care_refreshes_joy_days(self) -> None:
+        import random
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        w = ws.WorldState(Path(tmp.name) / "w.json")
+        ag = w.get_agent("p1", "Ada")
+        ag["money"] = 20000
+        ag["depression"] = 0
+        w.adopt_pet("p1", "2026-12-01", "balık", name="Mırnav")
+        ag["pet"]["joy_days"] = 12.0
+        w._step_pet(ag, "2026-12-02", pers.normalize_traits({}), random.Random(1), [])
+        self.assertEqual(ag["pet"]["joy_days"], 0.0)
+        self.assertAlmostEqual(ecom.pet_joy_mult(ag["pet"]["joy_days"]), 1.0)
+
     def test_satisfaction_ema_and_mood_target(self) -> None:
         s0 = 50.0
         sample = ecom.satisfaction_sample(80, 0.5, 70)
@@ -146,6 +161,23 @@ class EconWorldTests(unittest.TestCase):
         self.w._step_psychology(ag, "2026-12-01", traits, [])
         # yüksek memnuniyet → mood_target > 55 → mood yükselir
         self.assertGreaterEqual(ag["mood"], 60)
+
+    def test_luxury_keeps_grand_purchase_cash(self) -> None:
+        """Lüks kesinti grand_purchase fiyatını yemez."""
+        ag = self.w.get_agent("gp", "Ada")
+        ag["money"] = 13000
+        ag["debt"] = 0
+        ag["rent_amount"] = 5000
+        ag["life_goal"] = {
+            "kind": "grand_purchase",
+            "status": "active",
+            "title": "Plak",
+            "target": {"item": "Plak", "price": 12000, "unique_id": "u-plak"},
+            "progress": 13000 / 12000,
+        }
+        traits = pers.normalize_traits({"spending_drive": 0.95})
+        self.w._step_luxury(ag, "2026-12-02", traits, [])
+        self.assertGreaterEqual(ag["money"], 12000)
 
     def test_luxury_spend_on_rich_spender(self) -> None:
         ag = self.w.get_agent("lux", "L", "desk_bee")

@@ -428,6 +428,7 @@ class DayPlanLockTests(unittest.TestCase):
             home = json.loads(r.read())
         self.assertNotEqual(home["now_doing"]["intent"], "sleep")
         self.assertNotEqual(home["now_doing"]["intent"], "wait")
+        self.assertEqual(home["now_doing"]["intent"], "idle")
         self.assertEqual(home["now_doing"]["room"], "Salon")
         self.s.tick_now(datetime(2026, 11, 29, 19, 0))
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/home?agent={self.AID}", timeout=5) as r:
@@ -475,6 +476,114 @@ class DayPlanLockTests(unittest.TestCase):
         self.assertTrue(any(e.get("kind") == "rent" for e in eps))
         self.assertFalse(any(e.get("kind") in {"meal", "work", "order", "surf", "dm"} for e in eps))
         self.assertFalse(any("Yağmurda yürüyüş" in str(e.get("text") or "") for e in eps))
+
+    def test_late_plan_still_tries_shop_after_arrival(self) -> None:
+        """Geç gelen planda sipariş denemesi traits yüzünden atlanmaz."""
+        self.s.tick_now(datetime(2026, 11, 29, 14, 0))
+        ag = self.s.world.get_agent(self.AID)
+        ag["money"] = 20000
+        ag["debt"] = 0
+        ag["rent_overdue_days"] = 0
+        ag["savings_goal"] = None
+        ag.pop("ai_order_day", None)
+
+        class OrderClient:
+            model = "fake"
+
+            def complete(self, system: str, user: str, category: str = "general") -> str:
+                if system == ws.ORDER_SYSTEM:
+                    return json.dumps({
+                        "order": {"shop": "Dükkan", "item": "Seramik çaydanlık", "price": 400, "reason": "çay"},
+                    }, ensure_ascii=False)
+                raise RuntimeError("unrouted")
+
+        self.s.client = OrderClient()
+        wire = {
+            "day": "2026-11-29",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 480, "dur_min": 30, "intent": "uyanma", "atoms": ["kahve"], "ai": "none"},
+                {"start_min": 900, "dur_min": 50, "intent": "leisure", "atoms": ["pc_surf"], "ai": "surf"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        self.s.activate_arrived_plan(self.AID, "2026-11-29", wire, 840)
+        pending = self.s.world.get_agent(self.AID).get("_pending_shop")
+        ordered = [o for o in (self.s.world.get_agent(self.AID).get("orders") or []) if o.get("item") == "Seramik çaydanlık"]
+        self.assertTrue(pending or ordered)
+
+    def test_late_plan_applies_future_surf_feedback_and_episode(self) -> None:
+        """Geç planda henüz gelmemiş surf bloğu geri besleme ve günlük satırı alır."""
+        import session_writer as sw
+
+        self.s.tick_now(datetime(2026, 11, 29, 14, 0))
+        fun_before = int(self.s.world.get_agent(self.AID)["needs"]["fun"])
+
+        class SurfClient:
+            model = "fake"
+
+            def complete(self, system: str, user: str, category: str = "general") -> str:
+                if system == sw.SESSION_SYSTEM:
+                    return json.dumps({
+                        "hud_line": "yağmur listesi",
+                        "surf_lines": ["çalma listesi", "kısa mola", "hava durumu"],
+                    }, ensure_ascii=False)
+                raise RuntimeError("unrouted")
+
+        self.s.client = SurfClient()
+        wire = {
+            "day": "2026-11-29",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 480, "dur_min": 30, "intent": "uyanma", "atoms": ["kahve"], "ai": "none"},
+                {"start_min": 900, "dur_min": 50, "intent": "leisure", "atoms": ["pc_surf"], "ai": "surf"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        self.s.activate_arrived_plan(self.AID, "2026-11-29", wire, 840)
+        adir = self.s.out_root / "2026-11-29" / self.AID
+        self.assertTrue((adir / "session_0900.json").exists())
+        eps = [e for e in self.s.social.get_agent(self.AID).get("episodes") or [] if e.get("kind") == "surf"]
+        self.assertTrue(any("yağmur listesi" in str(e.get("text") or "") for e in eps), eps)
+        thoughts = [t.get("id") for t in self.s.world.get_agent(self.AID).get("thoughts") or []]
+        self.assertIn("surf_enjoy", thoughts)
+        self.assertGreaterEqual(int(self.s.world.get_agent(self.AID)["needs"]["fun"]), fun_before)
+
+    def test_late_plan_goal_set_writes_savings_episode(self) -> None:
+        """Geç planda birikim hedefi günlüğe yazılır."""
+        self.s.tick_now(datetime(2026, 11, 29, 14, 0))
+        ag = self.s.world.get_agent(self.AID)
+        ag["money"] = 20000
+        ag["debt"] = 0
+        ag["rent_overdue_days"] = 0
+        ag["rent_due_in_days"] = 3
+        ag["savings_goal"] = None
+        ag.pop("ai_order_day", None)
+
+        class GoalClient:
+            model = "fake"
+
+            def complete(self, system: str, user: str, category: str = "general") -> str:
+                if system == ws.ORDER_SYSTEM:
+                    return json.dumps({
+                        "order": {"shop": "Dükkan", "item": "Antika pusula", "price": 18000, "reason": "koleksiyon"},
+                    }, ensure_ascii=False)
+                raise RuntimeError("unrouted")
+
+        self.s.client = GoalClient()
+        wire = {
+            "day": "2026-11-29",
+            "agent_id": self.AID,
+            "blocks": [
+                {"start_min": 900, "dur_min": 50, "intent": "dinlen", "atoms": ["dinlen"], "ai": "none"},
+                {"start_min": 1320, "dur_min": 120, "intent": "sleep", "atoms": ["uyu"], "ai": "none"},
+            ],
+        }
+        self.s.activate_arrived_plan(self.AID, "2026-11-29", wire, 840)
+        goal = self.s.world.get_agent(self.AID).get("savings_goal") or {}
+        self.assertEqual(goal.get("item"), "Antika pusula")
+        eps = [e for e in self.s.social.get_agent(self.AID).get("episodes") or [] if e.get("kind") == "goal"]
+        self.assertTrue(any(str(e.get("ref") or "").startswith("savings_goal_set:") for e in eps), eps)
 
     def test_late_plan_skips_missed_morning_and_starts_rest(self) -> None:
         self.s.tick_now(datetime(2026, 11, 29, 14, 0))

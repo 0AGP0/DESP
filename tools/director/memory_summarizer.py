@@ -57,7 +57,11 @@ def build_summary_prompt(day: str, me: dict, day_messages: list[dict], surf_summ
             "bond": int(p["bond"]),
             "stage": ss.bond_stage(int(p["bond"])),
             "existing_note": social.get_bond_note(my_id, pid),
-            "open_loops": [ss.loop_topic(x) for x in p.get("open_loops", [])],
+            "open_loops": [
+                ss.loop_topic(x)
+                for x in p.get("open_loops", [])
+                if not (isinstance(x, dict) and x.get("status") == "expired")
+            ],
         }
     today_eps = [
         {k: v for k, v in (("kind", e.get("kind", "")), ("event", e.get("ref", "")), ("text", e.get("text", ""))) if v}

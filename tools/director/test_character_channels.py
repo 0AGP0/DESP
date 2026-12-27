@@ -148,6 +148,42 @@ class StepMinuteChannelTests(unittest.TestCase):
         self.assertLessEqual(after["fun"], before["fun"])
         self.assertLessEqual(after["social"], before["social"])
 
+    def test_leisure_catalog_fun_atoms_raise_fun(self) -> None:
+        """Canlı ihtiyaç katalog Fun atomunu ve leisure niyetini boşta bırakmaz."""
+        cases = (
+            ("leisure", ["cizim"]),
+            ("leisure", ["sudoku"]),
+            ("leisure", ["pencere"]),
+            ("egzersiz", ["egzersiz"]),
+        )
+        for intent, atoms in cases:
+            aid = "fun_" + atoms[0]
+            self._agent(aid, passions=[], fun=50, energy=50)
+            agenda = {"blocks": [_block(intent, atoms, 600, 30)]}
+            self.w.integrate_needs(
+                aid, DAY, 600, 630, agenda, traits={}, catalog=CATALOG,
+            )
+            needs = self.w.get_agent(aid)["needs"]
+            self.assertGreater(needs["fun"], 50, f"{intent} {atoms} fun={needs['fun']}")
+            self.assertGreaterEqual(
+                needs["energy"], 50, f"{intent} {atoms} energy={needs['energy']}",
+            )
+
+    def test_leisure_pc_surf_is_not_work_drain(self) -> None:
+        """Boş zaman pc_surf iş gibi enerji yakmaz; iş niyeti yakar."""
+        self._agent("surf", passions=[], energy=70, fun=50)
+        self._agent("job", passions=[], energy=70, fun=50)
+        surf = {"blocks": [_block("surf", ["pc_surf"], 900, 30)]}
+        job = {"blocks": [_block("is", ["pc_surf"], 900, 30)]}
+        self.w.integrate_needs("surf", DAY, 900, 930, surf, traits={}, catalog=CATALOG)
+        self.w.integrate_needs("job", DAY, 900, 930, job, traits={}, catalog=CATALOG)
+        self.assertGreater(self.w.get_agent("surf")["needs"]["fun"], 50)
+        self.assertLess(self.w.get_agent("job")["needs"]["energy"], 70)
+        self.assertGreater(
+            self.w.get_agent("surf")["needs"]["energy"],
+            self.w.get_agent("job")["needs"]["energy"],
+        )
+
     def test_skip_agenda_needs_no_midnight_dump(self) -> None:
         """Canlı hub: step_day dünkü öğün bonusunu ihtiyaçlara basmasın (uyurken ▲)."""
         aid = "mid"

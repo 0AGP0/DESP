@@ -178,6 +178,27 @@ class SleepWorldTests(unittest.TestCase):
         self._run(aid, make_agenda(wake=390, bed=1410), days=1, start_day=3, need=450)
         self.assertFalse(self.w.get_agent(aid)["collapse_day"])
 
+    def test_no_invented_night_without_sleep_window(self) -> None:
+        agenda = {
+            "day": "2026-12-27",
+            "agent_id": "a1",
+            "blocks": [
+                {"start_min": 600, "dur_min": 30, "intent": "meal", "ai": "none", "atoms": ["ye_masa"]},
+            ],
+        }
+        end = ws.WorldState._segment_end(agenda, 400, 500)
+        self.assertEqual(end, 500)
+        end_night = ws.WorldState._segment_end(agenda, 1300, 1400)
+        self.assertEqual(end_night, 1400)
+
+        self.w.get_agent("a1", "A", "night_owl")
+        self.assertIsNone(self.w._asleep_since_abs("2026-12-27", 1410, agenda))
+        self.assertFalse(self.w.agent_asleep_at("a1", 1410, None))
+
+        self.w.get_agent("a1")["_continuity_win"] = {"bedtime": 1130, "wake": 600, "morning_only": True}
+        self.assertTrue(self.w.agent_asleep_at("a1", 200, None))
+        self.assertFalse(self.w.agent_asleep_at("a1", 700, None))
+
     def test_no_sleep_block_skips_accounting(self) -> None:
         aid = "nosleep"
         a = make_agenda(450, 1410)
@@ -367,6 +388,24 @@ class SleepValidatorTests(unittest.TestCase):
         errs = va.validate(self._blocks(1000, 60, meals=(800, 850)), CATALOG)
         self.assertFalse(any(str(e).startswith("rule:bedtime_window:") for e in errs), errs)
         self.assertFalse(any(str(e).startswith("rule:bedtime_pref:") for e in errs), errs)
+
+    def test_ai_bedtime_1640_and_0700_are_accepted(self) -> None:
+        cases = (
+            (480, 1000),
+            (300, 420),
+        )
+        rhythm = {"wake_pref_min": 450, "sleep_pref_min": 1380}
+        for wake, bed in cases:
+            agenda = {
+                "day": "2026-12-27",
+                "agent_id": "x",
+                "blocks": [
+                    {"start_min": wake, "dur_min": 30, "intent": "uyanma", "ai": "none", "atoms": ["kahve"]},
+                    {"start_min": bed, "dur_min": 1440 - bed, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+                ],
+            }
+            self.assertEqual(va.validate(agenda, CATALOG), [], bed)
+            self.assertEqual(va.validate(agenda, CATALOG, rhythm=rhythm), [], bed)
 
     def test_past_midnight_rejected(self) -> None:
         errs = va.validate(self._blocks(1420, 60), CATALOG)

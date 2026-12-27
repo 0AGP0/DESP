@@ -297,7 +297,8 @@ class SocialState:
             return
         p = self.get_pair(a, b)
         loops: list = p.setdefault("open_loops", [])
-        if any(word_overlap(topic, self._loop_topic(x)) >= 0.65 for x in loops):
+        open_loops = [x for x in loops if not (isinstance(x, dict) and x.get("status") == "expired")]
+        if any(word_overlap(topic, self._loop_topic(x)) >= 0.65 for x in open_loops):
             return
         day0 = since_day or p.get("last_contact_day") or ""
         lid = f"ol-{abs(hash(topic + day0 + a + b)) % 10_000_000:07d}"
@@ -308,8 +309,11 @@ class SocialState:
             "since_day": day0,
             "status": "open",
         })
-        if len(loops) > MAX_OPEN_LOOPS:
-            del loops[:-MAX_OPEN_LOOPS]
+        open_loops = [x for x in loops if not (isinstance(x, dict) and x.get("status") == "expired")]
+        if len(open_loops) > MAX_OPEN_LOOPS:
+            drop = open_loops[:-MAX_OPEN_LOOPS]
+            drop_ids = {id(x) for x in drop}
+            p["open_loops"] = [x for x in loops if id(x) not in drop_ids]
 
     def close_open_loop(self, a: str, b: str, topic: str) -> bool:
         topic = topic.strip()
@@ -413,7 +417,11 @@ class SocialState:
         return list(self.get_agent(agent_id).get("agenda_history") or [])
 
     def open_loop_topics(self, a: str, b: str) -> list[str]:
-        return [self._loop_topic(x) for x in self.get_pair(a, b).get("open_loops", [])]
+        return [
+            self._loop_topic(x)
+            for x in self.get_pair(a, b).get("open_loops", [])
+            if not (isinstance(x, dict) and x.get("status") == "expired")
+        ]
 
     def set_bond_note(self, owner_id: str, peer_id: str, note: str,
                       day: str | None = None, stage: str | None = None) -> None:
@@ -678,24 +686,40 @@ class SocialState:
             p["daily_host_reply_gain"] = {d: v for d, v in gains.items() if d >= cutoff}
             tgains = p.get("daily_tone_gain", {})
             p["daily_tone_gain"] = {d: v for d, v in tgains.items() if d >= cutoff}
+            hurts = p.get("daily_hurt_count", {})
+            p["daily_hurt_count"] = {d: v for d, v in hurts.items() if d >= cutoff}
         return removed
 
     # ---- Tekrar kontrolü ----
 
-    def check_repetition(self, text: str, is_opening: bool = False) -> str | None:
-        pool = self.data["recent_openings"] if is_opening else self.data["recent_messages"]
-        return is_repetitive(text, pool)
+    def _repeat_pool(self, agent_id: str | None, is_opening: bool) -> list:
+        key = "recent_openings" if is_opening else "recent_messages"
+        if agent_id:
+            ag = self.get_agent(agent_id)
+            pool = ag.setdefault(key, [])
+            if not isinstance(pool, list):
+                pool = []
+                ag[key] = pool
+            return pool
+        return self.data[key]
 
-    def remember_message(self, text: str, is_opening: bool = False) -> None:
+    def check_repetition(
+        self, text: str, is_opening: bool = False, agent_id: str | None = None,
+    ) -> str | None:
+        return is_repetitive(text, self._repeat_pool(agent_id, is_opening))
+
+    def remember_message(
+        self, text: str, is_opening: bool = False, agent_id: str | None = None,
+    ) -> None:
         t = text.strip()
         if not t:
             return
-        msgs = self.data["recent_messages"]
+        msgs = self._repeat_pool(agent_id, False)
         msgs.append(t)
         if len(msgs) > RECENT_WINDOW:
             del msgs[:-RECENT_WINDOW]
         if is_opening:
-            opens = self.data["recent_openings"]
+            opens = self._repeat_pool(agent_id, True)
             opens.append(t)
             if len(opens) > RECENT_WINDOW:
                 del opens[:-RECENT_WINDOW]

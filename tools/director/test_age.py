@@ -171,6 +171,21 @@ class AgeWorldTests(unittest.TestCase):
         born = self.w.get_agent(new["agent_id"])
         self.assertTrue(agem.REBIRTH_AGE_RANGE[0] <= born["age"] <= agem.REBIRTH_AGE_RANGE[1])
 
+    def test_second_rebirth_does_not_stack_r_suffix(self) -> None:
+        """İkinci doğum kimliği -r2-r2 diye uzamaz."""
+        old = "desp-cast-09"
+        ag = self.w.get_agent(old, "Eski", "desk_bee")
+        self.w._trigger_death(ag, "2026-12-01", cause="old_age", note="test")
+        first = self.w.rebirth_if_ready(old, "2026-12-04", {old})
+        self.assertIsNotNone(first)
+        self.assertEqual(first["agent_id"], "desp-cast-09-r2")
+        born = self.w.get_agent(first["agent_id"])
+        self.w._trigger_death(born, "2026-12-10", cause="old_age", note="test")
+        second = self.w.rebirth_if_ready(first["agent_id"], "2026-12-13", {old, first["agent_id"]})
+        self.assertIsNotNone(second)
+        self.assertEqual(second["agent_id"], "desp-cast-09-r3")
+        self.assertNotIn("-r2-r", second["agent_id"])
+
     def test_snapshot_and_guidance_include_age(self) -> None:
         ag = self.w.get_agent("desp-cast-02", "Kaan", "desk_bee")
         snap = self.w.snapshot_for_director("desp-cast-02", traits=ag and {}, day="2026-12-01")

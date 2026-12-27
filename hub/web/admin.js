@@ -56,7 +56,7 @@
     kestir: "Kestiriyor",
     uyanma: "Uyanıyor",
     dinlen: "Dinleniyor",
-    idle: "Dinleniyor",
+    idle: "Boşta",
     mola: "Mola veriyor",
     ev_huzur: "Evde dinleniyor",
     ye: "Yemek yiyor",
@@ -104,7 +104,7 @@
     if (!nd) return "—";
     if (typeof nd === "string") return nd;
     const key = String(nd.intent || "").toLowerCase();
-    return INTENT_TR[key] || (nd.intent ? String(nd.intent) : "Dinleniyor");
+    return INTENT_TR[key] || (nd.intent ? String(nd.intent) : "Boşta");
   }
 
   const state = {

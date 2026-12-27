@@ -850,7 +850,7 @@ void applySync(JsonDocument &doc) {
       if (blocks.isNull() || blocks.size() == 0) {
         agendaClearFromHub();
       } else if (!agendaApplyHubJson(agenda)) {
-        // Geçersiz bloklar → temizleme yok (kısmi); fingerprint eşleşmezse eski kalır
+        agendaClearFromHub();
       }
     }
   } else {

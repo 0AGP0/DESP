@@ -433,11 +433,41 @@ class SocialStateTests(unittest.TestCase):
         self.assertTrue(self.state.close_open_loop("a", "b", "kahve makinesi"))
         self.assertEqual(len(self.state.get_pair("a", "b")["open_loops"]), 2)
 
+    def test_expired_open_loops_do_not_fill_quota_or_prompt(self):
+        topics = [
+            "kira ödemesi beş gün sonra",
+            "bilim kurgu dizisi final bölümü",
+            "yeni kahve makinesi siparişi",
+        ]
+        for t in topics:
+            self.state.add_open_loop("a", "b", t, since_day="2026-11-01")
+        self.state.expire_open_loops("a", "b", "2026-11-20")
+        self.assertEqual(self.state.open_loop_topics("a", "b"), [])
+        self.state.add_open_loop("a", "b", "hafta sonu konser bileti", since_day="2026-11-20")
+        self.state.add_open_loop("a", "b", "iş görüşmesi sonucu", since_day="2026-11-20")
+        self.state.add_open_loop("a", "b", "kargo teslim saati", since_day="2026-11-20")
+        self.assertEqual(
+            self.state.open_loop_topics("a", "b"),
+            ["hafta sonu konser bileti", "iş görüşmesi sonucu", "kargo teslim saati"],
+        )
+
+    def test_daily_hurt_count_pruned_with_old_records(self):
+        p = self.state.get_pair("a", "b")
+        p["daily_hurt_count"] = {"2026-10-01": 2, "2026-11-25": 1}
+        self.state.prune_old_records("2026-11-29")
+        self.assertEqual(p["daily_hurt_count"], {"2026-11-25": 1})
+
     def test_repetition_detection(self):
         self.state.remember_message("Ben de yeni kendime geldim gece uzun olacak", is_opening=False)
         hit = self.state.check_repetition("ben de yeni kendime geldim gece uzun olacak!", is_opening=False)
         self.assertIsNotNone(hit)
         self.assertIsNone(self.state.check_repetition("kira için bütçeyi tekrar hesapladım", is_opening=False))
+
+    def test_repetition_pool_is_per_agent(self):
+        phrase = "Ben de yeni kendime geldim gece uzun olacak"
+        self.state.remember_message(phrase, agent_id="a")
+        self.assertIsNotNone(self.state.check_repetition(phrase, agent_id="a"))
+        self.assertIsNone(self.state.check_repetition(phrase, agent_id="b"))
 
     def test_prune_30_days(self):
         self.state.add_episode("a", "2026-10-01", 600, "dm", "eski olay")
@@ -714,7 +744,8 @@ class MessagingTests(unittest.TestCase):
         # Episode: gönderenin adı yazılır, ham agent_id basılmaz
         dm_eps = [e for e in self.social.get_agent(a_id)["episodes"] if e["kind"] == "dm"]
         self.assertTrue(dm_eps)
-        self.assertTrue(dm_eps[0]["text"].startswith(f"{self.a['name']}: "), dm_eps[0]["text"])
+        self.assertTrue(dm_eps[0]["text"].startswith(self.a["name"]), dm_eps[0]["text"])
+        self.assertIn(self.b["name"], dm_eps[0]["text"])
         self.assertFalse(dm_eps[0]["text"].startswith(f"{self.b['name']}: "), dm_eps[0]["text"])
         self.assertNotIn(b_id, dm_eps[0]["text"])
         # Kanal kodu metne basılmaz (UI'da İngilizce "phone/pc" görünmesin); alan olarak taşınır.
@@ -863,6 +894,27 @@ class MemorySummarizerTests(unittest.TestCase):
         )
         self.assertEqual(res["status"], "pending")
         self.assertEqual(self.social.get_digest(self.a["agent_id"]), "Eski geçerli özet.")
+
+    def test_summarize_prompt_omits_expired_open_loops(self):
+        a_id, b_id = self.a["agent_id"], self.b["agent_id"]
+        self.social.add_open_loop(a_id, b_id, "eski kira konusu", since_day="2026-11-01")
+        self.social.expire_open_loops(a_id, b_id, "2026-11-29")
+        self.social.add_open_loop(a_id, b_id, "yeni konser bileti", since_day="2026-11-29")
+        reply = json.dumps({
+            "digest": "Bugün kısa konuştu.",
+            "bond_notes": {},
+            "pair_summaries": {b_id: "Kısa konuşma."},
+        }, ensure_ascii=False)
+        client = FakeClient([reply])
+        msgs = [{"day": "2026-11-29", "minute": 700, "author": a_id, "to": b_id, "text": "selam nasılsın"}]
+        res = self.ms_sum.summarize_agent_day(
+            "2026-11-29", self.a, msgs, [], self.social, client, self.budget,
+        )
+        self.assertEqual(res["status"], "done")
+        self.assertTrue(client.users)
+        blob = client.users[0]
+        self.assertIn("yeni konser bileti", blob)
+        self.assertNotIn("eski kira konusu", blob)
 
 
 class WorldSimTests(unittest.TestCase):

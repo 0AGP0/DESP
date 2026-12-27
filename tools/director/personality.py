@@ -504,6 +504,12 @@ def dm_tone_hint(raw_traits: dict | None) -> str:
         bits.append("öfkesi geç yanar; sıcak ton daha doğal")
     if morality >= 0.65:
         bits.append("dürüst/açık sözlü olmayı önemser")
+    friend = float(f.get("friendliness", 0.5))
+    greg = float(f.get("gregariousness", 0.5))
+    if friend >= 0.65 or greg >= 0.65:
+        bits.append("sıcak ve sokulgan; mesafeli tondan uzak durur")
+    elif friend <= 0.35 or greg <= 0.35:
+        bits.append("mesafeli; samimi tona hemen geçmez")
     return "; ".join(bits[:2])
 
 

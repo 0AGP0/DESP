@@ -1535,6 +1535,8 @@ class WorldState:
         scale = 1.0 if role == "sender" else float(npol.DM_SOCIAL_RECIPIENT_SCALE)
         social_add = float(row.get("social") or 0) * scale
         fun_add = float(row.get("fun") or 0) * scale
+        if role != "sender" and tone_l == "hurt":
+            social_add = 0.0
         # Social tavan: kalan kotaya göre kıs
         if social_add > remain:
             if social_add > 0:
@@ -1825,6 +1827,11 @@ class WorldState:
             ag["money"], ag["debt"], ag["rent_amount"],
             float(traits.get("spending_drive", 0.5)), wealth,
         )
+        goal = glm.normalize_goal(ag.get("life_goal"))
+        if goal.get("status") == glm.STATUS_ACTIVE and str(goal.get("kind") or "") == "grand_purchase":
+            price = int((goal.get("target") or {}).get("price") or 0)
+            if price > 0:
+                skim = min(skim, max(0, int(ag["money"]) - price))
         if skim > 0:
             ag["money"] -= skim
             ag["luxury_spent_total"] = int(ag.get("luxury_spent_total") or 0) + skim
@@ -2117,8 +2124,6 @@ class WorldState:
         pet["compat"] = float(pet.get("compat") or petm.compatibility(species, traits))
         spec = PET_CATALOG.get(species, {"daily_food": 50, "mood_bonus": 5})
         food_cost = self._inflated(int(spec["daily_food"]), day)
-        pet["joy_days"] = float(pet.get("joy_days") or 0.0) + 1.0
-
         # L7 veteriner
         if petm.should_charge_vet(adopted, day, pet.get("last_vet_day"), stage):
             vcost = petm.vet_cost(species, stage, lambda raw: self._inflated(raw, day))
@@ -2156,7 +2161,7 @@ class WorldState:
             pet["hunger"] = int(_clamp(pet["hunger"] + 25, 0, 100))
             pet["affection"] = int(_clamp(pet["affection"] + 8, 0, 100))
             pet["neglect_days"] = 0
-            pet["joy_days"] = float(pet.get("joy_days", 0.0)) + 1.0
+            pet["joy_days"] = 0.0
             ag["needs"]["fun"] = int(_clamp(ag["needs"]["fun"] + 5, 0, 100))
             food_word = petm.food_word(species)
             self._log_econ(ag, day, "pet_food", -food_cost, petm.food_note(pet.get("name"), species))
@@ -2176,6 +2181,7 @@ class WorldState:
         pet["hunger"] = max(0, pet["hunger"] - 30)
         pet["affection"] = max(0, pet["affection"] - 15)
         pet["neglect_days"] = int(pet.get("neglect_days", 0)) + 1
+        pet["joy_days"] = float(pet.get("joy_days") or 0.0) + 1.0
         self.add_thought(ag, "pet_neglect", f"{pet['name']} bakımsız kaldı", -8, days=2)
         self._push_rich(
             ag, "pet",
@@ -2585,11 +2591,14 @@ class WorldState:
 
         career = crm.normalize_career(ag.get("career"))
         peer = str((goal.get("target") or {}).get("peer_id") or "")
+        spendable = int(ag.get("money") or 0)
+        if str(goal.get("kind") or "") == "grand_purchase" and isinstance(ag.get("_rent_pay_pending"), dict):
+            spendable = max(0, spendable - int(ag.get("rent_amount") or 0))
         ctx = {
             "agent_id": ag["agent_id"],
             "career_tier": int(career.get("tier") or 1),
             "career_xp": float(career.get("xp") or 0.0),
-            "money": int(ag.get("money") or 0),
+            "money": spendable,
             "debt": int(ag.get("debt") or 0),
             "health": int(ag.get("health") or 0),
             "bond_to_peer": int(bonds.get(peer, 0)) if peer else 0,
@@ -2636,12 +2645,26 @@ class WorldState:
                 price = int((goal.get("target") or {}).get("price") or 0)
                 uid = str((goal.get("target") or {}).get("unique_id") or "")
                 item = str((goal.get("target") or {}).get("item") or goal.get("title") or "")
-                if price > 0 and ag["money"] >= price:
+                spendable = int(ag["money"])
+                if isinstance(ag.get("_rent_pay_pending"), dict):
+                    spendable = max(0, spendable - int(ag.get("rent_amount") or 0))
+                if price > 0 and spendable >= price:
                     ag["_life_goal_buy_pending"] = {
                         "day": day, "price": price, "item": item, "uid": uid,
                     }
-                elif uid:
-                    self.data.setdefault("unique_items", {})[uid] = ag["agent_id"]
+                else:
+                    goal["status"] = glm.STATUS_ACTIVE
+                    goal.pop("completed_day", None)
+                    ag["life_goal"] = goal
+                    ag["life_goal_regen_pending"] = False
+                    if ag.get("completed_goals"):
+                        ag["completed_goals"] = [
+                            x for x in ag["completed_goals"]
+                            if not (x.get("day") == day and x.get("kind") == "grand_purchase")
+                        ]
+                    out["completed"] = False
+                    out["status"] = glm.STATUS_ACTIVE
+                    return out
             self.add_thought(
                 ag, "goal_complete", f"amacına ulaştı: {goal.get('title', '')}",
                 glm.COMPLETE_THOUGHT_DELTA, days=glm.COMPLETE_THOUGHT_DAYS,
@@ -2806,8 +2829,6 @@ class WorldState:
             cuts.append(int(win.get("wake") or 0))
         elif win:
             cuts.extend([int(win.get("bedtime") or 0), int(win.get("wake") or 0)])
-        elif agenda:
-            cuts = [450, 1380]
         for c in cuts:
             if t < c < best:
                 best = c
@@ -2998,11 +3019,16 @@ class WorldState:
             or intent in ("uyanma", "temizlik", "banyo", "bakim")
         ):
             rates.update({"hygiene": +0.75, "bladder": +0.3, "energy": +0.04})
-        elif intent in ("dinlenme", "rest", "eglence", "fun", "hobi", "hobby") or any(
-            a in atoms for a in ("muzik", "yatakta_muzik", "dizi", "kitap", "yatakta_oku", "dinlen")
+        elif (
+            intent in ("dinlenme", "rest", "eglence", "fun", "hobi", "hobby", "leisure", "surf")
+            or any(a in atoms for a in ("muzik", "yatakta_muzik", "dizi", "kitap", "yatakta_oku", "dinlen"))
+            or (
+                catalog
+                and any(str((catalog.get(a) or {}).get("tod") or "") == "Fun" for a in atoms)
+            )
         ):
             rates.update({"fun": +0.35, "energy": +0.06})
-        elif intent in ("is", "work", "calisma", "ders") or any(a in atoms for a in ("pc_surf", "ders", "mail")):
+        elif agm.is_work_intent(intent) or intent == "ders":
             rates.update({"energy": -0.09, "hunger": -0.08, "fun": -0.05, "bladder": -0.065})
 
         passions = [p for p in (ag.get("passions") or []) if p in pers.PASSION_ATOMS]
@@ -3109,13 +3135,15 @@ class WorldState:
         asleep = intent == "sleep" or "uyu" in atoms
         win = slm.sleep_window(agenda) if agenda else None
         if not asleep and not intent:
-            asleep = slm.in_night_window(minute, win) if win else (minute < 450 or minute >= 1380)
+            asleep = slm.in_night_window(minute, win) if win else False
         if not asleep:
             return None
         if intent == "sleep" or "uyu" in atoms:
             bedtime = int(block_start if block_start is not None else (win or {}).get("bedtime") or minute)
         else:
-            bedtime = int((win or {}).get("bedtime") or (1380 if minute < 450 else minute))
+            if not win or win.get("bedtime") is None:
+                return None
+            bedtime = int(win["bedtime"])
         if minute >= bedtime:
             return _abs_min(day, bedtime)
         try:
@@ -3298,7 +3326,7 @@ class WorldState:
 
         if isinstance(agenda, dict):
             import agenda_model as agm
-            starts = []
+            ends = []
             for b in agenda.get("blocks") or []:
                 intent_l = str(b.get("intent", "")).lower()
                 is_work = agm.is_work_intent(intent_l) or any(
@@ -3306,11 +3334,12 @@ class WorldState:
                 )
                 if is_work:
                     try:
-                        starts.append(int(b.get("start_min") or 0))
+                        ends.append(int(b.get("start_min") or 0) + int(b.get("dur_min") or 0))
                     except (TypeError, ValueError):
                         pass
-            if starts:
-                work_due = max(starts)
+            if ends:
+                # Blok bitiş dakikası sonraki bloğun/uykunun başlangıcıdır; son iş dakikasında öde.
+                work_due = max(0, max(ends) - 1)
         raw = {
             "wake": wake,
             "rent": wake,
@@ -3464,7 +3493,9 @@ class WorldState:
         self._step_investment(ag, day, t, rng, events)
         ag.pop("_wait_thaw_day", None)
 
-    def _lived_wait_rent_only(self, ag: dict, day: str, minute: int) -> dict:
+    def _lived_wait_rent_only(
+        self, ag: dict, day: str, minute: int, traits: dict | None = None,
+    ) -> dict:
         """Plan yokken kira, evcil, ilaç ve kapı teslimi sürer; yeni sipariş/yatırım yok."""
         out: dict = {"applied": [], "shop": None, "events": []}
         lived = ag.get("_lived") if isinstance(ag.get("_lived"), dict) else None
@@ -3519,8 +3550,12 @@ class WorldState:
                 out["applied"].append("medicine")
             if "pet" not in done:
                 rng = _rng_for(f"{day}|{ag['agent_id']}|pet")
-                traits = pers.normalize_traits(ag.get("traits") if isinstance(ag.get("traits"), dict) else None)
-                pet_event = self._step_pet(ag, day, pers.life_axes(traits), rng, out["events"])
+                pet_traits = pers.normalize_traits(
+                    traits if isinstance(traits, dict) else (
+                        ag.get("traits") if isinstance(ag.get("traits"), dict) else None
+                    )
+                )
+                pet_event = self._step_pet(ag, day, pet_traits, rng, out["events"])
                 self._mark_lived(ag, day, "pet")
                 if pet_event:
                     out["applied"].append("pet")
@@ -3548,7 +3583,7 @@ class WorldState:
             return out
         minute = int(minute)
         if agenda is None:
-            return self._lived_wait_rent_only(ag, day, minute)
+            return self._lived_wait_rent_only(ag, day, minute, traits=traits)
         self.advance_orders_to_door(agent_id, day, minute)
         # K12: cihaz yokken de kapıdan alma yaşanan uyanık andır (stok/açlık kesici için)
         asleep_now = self.agent_asleep_at(agent_id, minute, agenda)
@@ -4038,10 +4073,19 @@ class WorldState:
         if gap < REBIRTH_DELAY_DAYS:
             return None
         rng = _rng_for(f"{old_agent_id}|{day}|rebirth")
+        stem = old_agent_id
+        while True:
+            cut = stem.rfind("-r")
+            if cut <= 0:
+                break
+            tail = stem[cut + 2:]
+            if not tail.isdigit():
+                break
+            stem = stem[:cut]
         idx = 2
-        while f"{old_agent_id}-r{idx}" in existing_ids or f"{old_agent_id}-r{idx}" in self.data["agents"]:
+        while f"{stem}-r{idx}" in existing_ids or f"{stem}-r{idx}" in self.data["agents"]:
             idx += 1
-        new_id = f"{old_agent_id}-r{idx}"
+        new_id = f"{stem}-r{idx}"
         taken = {
             str(a.get("name") or "") for a in self.data["agents"].values()
             if a.get("alive") and a.get("name")

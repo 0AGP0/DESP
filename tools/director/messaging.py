@@ -38,7 +38,9 @@ import pet_model as petm  # noqa: E402
 import run_director as rd  # noqa: E402
 import sleep_model as slm  # noqa: E402
 import social_state as ss  # noqa: E402
+import validate_agenda as va  # noqa: E402
 import validate_session as vs  # noqa: E402
+import world_sim as wsim  # noqa: E402
 
 ROOT = HERE.parents[1]
 THREAD_DIR = ROOT / "state" / "threads"
@@ -124,6 +126,19 @@ def _save_message(msg: dict, root: Path) -> None:
     data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"pair": sorted([msg["author"], msg["to"]]), "messages": []}
     data["messages"].append(msg)
     _write_json_atomic(p, data)
+
+
+def _tr_dative(name: str) -> str:
+    """Türkçe yönelme: Ege'ye, Mira'ya."""
+    n = (name or "").strip() or "Birisi"
+    vowels = [c for c in n.casefold() if c in "aıoueiöü"]
+    back = (vowels[-1] in "aıou") if vowels else True
+    vowel_end = n[-1].casefold() in "aıoueiöü"
+    if vowel_end:
+        suf = "ya" if back else "ye"
+    else:
+        suf = "a" if back else "e"
+    return f"{n}'{suf}"
 
 
 def _mark_read(agent_id: str, root: Path, only_from: set[str] | None = None) -> None:
@@ -599,7 +614,9 @@ def validate_actions(
             errs.append(f"actions[{i}]:invented_pet")
             continue
         if social is not None:
-            rep = social.check_repetition(text, is_opening=(typ == "new"))
+            rep = social.check_repetition(
+                text, is_opening=(typ == "new"), agent_id=me_id,
+            )
             if rep is not None:
                 errs.append(f"actions[{i}]:repetitive")
                 continue
@@ -688,6 +705,7 @@ class SessionEngine:
         state_path: Path | None = None,
         media_cache_path: Path | None = None,
         feed=None,
+        catalog: dict | None = None,
     ):
         self.day = day
         self.state_path = Path(state_path) if state_path is not None else None
@@ -702,6 +720,7 @@ class SessionEngine:
         self.out_dir = out_dir
         self.rng = rng if rng is not None else seed_rng(day, "sessions")
         self.world = world
+        self.catalog = catalog if catalog is not None else va.load_catalog_rows(va.DEFAULT_CATALOG)
         self.media_cache_path = Path(media_cache_path) if media_cache_path else (ROOT / "state" / "media_query_cache.json")
         self.feed = feed
 
@@ -1139,15 +1158,17 @@ class SessionEngine:
                         self.world.add_thought(wag, tid, label, delta, days=2)
                 except Exception:
                     pass
-            # Sosyal → yaşam: hurt/cold mood + thought; yeni çatışma ekstra baskı
+            # Sosyal → yaşam: hurt/cold alıcının ruh halini düşürür; gönderen de iz bırakır
             if self.world is not None and tone in ("hurt", "cold"):
                 try:
-                    wag = self.world.get_agent(agent_id)
-                    peer = self._peer_display_name(to_id)
                     mood_delta = -4 if tone == "hurt" else -2
-                    wag["mood"] = max(0, min(100, int(wag.get("mood", 70)) + mood_delta))
+                    sender = self.world.get_agent(agent_id)
+                    recipient = self.world.get_agent(to_id)
+                    peer = self._peer_display_name(to_id)
+                    speaker = self._peer_display_name(agent_id)
+                    sender["mood"] = max(0, min(100, int(sender.get("mood", 70)) + mood_delta))
                     self.world.add_thought(
-                        wag,
+                        sender,
                         f"dm_{tone}_{to_id}",
                         (
                             f"{peer} ile kırıcı konuşma"
@@ -1157,18 +1178,34 @@ class SessionEngine:
                         mood_delta,
                         days=2,
                     )
+                    recipient["mood"] = max(0, min(100, int(recipient.get("mood", 70)) + mood_delta))
+                    self.world.add_thought(
+                        recipient,
+                        f"dm_{tone}_from_{agent_id}",
+                        (
+                            f"{speaker} kırıcı yazdı"
+                            if tone == "hurt"
+                            else f"{speaker} soğuk yazdı"
+                        ),
+                        mood_delta,
+                        days=2,
+                    )
                     pair_after = self.social.get_pair(agent_id, to_id)
                     conf = pair_after.get("conflict") or {}
                     now_open = bool(conf and not conf.get("resolved_day"))
                     if now_open and not had_open_conflict:
-                        wag["mood"] = max(0, min(100, int(wag.get("mood", 70)) - 3))
-                        self.world.add_thought(
-                            wag,
-                            f"conflict_{to_id}",
-                            f"{peer} ile açık çatışma",
-                            -6,
-                            days=3,
-                        )
+                        for wag, other_id, other_name in (
+                            (sender, to_id, peer),
+                            (recipient, agent_id, speaker),
+                        ):
+                            wag["mood"] = max(0, min(100, int(wag.get("mood", 70)) - 3))
+                            self.world.add_thought(
+                                wag,
+                                f"conflict_{other_id}",
+                                f"{other_name} ile açık çatışma",
+                                -6,
+                                days=3,
+                            )
                 except Exception:
                     pass
             # Lived DM → needs.social (gönderen + alıcı); kullanıcı çubukta görsün
@@ -1186,18 +1223,16 @@ class SessionEngine:
                 self.social.add_open_loop(agent_id, to_id, a["open_loop_add"])
             if a["open_loop_close"]:
                 self.social.close_open_loop(agent_id, to_id, a["open_loop_close"])
-            self.social.remember_message(a["text"], is_opening=(a["type"] == "new"))
-            room = None
-            if self.world is not None:
-                try:
-                    room = self.world.get_agent(agent_id).get("current_room")
-                except Exception:
-                    room = None
+            self.social.remember_message(
+                a["text"], is_opening=(a["type"] == "new"), agent_id=agent_id,
+            )
+            room = self._room_at_session(agent_id, minute)
             ch = result.get("channel") or "phone"
             sender_name = self._peer_display_name(agent_id)
+            peer_name = self._peer_display_name(to_id)
             self.social.add_episode(
                 agent_id, self.day, minute, "dm",
-                f"{sender_name}: {a['text']}",
+                f"{sender_name}, {_tr_dative(peer_name)}: {a['text']}",
                 room=room,
                 channel=ch,
             )
@@ -1232,6 +1267,19 @@ class SessionEngine:
                 json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
             )
         return rec
+
+    def _room_at_session(self, agent_id: str, minute: int) -> str | None:
+        """DM günlüğü oturum dakikasındaki ajanda odasına yazılır; catch-up anındaki oda değil."""
+        agenda = self.agendas.get(agent_id)
+        room = wsim.room_for_minute(agenda, int(minute), self.catalog)
+        if room:
+            return room
+        if self.world is not None:
+            try:
+                return self.world.get_agent(agent_id).get("current_room")
+            except Exception:
+                return None
+        return None
 
     def step_to(self, up_to_minute: int) -> list[dict]:
         """Canlı mod (K11): up_to_minute dahil tüm oturumları işler."""

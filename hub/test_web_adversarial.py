@@ -562,6 +562,7 @@ const eps = [
   { day: "2026-12-07", minute: 30, kind: "mourning", text: "Mira", ref: "mourning:close" },
   { day: "2026-12-07", minute: 40, kind: "goal", text: "Plak", ref: "savings_goal_set:2800" },
   { day: "2026-12-07", minute: 50, kind: "world", text: "", ref: "life_stage:orta_yaş" },
+  { day: "2026-12-07", minute: 55, kind: "world", text: "", ref: "rent_overdue" },
   { day: "2026-12-07", minute: 60, kind: "dm", text: "Kaan: selam" },
 ];
 const m = A.mapHome({
@@ -581,11 +582,12 @@ const m = A.mapHome({
 }, ctx);
 const T = m.lifeLog.map((e) => e.text);
 /* Yeni → eski: en yeni (dakika 60) üstte, gün başı kararı (eklenme sırası ne olursa olsun) altta */
-const want = ["Kaan: selam", "Yaşam evresi değişti: Orta yaş",
+const want = ["Kaan: selam", "Kira gecikti", "Yaşam evresi değişti: Orta yaş",
   "Birikim hedefi koydu (2.800 ₺): Plak", "Yakın arkadaşını kaybetti: Mira",
   "Mesleğinde devam etmeye karar verdi", "Yeni işe başladı: Gece Nöbetçisi"];
 if (JSON.stringify(T) !== JSON.stringify(want)) throw new Error("lifeLog " + JSON.stringify(T));
-if (m.journal[5].title !== want[5] || m.journal[5].kind !== "is") throw new Error("journal " + JSON.stringify(m.journal[5]));
+if (m.journal[5].title !== want[5]) throw new Error("journal " + JSON.stringify(m.journal[5]));
+if (m.journal[6].title !== want[6] || m.journal[6].kind !== "is") throw new Error("journal hired " + JSON.stringify(m.journal[6]));
 if (m.journal[0].kind !== "sosyal") throw new Error("journal kind dm");
 const mem = m.memories;
 if (mem.length !== 3) throw new Error("anı sayısı " + mem.length + " " + JSON.stringify(mem));
@@ -800,9 +802,10 @@ if (m.doing !== "Uyuyor") throw new Error("sleep " + m.doing);
 if (String(m.doing).includes("planı bekleniyor")) throw new Error("wait copy " + m.doing);
 const awake = A.mapHome(Object.assign({}, home, {
   agent: Object.assign({}, ag, { current_room: "Salon" }),
-  now_doing: { intent: "dinlen", ai: "none", atoms: [], room: "Salon" },
+  now_doing: { intent: "idle", ai: "none", atoms: [], room: "Salon" },
 }), ctx);
-if (awake.doing !== "Dinleniyor" && awake.doing !== "Dinlen" && awake.doing !== "dinleniyor") throw new Error("home " + awake.doing);
+if (awake.doing !== "Boşta") throw new Error("home " + awake.doing);
+if (String(awake.doing).toLowerCase().includes("dinlen")) throw new Error("planless rest copy " + awake.doing);
 if (String(awake.doing).toLowerCase().includes("bekleniyor")) throw new Error("wait home " + awake.doing);
 const canli = fs.readFileSync("lab/canli.js", "utf8");
 if (canli.includes("Bugünün planı bekleniyor")) throw new Error("canli wait copy remains");

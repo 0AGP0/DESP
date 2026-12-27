@@ -250,6 +250,17 @@ class IpipLifeWiredTests(unittest.TestCase):
         hint = pers.dm_tone_hint(raw)
         self.assertIn("uzlaşma", hint)
 
+    def test_dm_tone_hint_uses_friendliness_when_a_n_m_are_neutral(self):
+        reserved = {k: 0.5 for k in pers.TRAIT_KEYS}
+        reserved["friendliness"] = 0.15
+        reserved["gregariousness"] = 0.2
+        hint = pers.dm_tone_hint(reserved)
+        self.assertTrue(hint, "nötr A/Ö/Ahlak'ta mesafeli kişilik ipucu boş kalmamalı")
+        warm = {k: 0.5 for k in pers.TRAIT_KEYS}
+        warm["friendliness"] = 0.9
+        warm["gregariousness"] = 0.85
+        self.assertTrue(pers.dm_tone_hint(warm))
+
     def test_cast_fixture_is_facet_bag(self):
         import json
         from pathlib import Path

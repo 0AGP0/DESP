@@ -241,6 +241,34 @@ class GoalWorldTests(unittest.TestCase):
         self.assertTrue(any(x["title"] == g["title"] for x in ag["completed_goals"]))
         self.assertTrue(ag["life_goal_regen_pending"])
 
+    def test_grand_purchase_not_completed_if_rent_eats_price(self) -> None:
+        """Kira vadesi fiyatı yerse grand_purchase bedava tamamlanmaz."""
+        aid = "rentbuy"
+        ag = self.w.get_agent(aid, "Defne", "desk_bee")
+        g = glm.parse_llm_goal(sample_llm("grand_purchase"), daily_surplus=500)
+        assert g is not None
+        price = int(g["target"]["price"])
+        ag["life_goal"] = g
+        ag["money"] = price + 1000
+        ag["rent_amount"] = 5000
+        ag["rent_due_in_days"] = 1
+        ag["invested"] = 0
+        day = "2026-12-01"
+        agenda = fx.build("desk_bee", aid, day, "")
+        self.w.step_day(aid, day, traits=pers.normalize_traits({}), agenda=agenda, catalog=self.catalog)
+        self.w.apply_due_lived_actions(aid, day, 1439, agenda=agenda, catalog=self.catalog)
+        uid = g["target"]["unique_id"]
+        goal = ag["life_goal"]
+        owned = self.w.data.get("unique_items", {}).get(uid) == aid
+        paid = any(x.get("kind") == "life_goal_purchase" for x in ag.get("economy_log") or [])
+        if goal.get("status") == "completed":
+            self.assertTrue(paid)
+            self.assertTrue(owned)
+            self.assertLessEqual(ag["money"], price + 1000 - 5000 - price)
+        else:
+            self.assertFalse(owned)
+            self.assertFalse(paid)
+
     def test_depression_shield_with_active_goal(self) -> None:
         bare = self.w.get_agent("bare", "X", "desk_bee")
         shielded = self.w.get_agent("shield", "Y", "desk_bee")

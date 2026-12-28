@@ -139,13 +139,28 @@ class IpipPromptHygieneTests(unittest.TestCase):
 
     def test_born_blurb_is_punch_line(self):
         import world_sim as ws
-        c = ws.born_character("desp-cast-99", "birth-blurb-seed", "TestAd")
-        self.assertEqual(c["blurb"], pers.punch_line(c["traits"]))
-        self.assertEqual(set(c["traits"]), set(pers.TRAIT_KEYS))
-        self.assertEqual(set(c["values"]), set(pers.VALUE_KEYS))
+        from birth_fixture import VALID_BIRTH
+        c = ws.born_character("desp-cast-99", "birth-blurb-seed", "TestAd", birth=VALID_BIRTH)
+        self.assertEqual(c["portrait"], VALID_BIRTH["portrait"])
+        self.assertTrue(c["blurb"])
+        self.assertEqual(set(c["axes"]), set(pers.LIFE_AXIS_KEYS))
 
 
 class IpipValuesAndSoftTests(unittest.TestCase):
+    def test_new_birth_does_not_dice_fill_closed_values(self):
+        row = {
+            "agent_id": "born-1",
+            "values": {},
+            "values_text": ["ölçülülüğü önemser"],
+            "portrait": "Sakin biri.",
+        }
+        pers.ensure_values(row)
+        self.assertFalse(row.get("values"))
+        other = dict(row)
+        other["agent_id"] = "born-2"
+        pers.ensure_values(other)
+        self.assertEqual(row.get("values") or {}, other.get("values") or {})
+
     def test_values_ensure_and_chips(self):
         row = {"agent_id": "v1", "traits": {}}
         pers.ensure_traits(row)

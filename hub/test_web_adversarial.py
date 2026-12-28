@@ -763,6 +763,14 @@ console.log("ok");
 """)
         self.assertIn("ok", out)
 
+    def test_born_identity_card_hides_empty_poles_and_archetype(self) -> None:
+        canli = (HUB_DIR / "web" / "lab" / "canli.js").read_text(encoding="utf-8")
+        kimlik = canli.split('if (id === "kimlik")', 1)[1].split("if (id ===", 1)[0]
+        self.assertNotIn("S.archetype", kimlik)
+        self.assertNotRegex(kimlik, r"Kişilik kutupları[\s\S]*Bekliyor")
+        app = (HUB_DIR / "web" / "app.html").read_text(encoding="utf-8")
+        self.assertIn("pending_identity", app)
+
     def test_app_html_live_poll_and_hub_down_not_pending(self) -> None:
         app = (HUB_DIR / "web" / "app.html").read_text(encoding="utf-8")
         self.assertIn("30000", app)

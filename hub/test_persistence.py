@@ -20,6 +20,7 @@ import live_scheduler as ls  # noqa: E402
 import messaging as msg  # noqa: E402
 import social_state as ss  # noqa: E402
 import world_sim as ws  # noqa: E402
+from birth_fixture import BirthClient  # noqa: E402
 
 ARCH = next(iter(fx.TEMPLATES))
 FIXTURE = ROOT / "data" / "fixtures" / "cast_v1.json"
@@ -27,6 +28,7 @@ DAY = "2026-11-29"
 
 
 def make_sched(data_root: Path, cast_path: Path = FIXTURE, **kw) -> ls.LiveScheduler:
+    kw.setdefault("client", BirthClient())
     return ls.LiveScheduler(cast_path=cast_path, data_root=data_root, offline=True, budget_limit=400, **kw)
 
 

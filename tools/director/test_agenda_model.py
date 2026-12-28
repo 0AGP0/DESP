@@ -23,7 +23,7 @@ class AgendaModelTests(unittest.TestCase):
         self.assertEqual(agm.infer_activity({"intent": "is", "atoms": ["pc_surf"]}, CATALOG), "work")
         self.assertEqual(agm.infer_activity({"intent": "kahvalti", "atoms": ["ye_masa"]}, CATALOG), "meal")
         self.assertEqual(
-            agm.infer_activity({"intent": "out", "place": "market", "atoms": ["out_market"]}, CATALOG),
+            agm.infer_activity({"intent": "out", "place": "Köşe bakkal", "atoms": ["disari"]}, CATALOG),
             "out",
         )
         self.assertEqual(agm.infer_activity({"intent": "sleep", "atoms": ["uyu"]}, CATALOG), "sleep")
@@ -32,7 +32,7 @@ class AgendaModelTests(unittest.TestCase):
         raw = {
             "blocks": [
                 {"start_min": 600, "dur_min": 60, "intent": "is", "ai": "surf", "atoms": ["pc_surf"]},
-                {"start_min": 720, "dur_min": 30, "intent": "out", "place": "park", "atoms": ["out_park"]},
+                {"start_min": 720, "dur_min": 30, "intent": "out", "place": "Sahil parkı", "atoms": ["disari"]},
             ]
         }
         out = rd.normalize(raw, {"agent_id": "desp-x"}, "2026-12-12", "", catalog=CATALOG)
@@ -44,13 +44,13 @@ class AgendaModelTests(unittest.TestCase):
     def test_resolve_presence(self):
         ag = {
             "blocks": [
-                {"start_min": 700, "dur_min": 60, "intent": "out", "place": "market",
-                 "atoms": ["out_market"], "activity": "out"},
+                {"start_min": 700, "dur_min": 60, "intent": "out", "place": "Köşe bakkal",
+                 "atoms": ["disari"], "activity": "out"},
                 {"start_min": 800, "dur_min": 30, "intent": "fun", "atoms": ["dizi"], "activity": "leisure"},
             ]
         }
         self.assertEqual(agm.resolve_presence(ag, 720)["presence"], "away")
-        self.assertEqual(agm.resolve_presence(ag, 720)["away_place"], "market")
+        self.assertEqual(agm.resolve_presence(ag, 720)["away_place"], "Köşe bakkal")
         self.assertEqual(agm.resolve_presence(ag, 810)["presence"], "home")
         self.assertIsNone(agm.resolve_presence(ag, 810)["away_place"])
 

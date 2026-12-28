@@ -369,6 +369,80 @@ class FeedSocialTests(unittest.TestCase):
         self.assertIsNotNone(post)
         self.assertIn("sandviç", post["caption"])
 
+    def test_free_species_cat_post_is_kept(self):
+        """Tür 'tekir kedi' iken kendi kedisinden söz eden paylaşım silinmez."""
+        client = FakeClient([
+            json.dumps({
+                "share": True,
+                "caption": "Kedim mama kabının başında bekliyor.",
+                "image_query": "tabby cat waiting by food bowl",
+            })
+        ])
+        ag = {
+            "alive": True, "mood": 80, "depression": 0, "money": 9000,
+            "current_room": "Salon",
+            "pet": {"name": "Mırnav", "species": "tekir kedi", "alive": True},
+            "orders": [], "savings_goal": None,
+        }
+        with patch.object(feed_soc.mr, "resolve_image_url", return_value="https://cdn.example/cat.jpg"):
+            with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+                post = feed_soc.try_create_post(
+                    feed=self.feed, character=self.cast[0], ag=ag, day="2026-12-06",
+                    minute=600, digest="", episodes=[], surf_huds=[],
+                    client=client, budget=self.budget,
+                )
+        self.assertIsNotNone(post)
+        self.assertIn("Kedim", post["caption"])
+
+    def test_post_prompt_includes_portrait(self):
+        seen = {}
+
+        class Capture:
+            def complete(self, system, user):
+                seen["user"] = user
+                return json.dumps({"share": False})
+
+        self.cast[0]["portrait"] = "Mahallede geç yatar, kimseye hesap vermez."
+        self.cast[0]["passions"] = ["gece yürüyüşü"]
+        self.cast[0]["values_text"] = ["Sözünü tutar."]
+        ag = {"alive": True, "mood": 80, "depression": 0, "money": 9000, "current_room": None,
+              "orders": [], "savings_goal": None}
+        with patch.object(feed_soc, "_want_share", return_value=(True, "forced")):
+            feed_soc.try_create_post(
+                feed=self.feed, character=self.cast[0], ag=ag, day="2026-12-06", minute=919,
+                digest="", episodes=[], surf_huds=[], client=Capture(), budget=self.budget,
+            )
+        payload = json.loads(seen["user"])
+        pers = payload["character"]["personality"]
+        self.assertIn("geç yatar", pers.get("portrait") or "")
+        self.assertIn("gece yürüyüşü", pers.get("passions") or [])
+
+    def test_comment_prompt_includes_author_portrait(self):
+        seen = {}
+
+        class Capture:
+            def complete(self, system, user):
+                seen["user"] = user
+                return json.dumps({"comments": []})
+
+        p = self.feed.add_post("a1", "2026-12-06", 600, "Çorba kaynadı.", "soup", None)
+        self.feed.save()
+        self.cast[1]["portrait"] = "Kısa konuşur, kırınca sonra yumuşar."
+        self.cast[1]["passions"] = ["radyo tamiri"]
+        self.social.get_pair("a1", "a2")["bond"] = 40
+        feed_soc.try_comment_batch(
+            feed=self.feed,
+            cast=self.cast,
+            social=self.social,
+            world_alive={"a1": True, "a2": True},
+            day="2026-12-06",
+            minute=800,
+            client=Capture(),
+            budget=self.budget,
+        )
+        self.assertIn("Kısa konuşur", seen.get("user") or "")
+        self.assertIn("radyo tamiri", seen.get("user") or "")
+
     def test_fish_called_cat_post_is_rejected(self):
         client = FakeClient([
             json.dumps({

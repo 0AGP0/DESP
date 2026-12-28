@@ -73,7 +73,7 @@
     ["daha", "Daha fazla"],
   ];
   const MORE = [
-    ["kimlik", "Kimliği", "Nasıl biri, kişilik kutupları"],
+    ["kimlik", "Kimliği", "Nasıl biri"],
     ["para", "Parası", "Para, sipariş, eşya ve evcil"],
     ["is", "İşi", "Mesleği ve işte ilerlemesi"],
     ["yakin", "Yakınları", "Kimlerle ne kadar yakın"],
@@ -715,7 +715,7 @@
       const spectrum = identitySpectrumHtml();
       return `${back}
         <div class="card id-hero">
-          <div class="lab">${esc(S.archetype || "Kimlik")}</div>
+          <div class="lab">Kimlik</div>
           <div class="id-name">${esc(S.name)}</div>
           ${ageLine ? `<div class="id-meta">${ageLine}</div>` : ""}
           ${job ? `<div class="id-meta">${esc(job)}</div>` : ""}
@@ -723,10 +723,14 @@
           ${identityChipsHtml(6)}
           ${identityPassionsHtml()}
         </div>
-        <div class="card">
+        ${
+          spectrum
+            ? `<div class="card">
           <div class="lab">Kişilik kutupları</div>
-          ${spectrum || '<p class="empty">Bekliyor</p>'}
-        </div>
+          ${spectrum}
+        </div>`
+            : ""
+        }
         ${
           S.lifeGoal
             ? `<div class="card"><div class="lab">Hayatta peşinde olduğu</div>

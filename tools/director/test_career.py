@@ -117,32 +117,18 @@ class CareerModelTests(unittest.TestCase):
         self.assertEqual(p, int(round(900 * 4.0 * 0.5)))
         self.assertEqual(crm.pension_from_career(None, 1.0, stub), 999)
 
-    def test_personality_bias_ordinary_vs_absurd(self) -> None:
-        bal = crm.career_personality_bias({k: 0.5 for k in pers.LIFE_AXIS_KEYS})
-        self.assertEqual(bal["tone_allowed"], "ordinary")
-        self.assertEqual(set(bal["allowed_shifts"]), {"gündüz", "gece", "esnek"})
-        # Life-axis override (facet torbasına impulsivity yazılmaz; migrate yolu)
-        night = crm.career_personality_bias({
-            "chronotype": 0.85,
-            "impulsivity": 0.9,
-            "risk_tolerance": 0.9,
-            "sociability": 0.1,
-            "orderliness": 0.1,
-        })
-        self.assertIn(night["tone_allowed"], ("quirky", "absurd"))
-        self.assertEqual(night["allowed_shifts"], ["gece", "esnek"])
-        morning = crm.career_personality_bias({
-            **{k: 0.5 for k in pers.LIFE_AXIS_KEYS},
-            "chronotype": 0.2,
-        })
-        self.assertEqual(morning["allowed_shifts"], ["gündüz", "esnek"])
+    def test_career_has_no_personality_tone_or_shift_gate(self) -> None:
+        self.assertFalse(hasattr(crm, "career_personality_bias"))
+        self.assertNotIn("tone_allowed", crm.CAREER_SYSTEM)
+        self.assertNotIn("allowed_shifts", crm.CAREER_SYSTEM)
+        self.assertIn("evden", crm.CAREER_SYSTEM.lower())
 
-    def test_parse_rejects_shift_outside_bias(self) -> None:
+    def test_parse_accepts_any_valid_shift(self) -> None:
         night_job = {**SAMPLE_LLM, "shift": "gece"}
-        self.assertIsNone(crm.parse_llm_career(night_job, allowed_shifts=["gündüz", "esnek"]))
-        ok = crm.parse_llm_career(SAMPLE_LLM, allowed_shifts=["gündüz", "esnek"])
+        ok = crm.parse_llm_career(night_job)
         self.assertIsNotNone(ok)
-        self.assertEqual(ok["fit_reason"], SAMPLE_LLM["fit_reason"])
+        self.assertEqual(ok["shift"], "gece")
+        self.assertEqual(crm.parse_llm_career(SAMPLE_LLM)["fit_reason"], SAMPLE_LLM["fit_reason"])
 
     def test_punch_line_from_traits(self) -> None:
         line = pers.punch_line({"chronotype": 0.9, "sociability": 0.2})
@@ -212,7 +198,7 @@ class CareerWorldTests(unittest.TestCase):
         self.assertEqual(ag["career"]["status"], "employed")
         self.assertEqual(ag["career"]["fit_reason"], SAMPLE_LLM["fit_reason"])
 
-    def test_generate_career_rejects_night_for_morning_person(self) -> None:
+    def test_generate_career_accepts_night_for_morning_person(self) -> None:
         aid = "early"
         self.w.get_agent(aid, "Ela", "planner")
         payload = {**SAMPLE_LLM, "shift": "gece", "title": "Gece Denetçisi"}
@@ -222,7 +208,8 @@ class CareerWorldTests(unittest.TestCase):
             {"agent_id": aid, "name": "Ela", "traits": {"chronotype": 0.15}},
             client,
         )
-        self.assertEqual(res["status"], "invalid_response")
+        self.assertEqual(res["status"], "employed")
+        self.assertEqual(self.w.get_agent(aid)["career"]["shift"], "gece")
 
     def test_k10_llm_fail_keeps_unemployed(self) -> None:
         aid = "retry"

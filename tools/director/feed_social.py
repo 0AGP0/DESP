@@ -181,7 +181,7 @@ def try_create_post(
         "character": {
             "agent_id": aid,
             "name": character.get("name", ""),
-            "personality": pers.llm_personality(traits, character.get("values")),
+            "personality": pers.llm_personality_of(character),
         },
         "digest": (digest or "")[:400],
         "life_hints": hints,
@@ -335,6 +335,7 @@ def try_comment_batch(
                     "post_id": post["id"],
                     "author_id": aid,
                     "author_name": c.get("name", ""),
+                    "personality": pers.llm_personality_of(c),
                     "bond": bond,
                     "caption": (post.get("caption") or "")[:120],
                     "post_author": author,

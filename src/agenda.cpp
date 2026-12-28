@@ -76,11 +76,7 @@ static const Atom kAtoms[] = {
     {Verb::StandUse, SpotId::Sink, HandProp::None, "cilt_bakim", "Cilt bakim", 7000},
     {Verb::StandUse, SpotId::Sink, HandProp::None, "tirnak_kes", "Tirnak kes", 7000},
     {Verb::StandUse, SpotId::Sink, HandProp::None, "lavabo_temizle", "Lavabo sil", 7000},
-    {Verb::StandUse, SpotId::HolDis, HandProp::None, "out_market", "Market", 8000},
-    {Verb::StandUse, SpotId::HolDis, HandProp::None, "out_yuruyus", "Yuruyus", 8000},
-    {Verb::StandUse, SpotId::HolDis, HandProp::None, "out_kafe", "Kafe", 10000},
-    {Verb::StandUse, SpotId::HolDis, HandProp::None, "out_park", "Park", 9000},
-    {Verb::StandUse, SpotId::HolDis, HandProp::None, "out_eczane", "Eczane", 7000},
+    {Verb::StandUse, SpotId::HolDis, HandProp::None, "disari", "Disari", 8000},
     {Verb::GoRoom, SpotId::HolSalon, HandProp::None, "salona", "salona", 400},
     {Verb::GoRoom, SpotId::HolBanyo, HandProp::None, "banyoya", "banyoya", 400},
     {Verb::GoRoom, SpotId::HolYatak, HandProp::None, "yataga", "yataga", 400},
@@ -101,7 +97,7 @@ struct DynBlock {
   uint16_t durMin;
   AiSlot ai;
   char intent[kIntentLen];
-  char place[16];
+  char place[24];
   char atoms[kMaxAtomsPer][kIdLen];
   uint8_t atomN;
 };
@@ -188,21 +184,12 @@ bool intentIsOut(const char *intent) {
 
 const char *placeLabel(const char *place) {
   if (!place || !place[0]) return "";
-  if (!strcmp(place, "market")) return "Market";
-  if (!strcmp(place, "yuruyus") || !strcmp(place, "walk")) return "Yuruyus";
-  if (!strcmp(place, "kafe") || !strcmp(place, "cafe")) return "Kafe";
-  if (!strcmp(place, "park")) return "Park";
-  if (!strcmp(place, "eczane")) return "Eczane";
   return place;
 }
 
 const char *outPlaceLabelFromAtom(const char *atom) {
   if (!atom) return "";
-  if (!strcmp(atom, "out_market")) return "Market";
-  if (!strcmp(atom, "out_yuruyus")) return "Yuruyus";
-  if (!strcmp(atom, "out_kafe")) return "Kafe";
-  if (!strcmp(atom, "out_park")) return "Park";
-  if (!strcmp(atom, "out_eczane")) return "Eczane";
+  if (!strcmp(atom, "disari")) return "Disari";
   return "";
 }
 
@@ -210,12 +197,7 @@ const char *outPlaceLabel(const DynBlock &b) {
   if (b.place[0]) return placeLabel(b.place);
   const char *intent = b.intent;
   if (!intent) return "";
-  if (!strcmp(intent, "out_market")) return "Market";
-  if (!strcmp(intent, "out_yuruyus")) return "Yuruyus";
-  if (!strcmp(intent, "out_kafe")) return "Kafe";
-  if (!strcmp(intent, "out_park")) return "Park";
-  if (!strcmp(intent, "out_eczane")) return "Eczane";
-  if (!strncmp(intent, "out_", 4) && intent[4]) return intent + 4;
+  if (!strcmp(intent, "out") || !strcmp(intent, "disari")) return "Disari";
   if (b.atomN > 0) return outPlaceLabelFromAtom(b.atoms[0]);
   return "";
 }
@@ -609,7 +591,6 @@ bool applyHubAgendaObject(JsonObjectConst agenda) {
     if (strlen(intent) >= kIntentLen) intent = "block";
     if (start < 0 || start > 1439 || !durationOk(intent, dur)) continue;
     const char *place = bl["place"] | "";
-    if (strlen(place) >= sizeof(tmp[0].place)) place = "";
     const char *aiStr = bl["ai"] | "none";
     AiSlot ai = parseAi(aiStr);
 

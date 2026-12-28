@@ -986,26 +986,8 @@
       "max_block_min": 30
     },
     {
-      "id": "out_market",
-      "label": "Market",
-      "verb": "StandUse",
-      "spot": "HolDis",
-      "prop": "None",
-      "wait_ms": 8000,
-      "family": 8,
-      "tod": "Transit",
-      "ai": "none",
-      "traits_boost": [
-        "spending_drive"
-      ],
-      "relief": {
-        "fun": 12
-      },
-      "role": "primary"
-    },
-    {
-      "id": "out_yuruyus",
-      "label": "Yuruyus",
+      "id": "disari",
+      "label": "Disari",
       "verb": "StandUse",
       "spot": "HolDis",
       "prop": "None",
@@ -1017,65 +999,7 @@
         "resilience"
       ],
       "relief": {
-        "fun": 22,
-        "energy": 5
-      },
-      "role": "primary"
-    },
-    {
-      "id": "out_kafe",
-      "label": "Kafe",
-      "verb": "StandUse",
-      "spot": "HolDis",
-      "prop": "None",
-      "wait_ms": 10000,
-      "family": 8,
-      "tod": "Social",
-      "ai": "none",
-      "traits_boost": [
-        "sociability",
-        "spending_drive"
-      ],
-      "relief": {
-        "fun": 28,
-        "social": 20
-      },
-      "role": "primary"
-    },
-    {
-      "id": "out_park",
-      "label": "Park",
-      "verb": "StandUse",
-      "spot": "HolDis",
-      "prop": "None",
-      "wait_ms": 9000,
-      "family": 8,
-      "tod": "Fun",
-      "ai": "none",
-      "traits_boost": [
-        "resilience"
-      ],
-      "relief": {
-        "fun": 30,
-        "energy": 6
-      },
-      "role": "primary"
-    },
-    {
-      "id": "out_eczane",
-      "label": "Eczane",
-      "verb": "StandUse",
-      "spot": "HolDis",
-      "prop": "None",
-      "wait_ms": 7000,
-      "family": 8,
-      "tod": "Hygiene",
-      "ai": "none",
-      "traits_boost": [
-        "orderliness"
-      ],
-      "relief": {
-        "hygiene": 5
+        "fun": 18
       },
       "role": "primary"
     }

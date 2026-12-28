@@ -452,7 +452,7 @@ class NeedsPolicyTests(unittest.TestCase):
         self.assertEqual(ag["food_stock"], [])  # porsiyon yenmiş
         self.assertGreaterEqual(ag["needs"]["hunger"], 55)
 
-    def test_market_unpaid_no_stock(self) -> None:
+    def test_out_unpaid_no_stock(self) -> None:
         ag = self.w.get_agent(self.aid)
         ag["money"] = 0
         ag["last_sim_day"] = "2026-12-15"
@@ -460,14 +460,15 @@ class NeedsPolicyTests(unittest.TestCase):
         agenda = {
             "blocks": [{
                 "intent": "out",
-                "atoms": ["out_market"],
+                "atoms": ["disari"],
                 "start_min": 700,
                 "dur_min": 40,
-                "place": "market",
+                "place": "Köşe bakkal",
             }]
         }
         self.w.settle_out_costs(self.aid, "2026-12-15", agenda, minute=740)
         self.assertEqual(ag["food_stock"], [])
+        self.assertEqual(ag["money"], 0)
 
     def test_veto_exit_clears_since(self) -> None:
         ag = self.w.get_agent(self.aid)

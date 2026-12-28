@@ -192,7 +192,7 @@ class CalendarAndPetStressTests(unittest.TestCase):
             ag["money"] = 50000
             from datetime import date
             d0 = date.fromisoformat(death_day) + timedelta(days=1)
-            self.assertEqual(w.adopt_pet("p", d0.isoformat(), "kedi")["status"], "mourning")
+            self.assertEqual(w.adopt_pet("p", d0.isoformat(), "kedi", name="Pamuk")["status"], "mourning")
 
 
 class PovertyTrapObservationTests(unittest.TestCase):

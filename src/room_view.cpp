@@ -26,6 +26,7 @@ bool s_deadFloor = false;
 bool s_pendingName = false;
 bool s_away = false;
 char s_awayPlace[24] = "";
+bool s_updating = false;
 bool s_portal = false;
 bool s_portalRadio = false;
 char s_portalSsid[20] = "";
@@ -230,7 +231,13 @@ void drawFrame() {
   s_room.clearDisplay();
   s_room.drawBitmap(ox, oy, despRoomBitmap(s_roomId), kW, kH, SSD1306_WHITE);
 
-  if (s_portal) {
+  if (s_updating) {
+    s_room.fillRect(0 + ox, 0 + oy, kW, kH, SSD1306_BLACK);
+    s_room.setTextSize(1);
+    s_room.setTextColor(SSD1306_WHITE);
+    s_room.setCursor(16 + ox, 28 + oy);
+    s_room.print("Guncelleniyor");
+  } else if (s_portal) {
     s_room.fillRect(0 + ox, 0 + oy, kW, kH, SSD1306_BLACK);
     s_room.setTextSize(1);
     s_room.setTextColor(SSD1306_WHITE);
@@ -337,6 +344,7 @@ bool roomViewBegin() {
   s_pendingName = false;
   s_away = false;
   s_awayPlace[0] = 0;
+  s_updating = false;
   s_portal = false;
   s_portalRadio = false;
   s_portalSsid[0] = 0;
@@ -355,7 +363,7 @@ void roomViewUpdate() {
   const uint32_t now = millis();
   // Portal / statik ekranlar nadir çiz; Presence ~20 FPS (akıcı yürüme/idle)
   const uint32_t minFrameMs =
-      (s_portal || s_pendingName || s_deadFloor || s_away) ? 2000UL : 50UL;
+      (s_updating || s_portal || s_pendingName || s_deadFloor || s_away) ? 2000UL : 50UL;
   if (now - s_lastMs < minFrameMs) return;
   s_lastMs = now;
   s_walkBob++;
@@ -445,4 +453,10 @@ void roomViewSetSetupCode(const char *host, const char *code) {
   strncpy(s_setupCode, c, sizeof(s_setupCode) - 1);
   s_setupCode[sizeof(s_setupCode) - 1] = 0;
   if (changed) s_lastMs = 0;
+}
+
+void roomViewSetUpdating(bool on) {
+  if (s_updating == on) return;
+  s_updating = on;
+  s_lastMs = 0;
 }

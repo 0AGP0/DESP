@@ -28,6 +28,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import career_model as crm  # noqa: E402
+from birth_fixture import VALID_BIRTH  # noqa: E402
 import fixture_agenda as fx  # noqa: E402
 import goal_model as glm  # noqa: E402
 import personality as pers  # noqa: E402
@@ -47,11 +48,11 @@ ORDER_PRICE_MIN = 200
 
 ARCHETYPE_FALLBACK = {"risk_taker": "night_owl", "planner": "desk_bee"}
 
-HARNESS_GOAL_KINDS = (
-    "mastery_project",
-    "stability",
-    "career_peak",
-    "grand_purchase",
+HARNESS_GOAL_MEASURES = (
+    "catalog_minutes",
+    "health",
+    "tier",
+    "money",
 )
 
 
@@ -101,25 +102,26 @@ def harness_career_for(agent_id: str, traits: dict[str, float], seed: str) -> di
 
 def harness_goal_for(agent_id: str, traits: dict[str, float], seed: str) -> dict:
     rng = _seed_rng(seed, agent_id, "goal")
-    kind = rng.choice(HARNESS_GOAL_KINDS)
+    measure = rng.choice(HARNESS_GOAL_MEASURES)
     g = glm.empty_goal()
     g.update({
         "status": glm.STATUS_ACTIVE,
-        "kind": kind,
-        "title": f"Hedef-{kind}-{agent_id[-2:]}",
+        "kind": measure,
+        "measure": measure,
+        "title": f"Hedef-{measure}-{agent_id[-2:]}",
         "why": "harness",
         "progress": round(rng.uniform(0.05, 0.35), 3),
         "milestones": ["başlangıç", "orta", "son"],
         "metrics": {"days_active": 0, "stall_days": 0},
     })
-    if kind == "grand_purchase":
-        g["target"] = {"item": f"parça-{agent_id[-2:]}", "price": rng.randint(3000, 12000)}
-    elif kind == "career_peak":
-        g["target"] = {"tier": 4}
-    elif kind == "mastery_project":
-        g["target"] = {"atoms": ["ders", "pc_surf"], "hours_needed": 80}
-    elif kind == "stability":
-        g["target"] = {"health_min": 70, "sustain_days": 14}
+    if measure == "money":
+        g["target"] = {"item": f"parça-{agent_id[-2:]}", "price": rng.randint(3000, 12000), "value": rng.randint(3000, 12000)}
+    elif measure == "tier":
+        g["target"] = {"value": 4, "tier": 4}
+    elif measure == "catalog_minutes":
+        g["target"] = {"atoms": ["ders", "pc_surf"], "value": 4800, "minutes_done": 0.0}
+    elif measure == "health":
+        g["target"] = {"value": 70}
     return glm.normalize_goal(g)
 
 
@@ -174,7 +176,11 @@ class LongRun:
                 if aid not in self.notified:
                     self.notified.add(aid)
                     self.world.notify_death_to_peers(aid, day_s, self.social)
-                new = self.world.rebirth_if_ready(aid, day_s, set(self.roster))
+                new = self.world.rebirth_if_ready(
+                    aid, day_s, set(self.roster),
+                    client=getattr(self, "client", None),
+                    birth=VALID_BIRTH,
+                )
                 if new:
                     self.rebirths += 1
                     self._add(new["agent_id"], new["name"], new["archetype"], new["traits"])

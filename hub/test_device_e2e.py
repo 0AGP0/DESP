@@ -19,13 +19,16 @@ sys.path.insert(0, str(ROOT / "tools" / "director"))
 
 import live_scheduler as ls  # noqa: E402
 import server as hub_server  # noqa: E402
+from birth_fixture import BirthClient  # noqa: E402
 
 
 class DeviceE2ETests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.sched = ls.LiveScheduler(data_root=self.root, offline=True, budget_limit=400)
+        self.sched = ls.LiveScheduler(
+            data_root=self.root, offline=True, budget_limit=400, client=BirthClient()
+        )
         self.httpd = hub_server.create_server(self.sched, host="127.0.0.1", port=0, hub_token="admin")
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)

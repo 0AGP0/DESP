@@ -22,12 +22,13 @@ import live_scheduler as ls  # noqa: E402
 import ownership as own  # noqa: E402
 import rate_limit as rlim  # noqa: E402
 import server as hub_server  # noqa: E402
+from birth_fixture import BirthClient  # noqa: E402
 
 NOW = datetime(2026, 11, 28, 12, 0, 0)
 
 
 def product_sched(root: Path) -> ls.LiveScheduler:
-    return ls.LiveScheduler(data_root=root, offline=True, budget_limit=400)
+    return ls.LiveScheduler(data_root=root, offline=True, budget_limit=400, client=BirthClient())
 
 
 class AdvHttp(unittest.TestCase):

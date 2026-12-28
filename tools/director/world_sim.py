@@ -36,6 +36,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import age_model as agem  # noqa: E402
+import birth_model as birthm  # noqa: E402
 import budget as bg  # noqa: E402
 import calendar_model as calm  # noqa: E402
 import career_model as crm  # noqa: E402
@@ -116,8 +117,6 @@ SLEEP_BLADDER_RESOLVE_MIN = npol.SLEEP_BLADDER_RESOLVE_MIN
 INTEGRATE_CHUNK_MAX = 360  # tek seferde üst sınır; üstü parçalanır (sessiz atma yok)
 
 # Evcil hayvan kataloğu — L7 pet_model (ömür/aşama/uyum)
-PET_CATALOG = petm.PET_CATALOG
-PET_NAMES = petm.PET_NAMES
 BIRTH_NAMES = (
     "Deniz", "Defne", "Can", "Maya", "Emir", "Selin", "Bora", "Duru", "Kuzey", "Ece", "Mert", "Ada",
     "Arda", "Elif", "Kerem", "Zeynep", "Tuna", "İpek", "Umut", "Nehir", "Ozan", "Asya", "Baran", "Lal",
@@ -140,30 +139,49 @@ def should_try_shop(agent_id: str, day: str, spending_drive: float, spend_bias: 
     return _rng_for(f"{day}|{agent_id}|shop").random() < prob
 
 
-def born_character(agent_id: str, seed: str, name: str) -> dict:
-    """RNG doğumu: kişilik host RNG'den; geçmiş/anı yok (digest boş, K10)."""
-    p = pers.generate_personality(seed)
-    # blurb = punch (tek cümle); LLM prompt'ları blurb kullanmaz — UI/eski alan
-    return {
-        "agent_id": agent_id,
-        "name": name,
-        "archetype": p["summary_label"],
-        "blurb": pers.punch_line(p["traits"]),
-        "traits": p["traits"],
-        "values": p["values"],
-        "digest": "",
-    }
+def born_character(
+    agent_id: str,
+    seed: str,
+    name: str,
+    *,
+    client=None,
+    birth: dict | None = None,
+    rebirth: bool = False,
+) -> dict:
+    """LLM doğumu. Test `birth=` enjekte edebilir. Üretimde zar yok; LLM yoksa pending."""
+    del seed  # eski imza; doğum artık seed/RNG kullanmaz
+    person = None
+    if isinstance(birth, dict):
+        person = birthm.parse_birth(birth, rebirth=rebirth)
+    elif client is not None:
+        got = birthm.generate_birth(client, name=name, agent_id=agent_id, rebirth=rebirth)
+        if got.get("status") == "born":
+            person = got.get("person")
+    if not isinstance(person, dict):
+        return birthm.pending_character(agent_id, name)
+    return birthm.character_from_person(agent_id, name, person)
 
 
-def genesis_cast(seed: str, n: int = GENESIS_CAST_SIZE) -> list[dict]:
-    """Ürün ilk boot kadrosu: n karakter RNG ile doğar (test fixture'ı kullanılmaz)."""
+def genesis_cast(seed: str, n: int = GENESIS_CAST_SIZE, *, client=None, births: list[dict] | None = None) -> list[dict]:
+    """Test kadrosu. Üretim ilk boot boş slottur; zar doğum yok."""
     rng = _rng_for(f"genesis|{seed}")
     taken: set[str] = set()
     cast = []
     for i in range(1, n + 1):
         name = pick_birth_name(rng, taken)
         taken.add(name)
-        cast.append(born_character(f"desp-cast-{i:02d}", f"genesis|{seed}|{i}", name))
+        injected = None
+        if births and i - 1 < len(births):
+            injected = births[i - 1]
+        cast.append(
+            born_character(
+                f"desp-cast-{i:02d}",
+                f"genesis|{seed}|{i}",
+                name,
+                client=client,
+                birth=injected,
+            )
+        )
     return cast
 
 
@@ -231,21 +249,6 @@ def room_for_minute(agenda: dict | None, minute: int, catalog: dict | None) -> s
             return "Yatak"
     return None
 
-ORDER_CATEGORIES = (
-    "koleksiyon / nadir hobi parçası",
-    "tuhaf / absürt internet eşyası (oddity)",
-    "mutfak / gurme / özel kahve-çay ekipmanı",
-    "giyim / aksesuar / şapka / çanta",
-    "retro / antika / ikinci el ilginç nesne",
-    "müzik / plak / enstrüman / ses",
-    "spor / outdoor / kamp ekipmanı",
-    "kırtasiye / çizim / sanat malzemesi",
-    "kitap / çizgi roman / fanzin",
-    "teknoloji / ilginç gadget / mekanik parça",
-    "oyun / masa oyunu / bulmaca",
-    "kişisel bakım / parfüm / aromaterapi",
-)
-
 ORDER_SYSTEM = """Bugün internetten bir şey almak ya da bir ürün için para biriktirme hedefi koymak isteyebilirsin (zorunlu değil).
 Alışveriş günü geldiyse ve bakiyen kira rezervinin üstündeyse çoğu zaman bir ürün seç; her gün almak zorunda değilsin.
 Çevrimiçi bir mağazadan istediğin ürünü ve makul bir fiyatı (birim cinsinden, haftalık kira 5000 ölçeğinde) kendin belirle.
@@ -253,7 +256,7 @@ Kurallar:
 - Ürün eve konacak bir mobilya olmak ZORUNDA DEĞİL; tamamen rastgele, kişisel, hobi, giyim, koleksiyon, yiyecek veya tuhaf/absürt bir ürün olabilir (ör. antika pusula, el yapımı kahve değirmeni, retro plak, at eyeri, kamp ocağı, nadir çizgi roman, seramik çaydanlık).
 - Klişe "masa lambası / gece lambası / LED lamba" YAZMA.
 - Verilen "avoid_items" listesindeki ürünlerin aynısını veya benzerini seçme.
-- Verilen "inspiration_category" alanından ilham al ama yaratıcı ve karaktere özgü ol.
+- Ürünü kişiliğine ve o günkü haline göre kendin seç; hazır kategori listesi yok.
 - Gerçek marka/şirket bağlantısı kurma; mağaza adı özgün olsun (NeonPazar/PixelBazaar gibi klişeleri tekrarlama).
 - Yazdığın metinde asla "kurgusal", "hayali", "oyun", "simülasyon", "yapay" gibi dışarıdan bakan kelimeler geçmesin.
 - Mevcut bakiyen yetmiyorsa bile makul bir arzuysa (≤25000) yazabilirsin; sistem bunu birikim hedefin yapar.
@@ -355,7 +358,7 @@ class WorldState:
             "death_note": "",
             "current_room": "Salon",
             "presence": "home",  # home | away
-            "away_place": None,  # OUT_PLACES id veya None
+            "away_place": None,  # serbest yer adı veya None
             "money": INITIAL_MONEY,
             "debt": 0,
             "invested": 0,
@@ -434,8 +437,6 @@ class WorldState:
         for k, v in defaults.items():
             if k not in ag:
                 ag[k] = json.loads(json.dumps(v)) if isinstance(v, (dict, list)) else v
-        if ag.get("agent_id") and not ag.get("passions"):
-            ag["passions"] = pers.derive_passions(str(ag["agent_id"]))
         sat = ag.get("passion_sat") if isinstance(ag.get("passion_sat"), dict) else {}
         for p in ag.get("passions") or []:
             sat.setdefault(p, 60.0)
@@ -445,12 +446,12 @@ class WorldState:
         if ag.get("agent_id"):
             if ag.get("age") is None:
                 rebirth = "-r" in str(ag["agent_id"])
-                ag["age"] = agem.initial_age(ag["agent_id"], rebirth=rebirth)
-                ag["days_into_age"] = agem.initial_days_into_age(ag["agent_id"])
+                ag["age"] = agem.clamp_age(None, rebirth=rebirth)
+                ag["days_into_age"] = 0
                 ag["life_stage"] = agem.life_stage(int(ag["age"]))
                 ag["retired"] = int(ag["age"]) >= agem.RETIREMENT_AGE
             if ag.get("base_sleep_need_min") is None:
-                base = slm.sleep_need_for(ag["agent_id"])
+                base = slm.clamp_sleep_need(ag.get("sleep_need_min"))
                 ag["base_sleep_need_min"] = base
                 ag["sleep_need_min"] = agem.sleep_need_for_age(base, int(ag["age"]))
             elif "sleep_need_min" not in ag or ag["sleep_need_min"] is None:
@@ -1828,7 +1829,7 @@ class WorldState:
             float(traits.get("spending_drive", 0.5)), wealth,
         )
         goal = glm.normalize_goal(ag.get("life_goal"))
-        if goal.get("status") == glm.STATUS_ACTIVE and str(goal.get("kind") or "") == "grand_purchase":
+        if goal.get("status") == glm.STATUS_ACTIVE and glm.is_money_goal(goal):
             price = int((goal.get("target") or {}).get("price") or 0)
             if price > 0:
                 skim = min(skim, max(0, int(ag["money"]) - price))
@@ -1894,7 +1895,7 @@ class WorldState:
         goal_entry_scale = 1.0
         if goal.get("status") == glm.STATUS_ACTIVE:
             kind = str(goal.get("kind") or "")
-            if kind == "grand_purchase":
+            if kind in ("grand_purchase", "money"):
                 price = int((goal.get("target") or {}).get("price") or 0)
                 progress = float(goal.get("progress") or 0.0)
                 remaining = max(0, int(round(price * (1.0 - progress))))
@@ -1902,7 +1903,7 @@ class WorldState:
                 if ag["money"] < goal_floor + GAMBLE_MIN_STAKE:
                     return res
                 goal_entry_scale = 0.35
-            elif kind == "stability":
+            elif kind in ("stability", "health", "debt"):
                 goal_entry_scale = 0.25
 
         # Giriş olasılığı: dürtüsellik + risk toleransı + kaçış/sıkıntı motivasyonu
@@ -2035,15 +2036,15 @@ class WorldState:
             return {"status": "already_has_pet"}
         if petm.mourning_active(ag, day):
             return {"status": "mourning", "until": ag.get("pet_mourning_until")}
-        spec = PET_CATALOG.get(species)
-        if spec is None:
+        species = str(species or "").strip()[:40]
+        pet_name = str(name or "").strip()[:32]
+        if not species or not pet_name:
             return {"status": "invalid_species"}
+        spec = petm.care_stats(species)
         price = self._inflated(int(spec["price"]), day)
         if ag["money"] < price:
             return {"status": "rejected_insufficient_funds", "price": price, "money": ag["money"]}
         ag["money"] -= price
-        rng = _rng_for(f"{day}|{agent_id}|pet|{species}")
-        pet_name = (name or rng.choice(PET_NAMES)).strip()[:32]
         t = pers.normalize_traits(traits)
         compat = petm.compatibility(species, t)
         ag["pet"] = {
@@ -2104,16 +2105,17 @@ class WorldState:
             if ag["debt"] == 0 and ag["money"] >= ag["rent_amount"] + 5500 and ag.get("savings_goal") is None:
                 adopt_prob = 0.04 + 0.06 * traits["spending_drive"] + (0.05 if ag["mood"] < 55 else 0.0)
                 if rng.random() < adopt_prob:
-                    # Uyum: tercihen yüksek compat tür
-                    scored = sorted(
-                        PET_CATALOG.keys(),
-                        key=lambda s: -petm.compatibility(s, traits),
-                    )
-                    species = scored[0] if rng.random() < 0.55 else rng.choice(list(PET_CATALOG.keys()))
-                    r = self.adopt_pet(ag["agent_id"], day, species, traits=traits)
-                    if r.get("status") == "adopted":
-                        p = r["pet"]
-                        return "adopted"
+                    offer = ag.get("_pending_pet_offer") if isinstance(ag.get("_pending_pet_offer"), dict) else None
+                    if offer and offer.get("species") and offer.get("name"):
+                        r = self.adopt_pet(
+                            ag["agent_id"], day, str(offer["species"]),
+                            name=str(offer["name"]), traits=traits,
+                        )
+                        ag.pop("_pending_pet_offer", None)
+                        if r.get("status") == "adopted":
+                            return "adopted"
+                    else:
+                        ag["pet_offer_pending"] = True
             return None
 
         species = str(pet.get("species") or "").strip()
@@ -2122,7 +2124,7 @@ class WorldState:
         pet["stage"] = stage
         pet["age_years"] = round(petm.pet_age_years(adopted, day), 2)
         pet["compat"] = float(pet.get("compat") or petm.compatibility(species, traits))
-        spec = PET_CATALOG.get(species, {"daily_food": 50, "mood_bonus": 5})
+        spec = petm.care_stats(species)
         food_cost = self._inflated(int(spec["daily_food"]), day)
         # L7 veteriner
         if petm.should_charge_vet(adopted, day, pet.get("last_vet_day"), stage):
@@ -2194,6 +2196,37 @@ class WorldState:
         if pet["hunger"] <= 0 or pet["neglect_days"] >= 4:
             return self._kill_pet(ag, day, pet, "neglect", events)
         return "neglected"
+
+    def ensure_pet_offer(self, agent_id: str, day: str, character: dict, client, budget=None) -> dict:
+        """Otomatik sahiplenme için LLM tür/ad önerir. Liste yok; fail → pending."""
+        ag = self.get_agent(agent_id)
+        if ag.get("pet") is not None or not ag.get("pet_offer_pending"):
+            return {"status": "skipped"}
+        if client is None:
+            return {"status": "pending", "reason": "no_llm_config"}
+        if budget is not None and budget.remaining() <= 0:
+            return {"status": "skipped_budget"}
+        prompt = json.dumps({
+            "name": character.get("name", ""),
+            "portrait": character.get("portrait") or "",
+            "passions": character.get("passions") or ag.get("passions") or [],
+            "day": day,
+        }, ensure_ascii=False)
+        system = (
+            "Evde yaşayan kişi için bir evcil hayvan öner. Tür ve ad serbest Türkçe. "
+            "Gerçek marka yok. Yalnız JSON: {\"species\":str,\"name\":str}"
+        )
+        try:
+            obj = rd.parse_json_object(rd.llm_complete(client, system, prompt, "pet"))
+        except Exception:
+            return {"status": "pending", "reason": "llm_failed"}
+        species = str((obj or {}).get("species") or "").strip()[:40]
+        name = str((obj or {}).get("name") or "").strip()[:32]
+        if not species or not name:
+            return {"status": "pending", "reason": "invalid_response"}
+        ag["_pending_pet_offer"] = {"species": species, "name": name}
+        ag["pet_offer_pending"] = False
+        return {"status": "offered", "species": species, "name": name}
 
     # ---- Envanter Yaşam Döngüsü (yolda → teslim → kullanıldı) & Borçta Eşya Satışı ----
 
@@ -2325,7 +2358,7 @@ class WorldState:
     def settle_out_costs(
         self, agent_id: str, day: str, agenda: dict | None, minute: int | None = None,
     ) -> list[str]:
-        """out_* blokları: cost_hint blok başlangıcında bir kez düşer.
+        """Dışarı blokları: genel dışarı ücreti blok başlangıcında bir kez düşer.
 
         traits_boost katalog atomunda varsa needs yolunda zaten ölçeklenir; burada para SSOT.
         minute verilmezse gün sonuna kadar vadesi gelmiş bloklar işlenir.
@@ -2353,34 +2386,16 @@ class WorldState:
             if start > now_m or start in settled:
                 continue
             place = outp.place_of_block(b)
-            meta = outp.OUT_PLACES.get(place or "") or {}
-            cost = int(meta.get("cost_hint") or 0)
+            cost = int(outp.OUT_COST)
             prev_lived = ag.get("_lived_minute")
             ag["_lived_minute"] = start
             spent = 0
             if cost > 0 and ag["money"] >= cost:
                 ag["money"] -= cost
                 spent = cost
-                label = meta.get("label") or place or "disari"
+                label = place or "Dışarı"
                 self._log_econ(ag, day, "out", -cost, f"disari:{label}", detail=place or "")
                 events.append(f"out_spend:{place}:{cost}")
-            # Market stok yalnız ödeme yapıldıysa (parasız bedava porsiyon yok)
-            if place == "market" and spent > 0:
-                stock = ag.setdefault("food_stock", [])
-                stock.append({
-                    "id": f"out-market-{day}-{start}",
-                    "restaurant": "Market",
-                    "item": "market alisverisi",
-                    "portions": 2,
-                    "ordered_day": day,
-                })
-                events.append("out_market_stock")
-            if place == "eczane" and spent > 0:
-                before = int(ag.get("illness") or 0)
-                ag["illness"] = max(0, before - 8)
-                ag["health"] = int(_clamp(int(ag.get("health") or 70) + 3, 0, 100))
-                if before != ag["illness"]:
-                    events.append("out_eczane_care")
             if spent > 0:
                 self._push_rich(
                     ag, "out",
@@ -2592,7 +2607,7 @@ class WorldState:
         career = crm.normalize_career(ag.get("career"))
         peer = str((goal.get("target") or {}).get("peer_id") or "")
         spendable = int(ag.get("money") or 0)
-        if str(goal.get("kind") or "") == "grand_purchase" and isinstance(ag.get("_rent_pay_pending"), dict):
+        if glm.is_money_goal(goal) and isinstance(ag.get("_rent_pay_pending"), dict):
             spendable = max(0, spendable - int(ag.get("rent_amount") or 0))
         ctx = {
             "agent_id": ag["agent_id"],
@@ -2641,7 +2656,7 @@ class WorldState:
             goal["completed_day"] = day
             ag["life_goal"] = goal
             # grand_purchase: nakit düş, tekil sahiplik kaydet
-            if goal.get("kind") == "grand_purchase":
+            if glm.is_money_goal(goal) and (goal.get("target") or {}).get("item"):
                 price = int((goal.get("target") or {}).get("price") or 0)
                 uid = str((goal.get("target") or {}).get("unique_id") or "")
                 item = str((goal.get("target") or {}).get("item") or goal.get("title") or "")
@@ -2660,7 +2675,7 @@ class WorldState:
                     if ag.get("completed_goals"):
                         ag["completed_goals"] = [
                             x for x in ag["completed_goals"]
-                            if not (x.get("day") == day and x.get("kind") == "grand_purchase")
+                            if not (x.get("day") == day and x.get("kind") in ("grand_purchase", "money"))
                         ]
                     out["completed"] = False
                     out["status"] = glm.STATUS_ACTIVE
@@ -3000,15 +3015,8 @@ class WorldState:
         elif "dus" in atoms or intent == "dus":
             rates.update({"hygiene": +1.4, "bladder": +0.2, "energy": +0.06})
         elif intent == "out" or (outp.OUT_ATOM_IDS & set(atoms)):
-            place = outp.place_of_block({"intent": intent, "atoms": atoms, "place": ""})
-            for a in atoms:
-                if a in outp.OUT_ATOMS:
-                    place = outp.OUT_ATOMS[a]
-                    break
-            meta = outp.OUT_PLACES.get(place or "", {})
-            place_rates = meta.get("rates") or {"fun": 0.15, "energy": -0.08}
             rates.update({"hunger": -0.06, "bladder": -0.055, "hygiene": -0.02})
-            rates.update(place_rates)
+            rates.update(outp.OUT_RATES)
         elif intent in ("sosyal", "social", "gece_sohbeti", "chat") or (
             (agm.SOCIAL_ATOMS - outp.OUT_ATOM_IDS) & set(atoms)
         ):
@@ -3031,7 +3039,7 @@ class WorldState:
         elif agm.is_work_intent(intent) or intent == "ders":
             rates.update({"energy": -0.09, "hunger": -0.08, "fun": -0.05, "bladder": -0.065})
 
-        passions = [p for p in (ag.get("passions") or []) if p in pers.PASSION_ATOMS]
+        passions = [str(p).strip() for p in (ag.get("passions") or []) if str(p).strip()]
         sat = ag.setdefault("passion_sat", {})
         for k, m in pers.need_decay_multipliers(traits).items():
             if rates.get(k, 0.0) < 0:
@@ -3044,16 +3052,11 @@ class WorldState:
             for k, v in rates.items():
                 if v > 0:
                     rates[k] = v * boost
-        met = [p for p in pers.passions_met_by(atoms) if p in passions]
+        met = pers.passions_met_by(atoms, passions=passions, catalog=catalog)
         if met and not asleep:
             rates["fun"] = rates.get("fun", 0.0) + 0.15 * len(met)
         if not asleep and (intent == "out" or (outp.OUT_ATOM_IDS & set(atoms))):
-            place = outp.place_of_block({"intent": intent, "atoms": atoms, "place": ""})
-            for a in atoms:
-                if a in outp.OUT_ATOMS:
-                    place = outp.OUT_ATOMS[a]
-                    break
-            boost_keys = (outp.OUT_PLACES.get(place or "") or {}).get("traits_boost") or []
+            boost_keys = list(outp.OUT_TRAITS_BOOST)
             if boost_keys and traits:
                 fac = pers.atom_boost_factor(boost_keys, traits)
                 if fac != 1.0:
@@ -3871,8 +3874,9 @@ class WorldState:
         delivered, used_items, sold_items = 0, 0, 0
         self.prune_orders(ag, day)
 
-        # 5) Fiziksel sağlık & hastalık — plansız günde de yaşanır
-        self._step_physical_health(ag, day, events)
+        # 5) Fiziksel sağlık & hastalık — plansız günde donar (Faz 1 B)
+        if not wait_day:
+            self._step_physical_health(ag, day, events)
 
         # 5.5) L4 yaşam amacı ilerlemesi (host; LLM bildiremez)
         goal_res = self._step_life_goal(ag, day, agenda, t, bonds or {}, events)
@@ -3961,7 +3965,7 @@ class WorldState:
             "day": day,
             "me": {
                 "name": character.get("name", ""),
-                "personality": pers.llm_personality(character.get("traits"), character.get("values")),
+                "personality": pers.llm_personality_of(character),
             },
             "state": {
                 "money": ag["money"],
@@ -4061,8 +4065,16 @@ class WorldState:
         assert new_agent_id != old_agent_id, "rebirth requires a new agent_id"
         return self.get_agent(new_agent_id, name=name, archetype=archetype)
 
-    def rebirth_if_ready(self, old_agent_id: str, day: str, existing_ids: set[str]) -> dict | None:
-        """Ölümden REBIRTH_DELAY_DAYS (3 gün) sonra yeni RNG sürekli kişilikli karakter üretir."""
+    def rebirth_if_ready(
+        self,
+        old_agent_id: str,
+        day: str,
+        existing_ids: set[str],
+        *,
+        client=None,
+        birth: dict | None = None,
+    ) -> dict | None:
+        """Ölümden REBIRTH_DELAY_DAYS (3 gün) sonra LLM kişi doğar. LLM yoksa bekler."""
         ag = self.get_agent(old_agent_id)
         if ag["alive"] or ag.get("reborn_as"):
             return None
@@ -4091,8 +4103,25 @@ class WorldState:
             if a.get("alive") and a.get("name")
         }
         name = pick_birth_name(rng, taken)
-        char = born_character(new_id, f"{new_id}|{day}", name)
-        self.rebirth(old_agent_id, new_id, name=name, archetype=char["archetype"])
+        char = born_character(
+            new_id, f"{new_id}|{day}", name, client=client, birth=birth, rebirth=True
+        )
+        if char.get("birth_status") != "born":
+            return None
+        new_ag = self.rebirth(old_agent_id, new_id, name=name, archetype=char["archetype"])
+        new_ag["portrait"] = char.get("portrait") or ""
+        new_ag["passions"] = list(char.get("passions") or [])
+        sat = {}
+        for p in new_ag["passions"]:
+            sat[p] = 60.0
+        new_ag["passion_sat"] = sat
+        if char.get("age") is not None:
+            new_ag["age"] = agem.clamp_age(char["age"], rebirth=True)
+            new_ag["life_stage"] = agem.life_stage(int(new_ag["age"]))
+        if char.get("sleep_need_min") is not None:
+            base = slm.clamp_sleep_need(char["sleep_need_min"])
+            new_ag["base_sleep_need_min"] = base
+            new_ag["sleep_need_min"] = base
         ag["reborn_as"] = new_id
         return char
 
@@ -4397,21 +4426,16 @@ class WorldState:
             ag["career"] = career
             return {"status": "skipped_budget"}
 
-        bias = crm.career_personality_bias(character.get("traits"))
         avoid = self.village_careers_avoid(agent_id)
         prompt = json.dumps({
             "day": day,
             "me": {
                 "name": character.get("name", ""),
-                "personality": pers.llm_personality(character.get("traits"), character.get("values")),
+                "personality": pers.llm_personality_of(character),
                 "age": ag.get("age"),
                 "life_stage": ag.get("life_stage"),
             },
-            "career_bias": {
-                "tone_allowed": bias["tone_allowed"],
-                "allowed_shifts": bias["allowed_shifts"],
-                "role_bias": bias["role_bias"],
-            },
+            "work_rules": {"home_only": True, "internet": True, "real_brands": False},
             "previous_career": crm.summary_for_prompt(career) if career.get("title") else None,
             "avoid": avoid,
         }, ensure_ascii=False, indent=2)
@@ -4428,7 +4452,7 @@ class WorldState:
             ag["career"] = career
             return {"status": "pending", "reason": career["pending_reason"]}
 
-        parsed = crm.parse_llm_career(obj, avoid=avoid, allowed_shifts=bias["allowed_shifts"])
+        parsed = crm.parse_llm_career(obj, avoid=avoid)
         if parsed is None:
             career["status"] = "pending" if career["status"] != "unemployed" else "unemployed"
             career["pending_reason"] = "invalid_response"
@@ -4474,7 +4498,7 @@ class WorldState:
             "career": crm.summary_for_prompt(career),
             "me": {
                 "name": character.get("name", ""),
-                "personality": pers.llm_personality(character.get("traits"), character.get("values")),
+                "personality": pers.llm_personality_of(character),
             },
             "mood": ag.get("mood"),
             "money": ag.get("money"),
@@ -4951,13 +4975,13 @@ Kurallar:
             ag["life_goal"] = goal
             return {"status": "skipped_budget"}
 
-        t = pers.life_axes(character.get("traits"))
+        t = pers.life_axes(character.get("axes") or character.get("traits"))
         surplus = glm.estimate_daily_surplus(ag["money"], float(t.get("work_drive", 0.5)), ag.get("rent_amount", 5000))
         avoid_items = [
             str((g.get("target") or {}).get("item") or "")
             for other in self.data.get("agents", {}).values()
             for g in [glm.normalize_goal(other.get("life_goal"))]
-            if g.get("kind") == "grand_purchase" and (g.get("target") or {}).get("item")
+            if glm.is_money_goal(g) and (g.get("target") or {}).get("item")
         ]
         avoid_items += [
             str(x.get("item") or "")
@@ -4982,7 +5006,7 @@ Kurallar:
                 "day": day,
                 "me": {
                     "name": character.get("name", ""),
-                    "personality": pers.llm_personality(character.get("traits"), character.get("values")),
+                    "personality": pers.llm_personality_of(character),
                     "age": ag.get("age"),
                     "life_stage": ag.get("life_stage"),
                     "retired": bool(ag.get("retired")),
@@ -5024,22 +5048,24 @@ Kurallar:
                 avoid_items=avoid_items,
                 daily_surplus=surplus,
                 life_stage=str(ag.get("life_stage") or ""),
+                health=ag.get("health"),
+                debt=ag.get("debt"),
             )
             if cand is None:
                 last_reason = "invalid_response"
                 previous_error = (
-                    "Önceki yanıt geçersizdi: kind (career_peak|grand_purchase|bond_goal|mastery_project|stability), "
+                    "Önceki yanıt geçersizdi: measure (tier|money|bond|catalog_minutes|health|debt), "
                     "title, why, en az 3 kısa adım içeren milestones listesi ve uygun target alanları zorunlu."
                 )
                 continue
 
             # grand_purchase tekil çakışma: başka sahibi varsa reddet (K10 sahte yok → pending)
-            if cand["kind"] == "grand_purchase":
+            if glm.is_money_goal(cand) and (cand.get("target") or {}).get("unique_id"):
                 uid = str((cand.get("target") or {}).get("unique_id") or "")
                 owner = (self.data.get("unique_items") or {}).get(uid)
                 if owner and owner != agent_id:
                     last_reason = "unique_taken"
-                    previous_error = "Önceki grand_purchase ürünü başka karakterde var; farklı bir ürün veya hedef türü seç."
+                    previous_error = "Önceki para amacı ürünü başka karakterde var; farklı bir ürün veya ölçüt seç."
                     continue
             parsed = cand
             break
@@ -5098,10 +5124,8 @@ Kurallar:
         if ag.get("ai_order_day") == day:
             return {"status": "already_done_today"}
 
-        raw_traits = character.get("traits")
+        raw_traits = character.get("axes") or character.get("traits")
         t = pers.life_axes(raw_traits)
-        rng = _rng_for(f"{day}|{agent_id}|order_cat")
-        insp_cat = rng.choice(ORDER_CATEGORIES)
         # L6: mevsim etiketi sipariş ilhamına girer
         cal_today = self._calendar().get("today") or calm.day_context(day)
         season_tag = str(cal_today.get("catalog_tag") or "")
@@ -5112,11 +5136,10 @@ Kurallar:
                     village_recent.append(o["item"])
         prompt = json.dumps({
             "day": day,
-            "inspiration_category": insp_cat,
             "season_catalog_tag": season_tag,
             "me": {
                 "name": character.get("name", ""),
-                "personality": pers.llm_personality(raw_traits, character.get("values")),
+                "personality": pers.llm_personality_of(character),
             },
             "money": ag["money"],
             "debt": ag["debt"],

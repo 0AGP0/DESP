@@ -28,8 +28,8 @@ def base_home_blocks() -> list[dict]:
     return [
         {"start_min": 600, "dur_min": 60, "intent": "work_desk", "ai": "surf", "atoms": ["pc_surf", "ders"]},
         {"start_min": 660, "dur_min": 30, "intent": "meal", "ai": "none", "atoms": ["ye_masa"]},
-        {"start_min": 700, "dur_min": 40, "intent": "out", "ai": "none", "place": "market",
-         "atoms": ["out_market"], "note": "sut almaya cikti"},
+        {"start_min": 700, "dur_min": 40, "intent": "out", "ai": "none", "place": "Köşe bakkal",
+         "atoms": ["disari"], "note": "sut almaya cikti"},
         {"start_min": 760, "dur_min": 30, "intent": "meal", "ai": "none", "atoms": ["atistir"]},
         {"start_min": 800, "dur_min": 60, "intent": "wind_down", "ai": "none", "atoms": ["kitap", "dinlen"]},
         {"start_min": 870, "dur_min": 20, "intent": "banyo", "ai": "none", "atoms": ["tuvalet", "yika"]},
@@ -42,18 +42,17 @@ def wire(blocks: list[dict]) -> dict:
 
 
 class OutPlacesDictTests(unittest.TestCase):
-    def test_places_have_matching_catalog_atoms(self):
-        for place, meta in outp.OUT_PLACES.items():
-            atom = meta["atom"]
-            self.assertEqual(atom, f"out_{place}")
-            self.assertIn(atom, CATALOG, f"catalog missing {atom}")
-            self.assertEqual(CATALOG[atom]["spot"], "HolDis")
-            self.assertEqual(outp.OUT_ATOMS[atom], place)
+    def test_single_disari_atom_and_no_closed_places(self):
+        self.assertFalse(hasattr(outp, "OUT_PLACES"))
+        self.assertEqual(outp.OUT_ATOM_IDS, frozenset({"disari"}))
+        self.assertIn("disari", CATALOG)
+        self.assertEqual(CATALOG["disari"]["spot"], "HolDis")
+        self.assertNotIn("out_market", CATALOG)
 
-    def test_places_brief_complete(self):
+    def test_places_brief_is_open_place_rule(self):
         brief = outp.places_brief()
-        self.assertEqual(len(brief), len(outp.OUT_PLACES))
-        self.assertTrue(all("place" in r and "atom" in r for r in brief))
+        self.assertEqual(len(brief), 1)
+        self.assertEqual(brief[0]["atom"], "disari")
 
 
 class OutValidatorTests(unittest.TestCase):
@@ -63,7 +62,7 @@ class OutValidatorTests(unittest.TestCase):
     def test_out_without_place_rejected(self):
         b = base_home_blocks()
         del b[2]["place"]
-        b[2]["atoms"] = ["out_market"]  # atom var → place türetilebilir validate_out'ta
+        b[2]["atoms"] = ["disari"]
         # place_of_block atom'dan türetebilir; validate_out_block requires intent out + place from atom
         # So this might PASS. Force fail: wrong atom mix
         b[2]["atoms"] = ["pc_surf"]
@@ -73,19 +72,19 @@ class OutValidatorTests(unittest.TestCase):
 
     def test_out_atom_in_home_block_rejected(self):
         b = base_home_blocks()
-        b[0]["atoms"] = ["pc_surf", "out_market"]
+        b[0]["atoms"] = ["pc_surf", "disari"]
         errs = va.validate(wire(b), CATALOG)
         self.assertTrue(any("out_atom_outside_out_intent" in e for e in errs), errs)
 
     def test_home_atom_in_out_block_rejected(self):
         b = base_home_blocks()
-        b[2]["atoms"] = ["out_market", "dizi"]
+        b[2]["atoms"] = ["disari", "dizi"]
         errs = va.validate(wire(b), CATALOG)
         self.assertTrue(any("out_non_out_atom" in e for e in errs), errs)
 
     def test_out_dur_out_of_range(self):
         b = base_home_blocks()
-        b[2]["dur_min"] = 10  # market min 25
+        b[2]["dur_min"] = 10
         errs = va.validate(wire(b), CATALOG)
         self.assertTrue(any("out_dur" in e for e in errs), errs)
 
@@ -99,9 +98,9 @@ class OutValidatorTests(unittest.TestCase):
         b = base_home_blocks()
         # Insert second and third out — shrink wind_down
         b[4] = {"start_min": 800, "dur_min": 30, "intent": "out", "ai": "none",
-                "place": "park", "atoms": ["out_park"]}
+                "place": "Sahil parkı", "atoms": ["disari"]}
         b.insert(5, {"start_min": 835, "dur_min": 25, "intent": "out", "ai": "none",
-                     "place": "yuruyus", "atoms": ["out_yuruyus"]})
+                     "place": "Dere yolu", "atoms": ["disari"]})
         # fix bath start
         b[6]["start_min"] = 870
         errs = va.validate(wire(b), CATALOG)
@@ -110,7 +109,7 @@ class OutValidatorTests(unittest.TestCase):
     def test_out_meal_mix_rejected(self):
         b = base_home_blocks()
         b[2]["intent"] = "out"
-        b[2]["atoms"] = ["out_market", "ye_masa"]
+        b[2]["atoms"] = ["disari", "ye_masa"]
         # also set place - ye_masa fails as non-out atom
         errs = va.validate(wire(b), CATALOG)
         self.assertTrue(
@@ -118,39 +117,35 @@ class OutValidatorTests(unittest.TestCase):
             errs,
         )
 
-    def test_atom_place_mismatch(self):
+    def test_free_place_name_is_kept(self):
         b = base_home_blocks()
-        b[2]["place"] = "market"
-        b[2]["atoms"] = ["out_park"]
+        b[2]["place"] = "Eski tramvay durağı"
         errs = va.validate(wire(b), CATALOG)
-        self.assertTrue(
-            any("out_atom_place_mismatch" in e or "out_missing_place_atom" in e for e in errs),
-            errs,
-        )
+        self.assertEqual(errs, [])
 
 
 class OutNormalizeTests(unittest.TestCase):
     def test_normalize_fills_place_and_atom(self):
         raw = {
             "blocks": [
-                {"start_min": 700, "dur_min": 40, "intent": "out", "atoms": ["out_kafe"], "note": "x"},
+                {"start_min": 700, "dur_min": 40, "intent": "out", "place": "Liman kahvesi", "atoms": ["disari"], "note": "x"},
             ]
         }
         out = rd.normalize(raw, {"agent_id": "a1"}, "2026-12-12", "")
         blk = out["blocks"][0]
         self.assertEqual(blk["intent"], "out")
-        self.assertEqual(blk["place"], "kafe")
-        self.assertEqual(blk["atoms"], ["out_kafe"])
+        self.assertEqual(blk["place"], "Liman kahvesi")
+        self.assertEqual(blk["atoms"], ["disari"])
         self.assertEqual(blk["ai"], "none")
 
     def test_normalize_adds_atom_from_place(self):
         raw = {
             "blocks": [
-                {"start_min": 700, "dur_min": 40, "intent": "out", "place": "park", "atoms": []},
+                {"start_min": 700, "dur_min": 40, "intent": "out", "place": "Sahil parkı", "atoms": []},
             ]
         }
         out = rd.normalize(raw, {"agent_id": "a1"}, "2026-12-12", "")
-        self.assertEqual(out["blocks"][0]["atoms"], ["out_park"])
+        self.assertEqual(out["blocks"][0]["atoms"], ["disari"])
 
     def test_catalog_brief_excludes_out_atoms(self):
         ids = {r["id"] for r in rd.catalog_brief(CATALOG)}
@@ -169,8 +164,12 @@ class OutNormalizeTests(unittest.TestCase):
             )
         )
         self.assertIn("places", prompt)
-        self.assertEqual(len(prompt["places"]), len(outp.OUT_PLACES))
+        self.assertEqual(len(prompt["places"]), 1)
         self.assertEqual(prompt["out_rules"]["max_blocks"], 2)
+        blob = json.dumps(prompt, ensure_ascii=False) + rd.SYSTEM_PROMPT
+        self.assertNotIn("out_*", blob)
+        self.assertNotIn("places listesindeki id", blob)
+        self.assertIn("disari", blob)
 
 
 class OutPresenceTests(unittest.TestCase):
@@ -187,7 +186,7 @@ class OutPresenceTests(unittest.TestCase):
 
     def test_away_for_minute(self):
         a = wire(base_home_blocks())
-        self.assertEqual(ws.away_for_minute(a, 720), "market")
+        self.assertEqual(ws.away_for_minute(a, 720), "Köşe bakkal")
         self.assertIsNone(ws.away_for_minute(a, 650))
 
     def test_sync_sets_presence_away_and_home(self):
@@ -197,7 +196,7 @@ class OutPresenceTests(unittest.TestCase):
         self.w.sync_room_from_agenda("p1", 720, a, CATALOG)
         ag = self.w.get_agent("p1")
         self.assertEqual(ag["presence"], "away")
-        self.assertEqual(ag["away_place"], "market")
+        self.assertEqual(ag["away_place"], "Köşe bakkal")
         self.assertEqual(ag["current_room"], "Salon")  # donduruldu
         self.w.sync_room_from_agenda("p1", 820, a, CATALOG)
         ag = self.w.get_agent("p1")
@@ -219,7 +218,7 @@ class OutNeedsTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_out_market_raises_fun(self):
+    def test_out_disari_raises_fun(self):
         ag = self.w.get_agent("n1", "Ada", "x")
         ag["needs"]["fun"] = 50
         before = int(ag["needs"]["fun"])
@@ -237,6 +236,12 @@ class OutFirmwareCatalogParity(unittest.TestCase):
     def test_spot_room_holdis_is_hol(self):
         for atom in outp.OUT_ATOM_IDS:
             self.assertEqual(va.atom_room(CATALOG, atom), "Hol")
+
+    def test_place_label_fits_device_buffer(self):
+        long_name = "Eski tramvay durağının arkası ve biraz daha"
+        clipped = outp.clip_place(long_name)
+        self.assertLessEqual(len(clipped), 23)
+        self.assertTrue(clipped)
 
 
 if __name__ == "__main__":

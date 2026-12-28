@@ -3,34 +3,42 @@
   "$id": "https://desp.local/contracts/character.schema.json",
   "title": "DespCharacter",
   "type": "object",
-  "required": ["agent_id", "name", "traits", "archetype"],
+  "required": ["agent_id", "name", "portrait", "axes"],
   "properties": {
     "agent_id": { "type": "string", "minLength": 4, "maxLength": 32 },
     "name": { "type": "string", "minLength": 1, "maxLength": 20 },
     "blurb": { "type": "string", "maxLength": 200 },
-    "archetype": {
-      "type": "string",
-      "enum": ["night_owl", "desk_bee", "socialite", "risk_taker", "planner", "balanced"]
+    "portrait": { "type": "string", "minLength": 8, "maxLength": 400 },
+    "values_text": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 80 },
+      "maxItems": 6
     },
-    "traits": {
+    "passions": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 40 },
+      "maxItems": 4
+    },
+    "axes": {
       "type": "object",
-      "description": "IPIP-NEO 30 facets + chronotype (0..1). Host SSOT: personality.TRAIT_KEYS.",
+      "description": "Hayat eksenleri 0..1. Host SSOT: personality.LIFE_AXIS_KEYS.",
       "required": [
-        "anxiety", "anger", "depression", "self_consciousness", "immoderation", "vulnerability",
-        "friendliness", "gregariousness", "assertiveness", "activity_level", "excitement_seeking", "cheerfulness",
-        "imagination", "artistic_interests", "emotionality", "adventurousness", "intellect", "liberalism",
-        "trust", "morality", "altruism", "cooperation", "modesty", "sympathy",
-        "self_efficacy", "orderliness", "dutifulness", "achievement_striving", "self_discipline", "cautiousness",
-        "chronotype"
+        "orderliness", "sociability", "impulsivity", "risk_tolerance",
+        "spending_drive", "work_drive", "resilience", "chronotype"
       ],
       "additionalProperties": false,
       "patternProperties": {
-        "^(anxiety|anger|depression|self_consciousness|immoderation|vulnerability|friendliness|gregariousness|assertiveness|activity_level|excitement_seeking|cheerfulness|imagination|artistic_interests|emotionality|adventurousness|intellect|liberalism|trust|morality|altruism|cooperation|modesty|sympathy|self_efficacy|orderliness|dutifulness|achievement_striving|self_discipline|cautiousness|chronotype)$": {
+        "^(orderliness|sociability|impulsivity|risk_tolerance|spending_drive|work_drive|resilience|chronotype)$": {
           "type": "number",
           "minimum": 0,
           "maximum": 1
         }
       }
+    },
+    "archetype": { "type": "string", "maxLength": 40 },
+    "traits": {
+      "type": "object",
+      "description": "Eski kayıt uyumu. Yeni doğumda SSOT axes'tir."
     }
   },
   "additionalProperties": true

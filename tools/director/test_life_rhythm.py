@@ -272,8 +272,8 @@ class CloneGateTests(unittest.TestCase):
             "day": "2026-12-25",
             "agent_id": "a1",
             "blocks": [{
-                "start_min": 765, "dur_min": 30, "intent": "out", "place": "yuruyus",
-                "atoms": ["out_yuruyus"],
+                "start_min": 765, "dur_min": 30, "intent": "out", "place": "Dere yolu",
+                "atoms": ["disari"],
                 "note": "Yağmurun ardından hafif serin havada tempolu bir yürüyüş yapıyor",
             }],
         }
@@ -398,27 +398,28 @@ class CriticalLifeFixesTests(unittest.TestCase):
         self.assertLess(ag["money"], 1000)
         self.assertEqual(ag["debt"], 0)
 
-    def test_eczane_requires_payment_and_market_gives_two_portions(self) -> None:
+    def test_out_spend_is_generic_and_does_not_heal_or_stock(self) -> None:
         _, w = self._world()
         ag = w.get_agent("a1")
         ag["money"] = 0
         ag["illness"] = 40
         ag["health"] = 60
-        agenda_ecz = {"blocks": [{"intent": "out", "place": "eczane", "atoms": ["out_eczane"], "start_min": 600, "dur_min": 25}]}
-        w.settle_out_costs("a1", "2026-12-20", agenda_ecz, minute=610)
+        ag["food_stock"] = []
+        agenda = {"blocks": [{"intent": "out", "place": "Liman eczanesi", "atoms": ["disari"], "start_min": 600, "dur_min": 25}]}
+        w.settle_out_costs("a1", "2026-12-20", agenda, minute=610)
         self.assertEqual(ag["illness"], 40)
         self.assertEqual(ag["health"], 60)
+        self.assertEqual(ag["money"], 0)
+        self.assertEqual(ag["food_stock"], [])
 
         ag["money"] = 500
         ag["out_settled_day"] = ""
         ag["out_settled_blocks"] = []
-        w.settle_out_costs("a1", "2026-12-20", agenda_ecz, minute=610)
-        self.assertEqual(ag["illness"], 32)
-        self.assertGreater(ag["health"], 60)
-
-        agenda_mkt = {"blocks": [{"intent": "out", "place": "market", "atoms": ["out_market"], "start_min": 700, "dur_min": 30}]}
-        w.settle_out_costs("a1", "2026-12-20", agenda_mkt, minute=710)
-        self.assertEqual(sum(int(x.get("portions") or 0) for x in ag["food_stock"]), 2)
+        w.settle_out_costs("a1", "2026-12-20", agenda, minute=610)
+        self.assertEqual(ag["illness"], 40)
+        self.assertEqual(ag["health"], 60)
+        self.assertEqual(ag["money"], 460)
+        self.assertEqual(ag["food_stock"], [])
 
     def test_medicine_taken_yesterday_counts_in_next_night_illness_race(self) -> None:
         _, w = self._world()
@@ -456,10 +457,10 @@ class CriticalLifeFixesTests(unittest.TestCase):
                 if u.get("previous_error"):
                     self.saw_prev_err = True
                     return _json.dumps({
-                        "kind": "career_peak", "title": "Zirve", "why": "Büyümek",
-                        "milestones": ["İlk adım", "Orta adım", "Son adım"], "target": {"tier": 4},
+                        "measure": "tier", "title": "Zirve", "why": "Büyümek",
+                        "milestones": ["İlk adım", "Orta adım", "Son adım"], "target": {"value": 4},
                     })
-                return _json.dumps({"kind": "career_peak", "title": "Eksik", "why": "Kısa", "milestones": ["1", "2"], "target": {"tier": 4}})
+                return _json.dumps({"measure": "tier", "title": "Eksik", "why": "Kısa", "milestones": ["1", "2"], "target": {"value": 4}})
 
         c1 = FixOnSecondTry()
         res = w.ensure_life_goal("a1", "2026-12-20", char, c1)
@@ -496,11 +497,11 @@ class CriticalLifeFixesTests(unittest.TestCase):
         ]
         day1 = {"blocks": base_routine + [
             _block("hobi", ["kitap"], 900, 45),
-            _block("out", ["out_park"], 960, 40),
+            _block("out", ["disari"], 960, 40),
         ]}
         day2_varied = {"blocks": base_routine + [
             _block("hobi", ["cizim"], 900, 45),
-            _block("out", ["out_kafe"], 960, 40),
+            _block("out", ["disari"], 960, 40),
         ]}
         day2_clone = {"blocks": list(day1["blocks"])}
         hist = [{
@@ -516,13 +517,13 @@ class CriticalLifeFixesTests(unittest.TestCase):
             {
                 "day": "2026-12-19",
                 "signature_preview": "banyo→hobi→out",
-                "signature": ["banyo:tuvalet+yika", "hobi:kitap", "out:out_park", "sleep:uyu"],
+                "signature": ["banyo:tuvalet+yika", "hobi:kitap", "out:disari", "sleep:uyu"],
             }
         ]
         hint = rpm.director_anti_repeat_hint(hist)
         self.assertIn("Son 3 gün", hint)
         self.assertIn("kitap", hint)
-        self.assertIn("out_park", hint)
+        self.assertIn("disari", hint)
         self.assertNotIn("tuvalet", hint)
 
     def test_daytime_bladder_stays_balanced_with_three_bath_blocks(self) -> None:

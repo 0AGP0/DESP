@@ -1198,9 +1198,13 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(f_stranger["depression"], 0)
         # 2 gün sonra henüz yeniden doğmaz; 3 gün sonra RNG sürekli kişilikle doğar
         self.assertIsNone(self.world.rebirth_if_ready("d1", "2026-12-03", {"d1", "d2", "d3"}))
-        reborn = self.world.rebirth_if_ready("d1", "2026-12-04", {"d1", "d2", "d3"})
+        from birth_fixture import VALID_BIRTH
+        reborn = self.world.rebirth_if_ready(
+            "d1", "2026-12-04", {"d1", "d2", "d3"}, birth=VALID_BIRTH
+        )
         self.assertIsNotNone(reborn)
         self.assertNotEqual(reborn["agent_id"], "d1")
+        self.assertEqual(reborn.get("portrait"), VALID_BIRTH["portrait"])
         self.assertEqual(len(reborn["traits"]), len(__import__("personality").TRAIT_KEYS))
         # K10: yeni doğana host geçmiş/anı cümlesi yazılmaz; isim canlılarla çakışmaz
         self.assertEqual(reborn["digest"], "")
@@ -1210,23 +1214,23 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(ep["ref"], "mourning:close")
         self.assertEqual(ep["text"], "Mira")
 
-    def test_genesis_cast_rng_birth_without_fixture_identity(self):
+    def test_genesis_cast_without_llm_is_pending_not_dice(self):
         import world_sim as ws
+        from birth_fixture import VALID_BIRTH
+        pending = ws.genesis_cast("2026-12-07T04:00:00")
+        self.assertEqual(len(pending), ws.GENESIS_CAST_SIZE)
+        self.assertTrue(all(c.get("birth_status") == "pending" for c in pending))
+        births = [dict(VALID_BIRTH) for _ in range(ws.GENESIS_CAST_SIZE)]
+        cast = ws.genesis_cast("2026-12-07T04:00:00", births=births)
         fixture = json.loads((ROOT / "data/fixtures/cast_v1.json").read_text(encoding="utf-8"))["agents"]
-        cast = ws.genesis_cast("2026-12-07T04:00:00")
-        self.assertEqual(len(cast), ws.GENESIS_CAST_SIZE)
         self.assertEqual(len({c["name"] for c in cast}), len(cast))
         self.assertEqual(len({c["agent_id"] for c in cast}), len(cast))
         for c in cast:
             self.assertEqual(c["digest"], "")
-            self.assertEqual(len(c["traits"]), len(__import__("personality").TRAIT_KEYS))
+            self.assertEqual(c.get("birth_status"), "born")
+            self.assertEqual(c["portrait"], VALID_BIRTH["portrait"])
             self.assertIn(c["name"], ws.BIRTH_NAMES)
             self.assertNotIn(c["blurb"], {f["blurb"] for f in fixture})
-        self.assertEqual(cast, ws.genesis_cast("2026-12-07T04:00:00"))
-        self.assertNotEqual(
-            [c["traits"] for c in cast],
-            [c["traits"] for c in ws.genesis_cast("2026-12-08T04:00:00")],
-        )
 
     def test_cross_module_connections_episodes_discovery_wall_surf_catalog(self):
         import memory_summarizer as ms_sum
@@ -1279,11 +1283,12 @@ class WorldSimTests(unittest.TestCase):
         social.apply_tone("a1", "a2", "warm", day="2026-12-02")
         self.assertGreater(social.bond_of("a1", "a2"), ss.DAILY_TONE_CAP_POS)
 
-        # 2) Sipariş prompt'unda inspiration_category + köydeki son ürünler (avoid_items) gider
+        # 2) Sipariş prompt'unda kapalı ilham kategorisi yok; köydeki son ürünler (avoid_items) gider
+        self.assertFalse(hasattr(self.ws, "ORDER_CATEGORIES"))
         self.world.place_order("a1", "2026-12-01", "EskiÇarşı", "Antika Pusula", 900)
         client = FakeClient([json.dumps({"order": {"shop": "SesAtölyesi", "item": "Retro Caz Plağı", "price": 750, "reason": "müzik"}})])
         self.world.generate_ai_order("a2", "2026-12-01", {"name": "Kaan", "traits": {}}, "", client)
-        self.assertIn("inspiration_category", client.users[0])
+        self.assertNotIn("inspiration_category", client.users[0])
         self.assertIn("Antika Pusula", client.users[0])
 
         # 3) Özetleyici prompt'u ham agent_id yerine karakter adlarını geçirir

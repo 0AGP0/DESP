@@ -65,7 +65,7 @@
     "pet": {
       "type": ["object", "null"],
       "properties": {
-        "kind": { "type": "string", "enum": ["cat", "dog", "fish", "rabbit"] },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 40 },
         "name": { "type": "string" },
         "fed_today": { "type": "boolean" }
       },

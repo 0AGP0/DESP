@@ -17,12 +17,14 @@
 | K6 | **Ölüm yeri:** Hayatını sonlandırdığı anda bulunduğu oda, tek ekranda `DeadFloor` (eski EndLife) ile gösterilir. Ölüm holda gerçekleşirse hol `DeadFloor` alır. |
 | K7 | **Hafıza zorunlu.** Yaşananlar (surf, DM, sipariş, kira, uyku) hatırlanır; Director + Session prompt’una girer. |
 | K8 | **Sosyal ağ = ortak görsel akış + profil + asıl bağ 1:1 DM.** Desp’ler hayattan bilinçli post atar (caption + serbest `image_query` → stok CDN URL gömülür; indirme/etiket enum/Google scrape yok). Beğeni kural tabanlı; yorum LLM batch + sıkı günlük tavan. Tek global grup sohbeti yok. **Web:** kişisel Hayat/DM/anı vs ortak Feed/Dünya; layout seçimi §10.8. |
-| K10 | **Sahte içerik yok (no-fallback).** LLM üretemezse şablon/fixture ile doldurulmaz. Plan `pending` kalır; cihaz son onaylı planı oynatır (yoksa boş pozisyon bekler). Session paketi `pending` kalır, kuyruk yeniden dener; web “bekliyor” gösterir. |
+| K10 | **Sahte içerik yok (no-fallback).** LLM üretemezse şablon/fixture ile doldurulmaz. Plan `pending` kalır; cihaz son onaylı planı oynatır (yoksa boş pozisyon bekler). Session paketi `pending` kalır, kuyruk yeniden dener; web “bekliyor” gösterir. Plansız günde (28 Aralık 2026) ihtiyaç ve hastalık donar. |
 | K9 | **Kullanıcı butonu yok.** Sipariş/ilişki/ölüm tamamen sistem+LLM; kullanıcı yalnız izler (web). |
 | K11 | **Oyun saati = gerçek saat (1× ölçek).** 1 oyun dakikası = 1 gerçek dakika; sistem canlı çalışır, günler önceden toplu üretilip oynatılmaz. Gün 0–1439 dk. Hızlandırma (DEV) üretimde yok. |
 | K12 | **Beyin sunucuda, cihaz gövdede.** Karakter, hafıza, LLM, mesajlar, sipariş ve ölüm hub'da yaşar. ESP32 yalnız günün planını ve oturum zaman çizelgesini (poz, kanal, saat) alır; mesaj metni, API anahtarı ve hafıza cihazda tutulmaz. Hub yoksa son onaylı plan oynar (K10). **Cihaz kapalıyken karakter hub'da yaşamaya devam eder** (oturumlar, DM, olaylar sürer); cihaz yalnız gövdedir. |
 
 **Drift notu:** Cihaz chat UI / IRL kahve / kullanıcı butonu ile “care” — iptal. Sosyal K8; ölüm K6; hafıza K7.
+
+**Atom / içerik (28 Aralık 2026):** Host dünya atomunu, ihtiyacı, odayı, katalog eylemini, saati ve para fiziğini tutar. Yapay zekâ kişiyi, tutkuyu, amacı, mesleği, hayvanı, dışarı yer adını, siparişi ve kültür içeriğini yazar. Kapalı içerik listesine satır eklemek ürün güncellemesi değildir. LLM üretemezse K10: bekler; zar veya şablon kişi doğmaz.
 
 ---
 
@@ -127,12 +129,12 @@ Her modül aynı şablonda. **“Sonra bakarız” yok.**
 |--|--|
 | **İş** | Cihaza yapışık tekil kimlik; her kullanıcı aynı günü izlemez |
 | **Kanıt** | Bağlanma kişisel isim/gelişim ister (Donath; generative Tamagotchi); LOVOT memory continuity |
-| **Veri (host SSOT)** | Cast `traits`: IPIP-NEO 30 facet + `chronotype` (`tools/director/personality.py`, `data/ipip_neo_30.json`). Hayat formülleri `life_axes()` ile 8 davranış eksenine iner. Eski 8/6 migrate + writeback. |
+| **Veri (host SSOT)** | Doğum LLM (`tools/director/birth_model.py`): `portrait`, `values_text`, `passions`, `age`, `sleep_need_min`, `axes` (8 hayat ekseni, 0–1). Formüller `life_axes()` okur. IPIP 30 çubuk yeni doğumda SSOT değildir. |
 | **Cihaz** | Yerel kişilik doğumu yok (K12). Kimlik: SoftAP/bind → NVS `desp_hub` (`agent_id`, `device_secret`). Eski `desp_chr` arşivlendi. |
-| **Sahip** | Host: `personality.py` + cast; cihaz: `hub_device` (bağlama) |
-| **Kırılma** | Hub kaydı / claim silinirse yeniden SoftAP+bind; kişilik hub’da kalır |
-| **Kabul** | Reboot sonrası aynı bind id; kişilik cast’te (IPIP) |
-| **Durum** | ✅ host SSOT; ESP body-only |
+| **Sahip** | Host: `birth_model.py` + `personality.py` + cast; cihaz: `hub_device` (bağlama) |
+| **Kırılma** | LLM yok/bozuk → kimlik `pending` (K10); zar kişilik yok. Hub kaydı / claim silinirse yeniden SoftAP+bind |
+| **Kabul** | Reboot sonrası aynı bind id; kişi yazısı ve eksenler cast’te |
+| **Durum** | 28 Aralık 2026: doğum LLM; ESP body-only |
 
 ---
 
@@ -367,7 +369,7 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 | Oda kümesi | `Yatak`, `Salon`, `Banyo`, `Hol` (`DespRoom`) |
 | Ekran | 1 ekran. Görünen oda = agent’ın bulunduğu oda. Agent ölü ise o odada `DeadFloor` |
 | Oda geçişi | Her zaman Hol üzerinden (Yatak↔Hol↔Salon, Hol↔Banyo). Geçiş atomu `GoRoom` ≈400 ms; ekranda hol karesi kısa görünür |
-| Ev kapısı | `HolDis` — Hol sol duvarı. Kargo/teslimat yalnız buradan (`teslimat` = `Take`, ≈600 ms) |
+| Ev kapısı | `HolDis` — Hol sol duvarı. Kargo/teslimat yalnız buradan (`teslimat` = `Take`, ≈600 ms). Dışarı: tek katalog atomu `disari`; yer adı serbest (cihaz etiketi ≤24). OLED ev penceresidir: dışarı sahnesi yok, Hol kapı / away ipucu. `presence=away`. Web “Dışarıda · yer”. |
 | Pencere | Yatak (`Window`) ve Salon (`SalonWindow`) ambient; ayrı pencere ekranı yok |
 | Ölüm | Karar anındaki oda DeadFloor alır (Hol’de ölüm → Hol DeadFloor) |
 
@@ -413,20 +415,20 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 | Birikim hedefi | Bütçeyi aşan kurgusal AI sipariş arzusu (≤25.000) reddedilmek yerine `savings_goal` olur; düzenli karakter kira rezervini koruyup biriktirir, nakit yetince otomatik sipariş verir. |
 | Yatırım | Kira rezervi ve birikim hedefi üstündeki fazladan düzenli/risk alan karakter yatırım yapar; günlük getiri/nadiren büyük oynama; kira sıkışınca otomatik çeker. |
 | Kumar | Dürtüsellik + risk toleransı + ruh haline göre oturum (100–1000 bahis, house edge ~%58 kayıp, kayıp kovalama); kazanç/kayıp mood düşüncesi ve hafıza olayı üretir. |
-| Mağaza & Sipariş | **Tamamen kurgusal, oyun içi mağazalar.** Ürün ve fiyat AI tarafından belirlenir. Teslimat `HolDis` üzerinden, ertesi gün teslim (T10). |
+| Mağaza & Sipariş | **Tamamen kurgusal, oyun içi mağazalar.** Ürün, mağaza ve fiyat AI tarafından belirlenir; host fiyatı sıkıştırır. İlham kategorisi listesi yok. Teslimat `HolDis` üzerinden, ertesi gün teslim (T10). |
 | Envanter | Web’de liste: sipariş tarihi, `oda`/`dolap` yerleşimi, yaşam döngüsü (`yolda` → `teslim` → `kullanıldı`), borç/kira sıkışmasında eşya satışı (`satıldı`, %50 değer), aktif birikim hedefi, yatırım ve kumar özeti. |
-| Evcil hayvan (Pet) | `kedi` / `köpek` / `tavşan` / `balık` sahiplenme (`1000–4000`), günlük mama gideri (`25–75`), bakım/sevgi (mood↑, fun↑); parasızlık veya ağır depresyonda ihmal → evcil ölümü ve ağır travma/depresyon. |
+| Evcil hayvan (Pet) | Tür ve ad yapay zekâ yazar. Host bakım sınıfına göre fiyat, mama, ömür, veteriner üretir ve sıkıştırır. Bakım/sevgi (mood↑, fun↑); parasızlık veya ağır depresyonda ihmal → evcil ölümü ve ağır travma/depresyon. Kapalı tür listesi yok. |
 
 ### 10.5 Kişilik, Sağlık, Psikoloji ve Ölüm (M3, M10, K6 — 1 Ara 2026 onaylı)
 
 | Alan | Karar |
 |------|-------|
-| Sürekli kişilik (M3) | Sabit arketip şablonu yok. Saklama: IPIP-NEO **30 facet + chronotype** (0–1) + ince **10 değer** (`cast.values`). Hayat: `life_axes()` → 8 davranış ekseni; değerler kumar/lüks/DM olayında thought (çelişki/uyum). GARP çipler (max 6) + değer çipleri (max 2) + `punch_line` + `daily_plan_guidance` (soft-life host baskı notu dahil). UI: uç çipler (30 şerit yok); meslek `career_personality_bias` life axes (§13.5). |
+| Sürekli kişilik (M3) | Sabit arketip şablonu yok. Doğum LLM kişi yazısı, değer cümleleri, tutkusu, yaşı, uyku ihtiyacı ve 8 hayat eksenini verir. Host yaşı 20–44 / yeniden doğum 20–26, uykuyu 390–480 sıkıştırır. `life_axes()` formül arayüzüdür. UI kişi cümlelerini gösterir. Meslek kapısı kişilik tonundan çıkmaz (§13.5). K10: doğum fail → pending. |
 | Fiziksel sağlık | İhtiyaçlar her gün ajandaya göre güncellenir. Uzun süreli açlık/uykusuzluk/hijyen eksikliği `illness` biriktirir; `immunity` ile yarışır. Dinlenme ve ilaç ilerlemeyi yavaşlatır. Fiziksel ölüm: `illness ≥ 100` veya (`health ≤ 5` ve 72 sa `health ≤ 15`). |
 | Psikoloji (Mood & Depresyon) | Zamanlı düşünceler (`thoughts[]`) → `mood_target` → asimetrik hızla `mood` (düşüş `1 - resilience` ile hızlı, çıkış yavaş). Uzun süreli düşük mood `depression` (0–100; `none`/`mild`/`moderate`/`severe`) biriktirir. Depresyon iş verimini, sosyal başlatma oranını ve Director planını doğrudan etkiler. |
 | Vitality | Bileşik gösterge: `0.6 * health + 0.4 * mood` (0–100). |
 | Krizde AI kararıyla `end_life` | Yalnız `depression ≥ 80` **ve** `severe_crisis_days ≥ 3` olduğunda `crisis_eligible=True`. Otomatik/şablon karar **yasak (K10)**; LLM karakteri `struggle` (toparlanmaya çalış) veya soyut `end_life` (yöntem/betimleme yok) seçer. |
-| Ölüm sonrası | `death_room = current_room` (`DeadFloor`, K6), `death_cause` (`physical_neglect` / `crisis_decision`), hayattaki arkadaşlara yas/mood/depresyon etkisi (`notify_death_to_peers`), web memorial, `alive=false`, ajanda durur; 3 gün sonra RNG sürekli kişilikle yeni doğum (`rebirth_if_ready`, yeni `agent_id`, eski bağlar miras değil). Kullanıcının verdiği isim korunur; claim/izleme/cihaz anahtarları halefe taşınır, eski satırda null (§10.7). |
+| Ölüm sonrası | `death_room = current_room` (`DeadFloor`, K6), `death_cause` (`physical_neglect` / `crisis_decision`), hayattaki arkadaşlara yas/mood/depresyon etkisi (`notify_death_to_peers`), web memorial, `alive=false`, ajanda durur; 3 gün sonra LLM ile yeni doğum (`rebirth_if_ready`, yeni `agent_id`, eski bağlar miras değil). Kullanıcının verdiği isim korunur; claim/izleme/cihaz anahtarları halefe taşınır, eski satırda null (§10.7). LLM yoksa halef kimliği pending kalır. |
 
 ### 10.6 Hafıza (M8, K7)
 
@@ -454,7 +456,7 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 | Adım | Karar |
 |------|-------|
 | İlk boot | `cast.json` yok → 7 **boş slot** (`hub/ownership.empty_slot`): isim yok, `life_started=false`, `claim_token` dolu. Boş slot dünyaya girmez (world/social/DM/Director/feed/özet yok). Önceki dünyanın ajan, sosyal, DM, akış, anıt ve plan izleri silinir veya kenara alınır (`out/day.pre-genesis-*`). Bekleyen claim bağlantıları hub açılışında loglanır; admin `GET /api/admin/claims`. |
-| İsim kapısı (K9 kurulum istisnası) | `/web/app.html?claim=<claim_token>` → isim formu → `POST /api/claim/<claim_token>` `{name}`. 2–16 harf (boşluk/tire/kesme), büyük-küçük harf duyarsız benzersiz. İsim verilince RNG kişilik doğar, `life_started=true`, `viewer_token` üretilir, world agent oluşur; aynı gün motor yeniden kurulup yeni hayat bugüne katılır. İsim bir kez verilir. |
+| İsim kapısı (K9 kurulum istisnası) | `/web/app.html?claim=<claim_token>` → isim formu → `POST /api/claim/<claim_token>` `{name}`. 2–16 harf (boşluk/tire/kesme), büyük-küçük harf duyarsız benzersiz. İsim verilince LLM kişi doğar; başarıda `life_started=true`, `viewer_token` üretilir, world agent oluşur. LLM yoksa kimlik pending, zar yok. İsim bir kez verilir. |
 | İzleme | `?view=<viewer_token>` veya `Authorization: Bearer <viewer_token>` → yalnız o Desp’in Ev/DM/detayı. Admin `DESP_HUB_TOKEN` hepsini görür. İkisi de yoksa Ev/DM/detay 401; `/api/agents` yalnız özet (isim, `life_started`, `alive`). Fixture hub (`cast_path` verilmiş, token yok) eski açık davranışta kalır (test/probe). |
 | Cihaz bağlama | `POST /api/device/bind` `{claim_token veya viewer_token, device_id}` → `device_secret`. Sır tanımlıysa `/sync` ve `/heartbeat` `X-Device-Secret` (veya `?device_secret=` / JSON) ister; sahiplenilmiş ama bağlanmamış Desp senkron vermez. Sırsız eski fixture Desp’leri eskisi gibi çalışır. Claim öncesi bağlanan cihaz `pending_name` alır. |
 | Rebirth devri | Halef satıra isim + tüm anahtarlar taşınır; ölü kimlikle gelen cihaza `/sync` `successor: {agent_id, device_secret}` döner. |
@@ -601,7 +603,7 @@ K9: kullanıcı yalnız izler. Tek istisna kurulumdaki isim formudur (§10.7).
 - **Sonuç ve riskler:**
   1. Ücretsiz katmanda gönderilen içerik Google tarafından ürün geliştirmede kullanılabilir. 7 test karakteri ve kurgusal içerik için bu kabul edilmiştir.
   2. Ücretsiz limitler Google tarafından değiştirilebilir ve "garanti edilmez". Limit düşerse oturumlar atlanır (K10); sahte içerik üretilmez, başka model/katmana kendiliğinden geçilmez.
-  3. Gerçek kullanıcı verisinin ücretsiz katmandan geçmesi bu karara göre yasaktır; kullanıcı gelirse karar yeniden açılır.
+  3. Gerçek kullanıcı verisinin ücretsiz katmandan geçmesi 28 Kasım’da yasaktı. 28 Aralık 2026 hediye kararı: ücretsiz katman kalır, risk kabul edildi. Ücretli katmana kendiliğinden geçilmez.
 
 ### 12.3 Mesaj yoğunluğu
 
@@ -646,13 +648,13 @@ K9: kullanıcı yalnız izler. Tek istisna kurulumdaki isim formudur (§10.7).
 
 **Durum: L1 tamamlandı (çevrimdışı + canlı hub).** Kod: `tools/director/sleep_model.py`, `world_sim._step_sleep`, `messaging` gece dilimi, `validate_agenda` (uyku + öğün atomu). Testler: `test_sleep.py` 29. Canlı: sleep probe + advers 2× hub günü (`live_hub_day_probe.py`, 2026-12-03): Director 7/7×2, uyku muhasebesi aktif, digest'te ham ID yok. Hub `tick_now` K10 retry `pq.DEFAULT_MAX_CYCLES` düzeltmesi.
 
-**Karar AI'da:** Director yatış ve uyanışı `guidance.sleep_pref_min` / `wake_pref_min` ± 90 dk içinde seçer; mutlak güvenlik 18:00–23:59 kalır. Gece vardiyası kendi `sleep_pref`ini kullanır. Sabit "8 saat" yok; validator minimum uyku süresi istemez. Yapısal kural: gün tek `sleep` bloğuyla biter, `start+dur ≤ 1440`.
+**Karar AI'da:** Director yatış ve uyanışı o günün haline göre seçer. 28 Aralık 2026 hediye kararı: sabit saat penceresi yok; 16:40 ancak gün hali varsa kabul edilir, saat erken diye plan reddedilmez. Oynatma planı izler. Gece vardiyası kendi `sleep_pref`ini kullanır. Sabit "8 saat" yok; validator minimum uyku süresi istemez. Yapısal kural: gün tek `sleep` bloğuyla biter, `start+dur ≤ 1440`.
 
 **Hesap (host):**
 - `time_in_bed = (1440 − dünkü_yatış) + bugünkü_uyanış`, [0, 960] ile sınırlı. İlk gün borç hesaplanmaz.
 - `uyku_verimi` = 0,95 taban; yatıştan önceki 60 dk'da ekran atomu (`pc_surf`, `scroll`, `tel_chat`, `dizi`) −0,05; 16:00 sonrası `kahve` −0,08; depresyon ≥ 50 −0,10; hastalık ≥ 40 −0,05; [0,70, 0,95] aralığına sıkılır.
 - `asleep = time_in_bed × verim + şekerleme` (`nap`/`sekerleme` blokları, en fazla 2, her biri ≤ 90 dk).
-- `sleep_debt_min = clamp(borç + ihtiyaç − asleep, −120, 1440)`. İhtiyaç karaktere özgüdür: 390–480 dk, doğumda RNG (`sleep_need_for`). Fazla uyku −120 kredi ile sınırlıdır.
+- `sleep_debt_min = clamp(borç + ihtiyaç − asleep, −120, 1440)`. İhtiyaç karaktere özgüdür: 390–480 dk, doğum LLM verir, host sıkıştırır. Fazla uyku −120 kredi ile sınırlıdır.
 - Uyku bloğu dışındaki gece dilimi (yatış ile uyanış arası) DM planlamasında `sleep` sayılır; bu saatlerde oturum başlamaz (`messaging`).
 - `dur_min` uyku süresi değildir; prompt bunu açıkça söyler. Gece dilimi yatış ve uyanıştan türetilir.
 
@@ -695,7 +697,7 @@ K9: kullanıcı yalnız izler. Tek istisna kurulumdaki isim formudur (§10.7).
 
 **Uygulanan:**
 - Ölçek: `AGE_DAYS_PER_YEAR = 30`. Takvim 1:1 (§13.8).
-- Başlangıç yaşı: deterministik RNG 20–44; yeniden doğum 20–26 (`-r` id).
+- Başlangıç yaşı: doğum LLM, host sıkıştırır 20–44; yeniden doğum 20–26. Slot hash yok.
 - Evreler: `genç_yetişkin` / `yetişkin` / `orta_yaş` / `yaşlı` → Director guidance + DM state.
 - Doğum günü: 30 günde bir; sleep_need −2 (taban 360); trait drift tavan ±0,15; hub/run_day wall+episode.
 - 55+: bağışıklık tavanı düşer, günlük sağlık gideri 40 (65+: 80); ödenmezse health −2.
@@ -707,9 +709,9 @@ K9: kullanıcı yalnız izler. Tek istisna kurulumdaki isim formudur (§10.7).
 
 ### 13.5 Hayali meslek ve kariyer (L3) — tamamlandı (3 Ara 2026; kimlik uyumu 14 Ara 2026)
 
-**Üretim:** Doğumda / işsizlikte 1 LLM çağrısı (`WorldState.generate_career` / `ensure_career`). Girdi: GARP `descriptors`, yaş, host `career_bias` (`tone_allowed` ordinary|quirky|absurd, `allowed_shifts`, `role_bias`), dünya kuralı (evden / internet; gerçek marka yok), `avoid` (kadrodaki title/employer). Absürt zorunlu değil — uç kişilikte izin; dengeli karakterde sıradan home-office tercih.
+**Üretim:** Doğumda / işsizlikte 1 LLM çağrısı (`WorldState.generate_career` / `ensure_career`). Girdi: kişi yazısı, yaş, dünya kuralı (evden / internet; gerçek marka yok), `avoid` (kadrodaki title/employer). Ton ve vardiya kişilik kapısından geçmez. Gece işi uyku ile çatışır; bu fiziktir.
 
-**Çıktı (şema):** `title`, `employer` (özgün kurum), `field`, `description` ≤200, `shift` ∈ allowed_shifts ∩ {gündüz, gece, esnek}, `tier_names[5]`, `skill_name`, `fit_reason` ≤120 (kişilik→iş).
+**Çıktı (şema):** `title`, `employer` (özgün kurum), `field`, `description` ≤200, `shift` ∈ {gündüz, gece, esnek}, `tier_names[5]`, `skill_name`, `fit_reason` ≤120 (kişilik→iş).
 
 **Mekanik (uygulanan, host sabit):**
 - Saatlik ücret = `TIER_PAY[kademe] × SHIFT_MULT × verim`; kademeler 400 / 500 / 625 / 750 / 900.
@@ -727,17 +729,9 @@ K9: kullanıcı yalnız izler. Tek istisna kurulumdaki isim formudur (§10.7).
 
 ### 13.6 Yaşam amacı (L4) — tamamlandı (3 Ara 2026)
 
-**Tür kümesi (host sabit enum, 5 tür):**
+**Ölçüt (dünya niceliği, 28 Aralık 2026):** Amaç türü kapalı liste değildir. Yapay zekâ başlık, neden, basamak ve ölçüt yazar. Host yalnız şu nicelikleri ölçer: `tier`, `money`, `bond`, `catalog_minutes`, `health`, `debt`. Uymayan ölçüt reddedilir; sahte amaç yazılmaz.
 
-| Tür | Örnek (LLM kurgusu) | Host ölçütü |
-|-----|--------------------|-------------|
-| `career_peak` | "Gece Ağı'nın en profesyonel nöbetçisi olmak" | kademe ≥ hedef |
-| `grand_purchase` | "Dünyada tek olan Gümüş Sessizlik Plağı'na sahip olmak" | nakit ≥ fiyat; `unique_items` tekil kayıt |
-| `bond_goal` | "X ile en yakın dost olmak" | bond ≥ eşik, N gün sürdürme |
-| `mastery_project` | "Bir yıl içinde kendi çevrimiçi atlasını bitirmek" | atom dakika/saat birikimi |
-| `stability` | "Borçsuz, sağlıklı, dengeli yaşamak" | borç 0, sağlık ≥ eşik, N gün |
-
-**Üretim (uygulanan):** Doğum, yaş evresi geçişi, tamamlanma/kayıp → `ensure_life_goal` / `generate_life_goal` (1 LLM). Çıktı: `kind`, `title`, `why` ≤160, `milestones[3–5]`, `target`. `grand_purchase` fiyatı `clamp_purchase_price` ile ~60–400 günlük birikim bandına sıkıştırılır. K10: fail → `pending`.
+**Üretim:** Doğum, yaş evresi geçişi, tamamlanma/kayıp → `ensure_life_goal` / `generate_life_goal` (1 LLM). Çıktı: `title`, `why` ≤160, `milestones[3–5]`, `measure`, `target`. Para ölçütünde fiyat `clamp_purchase_price` ile sıkışır. K10: fail → `pending`.
 
 **Mekanik (uygulanan):**
 - İlerleme yalnız host'ta (`evaluate_day`); LLM bildiremez.
@@ -798,7 +792,7 @@ K9: kullanıcı yalnız izler. Tek istisna kurulumdaki isim formudur (§10.7).
 ### 13.10 Hafıza bölümleri, evcil döngüsü, ilişki, tekrar (L7) — tamamlandı (3 Ara 2026)
 
 - **Hafıza:** günlük digest → haftalık özet (host rollup, Pazar) → **yıllık bölüm** (doğum günü, 1 LLM çağrısı, ≤400 karakter, K10). Retrieval: son digest + son 2 haftalık + son yıllık bölüm + yaşam amacı + 3 bond notu (sabit boyut). Web "Anılar" zaman çizelgesi.
-- **Evcil yaşam döngüsü:** türe göre ömür oyun yılında (30 gerçek gün birimi: kedi 15, köpek 13, tavşan 9, balık 4); yavru/yetişkin/yaşlı; yaşa bağlı veteriner; doğal ölüm + ihmal; yas ≥5 gün; kişilik↔tür uyumu mood bonusunu ölçekler; anılara kayıt.
+- **Evcil yaşam döngüsü:** tür ve ad serbest; host bakım sınıfından ömür/mama/fiyat üretir; yavru/yetişkin/yaşlı; yaşa bağlı veteriner; doğal ölüm + ihmal; yas ≥5 gün; anılara kayıt.
 - **İlişki:** bond ≥90 `sırdaş`; aynı gün iki `hurt` → çatışma açık konusu; 7 gün onarılmazsa bond tavanı 70; warm ile onarım; çiftin 1 satırlık ilişki unvanı LLM'den; doğum günü peer bond +1.
 - **Tekrar metrikleri:** DM 3-gram (14 gün), ajanda atom benzerliği (7 gün), sipariş kategori yoğunluğu, açık konu yaşı → `report.json` eşikli. Director'a son 3 gün ipucu; birebir aynı ajanda 3 gün üst üste reddedilir. Ek kapı: son 3 günden herhangi biriyle atom imza Jaccard ≥ 0.85 ise `agenda_similar` reddi. Sabah bakımı + öğün + iş tekrarı eşiğin altındaysa serbest.
 
@@ -812,4 +806,4 @@ Yeni çağrılar: meslek (doğum + işsizlik), hedef (doğum/evre/bitiş), yıll
 2. Yaşlılıktan doğal ölüm **var** (70+).
 3. Tekil ürün çatışması (başkası alırsa hedef kaybedilir) **var**.
 4. İşten çıkarılma **var**.
-5. Yaşam amacı tür kümesi: 5 tür (yukarıdaki tablo).
+5. Yaşam amacı ölçütü dünya niceliğidir: kademe, para, bağ, katalog dakikası, sağlık, borç.

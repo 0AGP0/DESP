@@ -14,8 +14,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import personality as pers  # noqa: E402
-
 TIER_PAY = (400, 500, 625, 750, 900)
 XP_THRESHOLDS = (0, 60, 180, 400, 800)  # index = kademe-1 için minimum XP
 SHIFT_MULT = {"gündüz": 1.0, "gece": 1.15, "esnek": 0.95}
@@ -26,21 +24,17 @@ UNEMPLOYED_REHIRE_DAYS = 2
 MAX_TIER = 5
 VALID_TONES = frozenset({"ordinary", "quirky", "absurd"})
 
-CAREER_SYSTEM = """Evden çalışan bir karakter için kişiliğine uyan bir meslek ve kurum oluştur.
+CAREER_SYSTEM = """Evden çalışan bir karakter için kişi yazısına uyan bir meslek ve kurum oluştur.
 
 Kurallar:
 - Karakter evden çıkmaz; işi internet/ev bilgisayarı/telefon üzerinden yapılır.
-- Meslek, verilen descriptors ve career_bias.role_bias ile açıklanabilir olsun; rastgele süs değil.
-- tone_allowed=ordinary → günümüz home-office meslekleri tercih (çeviri, destek, muhasebe yardımcı, içerik düzenleme, uzaktan müşteri yazışması, veri denetimi, tasarım, eğitim…). Absürt unvan zorunlu değil; özgün kurum adı yeter.
-- tone_allowed=quirky → alan veya kurum biraz niş/tuhaflaşabilir; yine evden/internet.
-- tone_allowed=absurd → yalnız bu izin varken unvan/alan belirgin absürt olabilir; yine evden.
-- shift yalnız career_bias.allowed_shifts içinden seç.
-- Düşük çalışma azmi (role_bias'ta hafif tempo) → “zirve/yıldız/kaçınılmaz” dili yok.
+- Unvan, kurum, alan ve vardiya serbesttir; kişilik ton kapısı yoktur.
+- shift: gündüz, gece veya esnek.
 - Gerçek şirket/marka kopyalama; distopya/gözetim cehennemi varsayılanı yok.
 - avoid listesindeki title/employer/field değerlerini tekrarlama.
 - tier_names tam 5 basamak (junior → zirve), Türkçe, kısa.
 - description: mesleğin ne olduğu ve gün içinde ne yaptığı, 1–2 sade cümle (max 190 karakter).
-- fit_reason: kişilik → bu iş, max 120 karakter, Türkçe.
+- fit_reason: kişi → bu iş, max 120 karakter, Türkçe.
 - Metinde ASLA "kurgusal", "hayali", "simülasyon", "oyun", "yapay" kullanma.
 - Yalnızca JSON döndür.
 
@@ -75,53 +69,6 @@ def empty_career() -> dict[str, Any]:
     }
 
 
-def career_personality_bias(raw_traits: dict | None) -> dict[str, Any]:
-    """Kişilik → meslek üretim bias'ı (tone, vardiya, rol eğilimi)."""
-    # Tone sayacı life axes üzerinde (30 facet'te herkes absurd olmasın)
-    t = pers.life_axes(raw_traits)
-    axis_keys = [k for k in pers.LIFE_AXIS_KEYS if k != "chronotype"]
-    extremes = sum(1 for k in axis_keys if abs(t[k] - 0.5) >= 0.30)
-    chaos = (t["impulsivity"] + t["risk_tolerance"]) / 2.0
-    if extremes >= 4 or (extremes >= 3 and chaos >= 0.65):
-        tone = "absurd"
-    elif extremes >= 2:
-        tone = "quirky"
-    else:
-        tone = "ordinary"
-
-    chrono = t["chronotype"]
-    if chrono >= 0.65:
-        allowed_shifts = ["gece", "esnek"]
-    elif chrono <= 0.35:
-        allowed_shifts = ["gündüz", "esnek"]
-    else:
-        allowed_shifts = ["gündüz", "gece", "esnek"]
-
-    role_bias: list[str] = []
-    if t["sociability"] >= 0.65:
-        role_bias.append("insan ve iletişim odaklı uzaktan iş")
-    elif t["sociability"] <= 0.35:
-        role_bias.append("yalnız ve derin odak isteyen iş")
-    if t["orderliness"] >= 0.65:
-        role_bias.append("süreç, kalite veya operasyon düzeni")
-    elif t["orderliness"] <= 0.35:
-        role_bias.append("esnek ve yaratıcı tempo")
-    if t["work_drive"] <= 0.35:
-        role_bias.append("hafif tempo; zirve/yıldız dili yok")
-    elif t["work_drive"] >= 0.65:
-        role_bias.append("çalışkan ve ilerleme odaklı")
-    if t["risk_tolerance"] >= 0.65 and t["impulsivity"] >= 0.60:
-        role_bias.append("spekülatif veya değişken alan izni")
-
-    return {
-        "tone_allowed": tone,
-        "allowed_shifts": allowed_shifts,
-        "role_bias": role_bias,
-        "descriptors": pers.describe_traits(raw_traits),
-        "extremes": extremes,
-    }
-
-
 def normalize_career(raw: dict | None) -> dict[str, Any]:
     c = empty_career()
     if not isinstance(raw, dict):
@@ -148,7 +95,8 @@ def parse_llm_career(
     avoid: list[dict] | None = None,
     allowed_shifts: list[str] | frozenset[str] | None = None,
 ) -> dict[str, Any] | None:
-    """LLM çıktısını doğrular; geçersizse None (K10)."""
+    """LLM çıktısını doğrular; geçersizse None (K10). Vardiya kişilik kapısı yok."""
+    del allowed_shifts
     if not isinstance(obj, dict):
         return None
     title = str(obj.get("title", "")).strip()[:60]
@@ -162,8 +110,6 @@ def parse_llm_career(
     if not title or not employer or not field:
         return None
     if shift not in VALID_SHIFTS:
-        return None
-    if allowed_shifts is not None and shift not in set(allowed_shifts):
         return None
     if not isinstance(names, list) or len(names) < 5:
         return None

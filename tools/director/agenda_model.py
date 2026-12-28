@@ -35,7 +35,7 @@ SLEEP_ATOMS = frozenset({"uyu"})
 NAP_ATOMS = frozenset({"kestir"})
 WORK_ATOMS = frozenset({"pc_surf", "mail", "ders"})
 SOCIAL_ATOMS = frozenset({
-    "tel_chat", "scroll", "yatakta_tel", "bilmece", "ortak_oyku", "out_kafe",
+    "tel_chat", "scroll", "yatakta_tel", "bilmece", "ortak_oyku",
 })
 
 # Serbest LLM intent → kapalı activity
@@ -221,8 +221,6 @@ def resolve_presence(agenda: dict | None, minute: int) -> dict[str, Any]:
     b = block_at_minute(agenda, minute)
     if b and outp.is_out_block(b):
         place = outp.place_of_block(b) or b.get("place")
-        if place in outp.OUT_PLACES:
-            return {"presence": "away", "away_place": place}
         return {"presence": "away", "away_place": place or None}
     return {"presence": "home", "away_place": None}
 

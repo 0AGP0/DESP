@@ -18,6 +18,7 @@
 #include "agent_anim.h"
 #include "events.h"
 #include "game_clock.h"
+#include "ota_update.h"
 #include "room_bitmaps.h"
 #include "room_view.h"
 
@@ -779,6 +780,10 @@ void notePendingPose(const char *pose, DespRoom room, bool roomSet) {
 }
 
 void applySync(JsonDocument &doc) {
+  otaConfirmHealthySync();
+  JsonObjectConst ota = doc["ota"].as<JsonObjectConst>();
+  if (!ota.isNull()) otaOnSync(ota);
+
   const char *st = doc["status"] | "";
   JsonVariantConst lifeVar = doc["life_started"];
   const bool pending =
@@ -936,13 +941,7 @@ void applySync(JsonDocument &doc) {
     s_hbPose[sizeof(s_hbPose) - 1] = 0;
     notePendingPose(nullptr, DespRoom::Hol, false);
     // Türkçe yer etiketi (OLED)
-    const char *lab = place;
-    if (!strcmp(place, "market")) lab = "Market";
-    else if (!strcmp(place, "yuruyus") || !strcmp(place, "walk")) lab = "Yuruyus";
-    else if (!strcmp(place, "kafe") || !strcmp(place, "cafe")) lab = "Kafe";
-    else if (!strcmp(place, "park")) lab = "Park";
-    else if (!strcmp(place, "eczane")) lab = "Eczane";
-    else if (!place[0]) lab = "";
+    const char *lab = place[0] ? place : "";
     strncpy(s_awayLabel, lab, sizeof(s_awayLabel) - 1);
     s_awayLabel[sizeof(s_awayLabel) - 1] = 0;
     // Hol'e yürüyene kadar karakter görünsün; kapıda kaybolsun
@@ -1016,6 +1015,7 @@ bool dispatchHeartbeat() {
   else if (roomViewAway()) pose = "away";
   else pose = agentHeartbeatPose();
   doc["pose"] = pose;
+  doc["fw"] = otaFirmwareVersion();
   if (s_doorAckFood || s_doorAckParcel) {
     JsonObject ack = doc["event_ack"].to<JsonObject>();
     if (s_doorAckFood) ack["FoodArrive"] = true;

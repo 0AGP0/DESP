@@ -14,6 +14,7 @@
 #include "events.h"
 #include "game_clock.h"
 #include "hub_device.h"
+#include "ota_update.h"
 #include "room_view.h"
 #include "session.h"
 #include "wire_rx.h"
@@ -148,6 +149,7 @@ void setup() {
   }
 
   hubDeviceBegin();
+  otaBegin();
   boardBlueLedOff();  // WiFi init sonrası GPIO8 tekrar
   // Saha dayanıklılığı (USB'siz 7/24): loop() 30 sn donarsa donanım WDT temiz reboot atar
   esp_task_wdt_config_t wdtCfg{};
@@ -212,6 +214,7 @@ void loop() {
 
   const uint32_t tHub = millis();
   hubDeviceUpdate();
+  otaUpdate();
   const uint32_t hubMs = millis() - tHub;
   if (hubMs > s_hubMaxMs) s_hubMaxMs = hubMs;
   boardBlueLedOff();

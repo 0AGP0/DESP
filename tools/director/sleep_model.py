@@ -8,7 +8,7 @@ Kurallar:
 - Yatakta geçen süre: (1440 − dünkü_yatış) + bugünkü_uyanış, [0, 960] ile sınırlı.
 - Uyku verimi: 0,95 taban; ekran (yatıştan önce 60 dk) −0,05; 16:00 sonrası kahve −0,08;
   depresyon ≥ 50 −0,10; hastalık ≥ 40 −0,05; [0,70, 0,95] aralığında.
-- Uyku ihtiyacı karaktere özgü (390–480 dk, doğumda RNG). Gece borcu = ihtiyaç − uyku.
+- Uyku ihtiyacı karaktere özgü (390–480 dk, doğum LLM; host sıkıştırır). Gece borcu = ihtiyaç − uyku.
 - Borç kademeleri: normal < 120; yorgun 120–299; uykusuz 300–599; bitkin 600–1199.
 - Borç ≥ 1200: çöküş. Host zorunlu dinlenme uygular (borçtan 600 düşer, o gün iş geliri 0).
 - Enerji hedefi borçtan türer (tavan); çubuğu dakika `integrate_needs` yazar.
@@ -54,10 +54,18 @@ def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
+def clamp_sleep_need(need: int | float | None) -> int:
+    try:
+        n = int(round(float(need)))
+    except (TypeError, ValueError):
+        n = 435
+    return max(SLEEP_NEED_RANGE[0], min(SLEEP_NEED_RANGE[1], n))
+
+
 def sleep_need_for(agent_id: str) -> int:
-    """Karaktere özgü, deterministik uyku ihtiyacı (dakika)."""
-    h = int(hashlib.sha256(f"{agent_id}|sleep_need".encode("utf-8")).hexdigest()[:16], 16)
-    return random.Random(h).randint(*SLEEP_NEED_RANGE)
+    """Eski imza: slot hash yok; doğum ihtiyacı yoksa host varsayılanı."""
+    del agent_id
+    return clamp_sleep_need(None)
 
 
 def sleep_window(agenda: dict | None) -> dict | None:

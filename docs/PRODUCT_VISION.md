@@ -13,6 +13,7 @@ Bu dosya kısa; çelişirse mimari belge + bu kilit maddeler kazanır.
 6. **Hafıza:** Yaşananlar hatırlanır (K7).  
 7. **Ölüm:** Ölüm anında agent’ın bulunduğu oda, tek ekranda `DeadFloor`.  
 8. **Buton yok:** Kullanıcı yalnız web’den izler.
+9. **Atom bizde, içerik yapay zekâda:** Dünya atomları, odalar, ihtiyaçlar ve cihazın oynattığı katalog bizde kalır. Kişi, tutku, amaç, meslek, hayvan, dışarı yer adı, alışveriş ve kültür içeriğini yapay zekâ kurar. Kapalı içerik listesi ürün kilidi değildir.
 
 ## Şu an (dürüst)
 

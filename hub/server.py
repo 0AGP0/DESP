@@ -54,6 +54,7 @@ DIRECTOR_DIR = ROOT / "tools" / "director"
 if str(DIRECTOR_DIR) not in sys.path:
     sys.path.insert(0, str(DIRECTOR_DIR))
 
+import firmware_ota as fwota  # noqa: E402
 import live_scheduler as ls  # noqa: E402
 import liveness as lv  # noqa: E402
 import sleep_model as slm  # noqa: E402
@@ -91,7 +92,7 @@ def make_handler(
     open_mode = not hub_token and scheduler.cast_path is not None
     resolved_public_host = (
         public_host if public_host is not None else os.environ.get("DESP_PUBLIC_HOST", "")
-    ).strip()
+    ).strip() or "desptv.vercel.app"
     resolved_provision_key = (
         provision_key if provision_key is not None else os.environ.get("DESP_PROVISION_KEY", "")
     ).strip() or None
@@ -407,6 +408,34 @@ def make_handler(
                     self._send_json(out)
                 return
 
+            if path.startswith("/api/device/firmware/") and path.endswith(".bin"):
+                fw_name = path[len("/api/device/firmware/"):-len(".bin")]
+                qs_fw = parse_qs(urlparse(self.path).query)
+                given_key = (qs_fw.get("key") or [None])[0]
+                given_secret = (
+                    self.headers.get("X-Device-Secret")
+                    or (qs_fw.get("device_secret") or [None])[0]
+                )
+                allowed = fwota.check_download_key(given_key) or fwota.secret_matches_any_device(
+                    scheduler, given_secret
+                )
+                if not allowed:
+                    self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
+                    return
+                man = fwota.load_manifest()
+                if man is None or man["fw"] != fw_name:
+                    self._send_json({"error": "not_found"}, HTTPStatus.NOT_FOUND)
+                    return
+                blob = Path(man["path"]).read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self._send_sec_headers()
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(blob)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(blob)
+                return
+
             if path.startswith("/api/device/") and path.endswith("/sync"):
                 aid = path[len("/api/device/"):-len("/sync")]
                 if not self._device_gate(aid):
@@ -582,12 +611,18 @@ def make_handler(
                             "conflict": bool(p.get("conflict") and not (p.get("conflict") or {}).get("resolved_day")),
                         })
                     norm_t = pers.normalize_traits(c.get("traits"))
-                    ident = pers.identity_for_api(norm_t, ag.get("passions"))
+                    ident = pers.identity_for_api(
+                        c.get("axes") or norm_t,
+                        ag.get("passions") or c.get("passions"),
+                        portrait=c.get("portrait") or ag.get("portrait"),
+                        values_text=c.get("values_text"),
+                    )
                     self._send_json({
                         "agent_id": aid,
                         "name": c.get("name", ""),
                         "archetype": c.get("archetype", ""),
                         "blurb": c.get("blurb", ""),
+                        "portrait": c.get("portrait") or ag.get("portrait") or "",
                         "traits": norm_t,
                         "descriptors": ident["descriptors"],
                         "punch_line": ident["punch_line"],
@@ -693,7 +728,12 @@ def make_handler(
                         })
                     bonds.sort(key=lambda x: -abs(int(x.get("bond") or 0)))
                     norm_t = pers.normalize_traits(c.get("traits"))
-                    ident = pers.identity_for_api(norm_t, ag.get("passions"))
+                    ident = pers.identity_for_api(
+                        c.get("axes") or norm_t,
+                        ag.get("passions") or c.get("passions"),
+                        portrait=c.get("portrait") or ag.get("portrait"),
+                        values_text=c.get("values_text"),
+                    )
                     agenda_blocks = []
                     if agenda:
                         for b in (agenda.get("blocks") or [])[:32]:
@@ -734,6 +774,7 @@ def make_handler(
                             "device_online": scheduler._device_fresh(aid, datetime.now()),
                         },
                         "blurb": c.get("blurb", ""),
+                        "portrait": c.get("portrait") or ag.get("portrait") or "",
                         "archetype": c.get("archetype", ""),
                         "traits": norm_t,
                         "descriptors": ident["descriptors"],
@@ -883,7 +924,9 @@ def make_handler(
                     "unknown": HTTPStatus.NOT_FOUND,
                     "already_claimed": HTTPStatus.CONFLICT,
                     "name_taken": HTTPStatus.CONFLICT,
+                    "name_locked": HTTPStatus.CONFLICT,
                     "invalid_name": HTTPStatus.BAD_REQUEST,
+                    "identity_pending": HTTPStatus.SERVICE_UNAVAILABLE,
                 }[err]
                 self._send_json(out if err is None else {"error": err, **out}, status)
                 return
@@ -910,6 +953,8 @@ def make_handler(
                     "unknown_code": HTTPStatus.NOT_FOUND,
                     "already_claimed": HTTPStatus.CONFLICT,
                     "name_taken": HTTPStatus.CONFLICT,
+                    "name_locked": HTTPStatus.CONFLICT,
+                    "identity_pending": HTTPStatus.SERVICE_UNAVAILABLE,
                 }.get(err, HTTPStatus.BAD_REQUEST)
                 self._send_json(out if err is None else {"error": err, **out}, status)
                 return

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools" / "director"))
 import live_scheduler as ls  # noqa: E402
 import rate_limit as rlim  # noqa: E402
 import server as hub_server  # noqa: E402
+from birth_fixture import BirthClient  # noqa: E402
 
 
 class AdminApiTests(unittest.TestCase):
@@ -28,7 +29,9 @@ class AdminApiTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         rlim.CLAIM_BIND._hits.clear()
         rlim.SETUP_CODE._hits.clear()
-        self.sched = ls.LiveScheduler(data_root=self.root, offline=True, budget_limit=400)
+        self.sched = ls.LiveScheduler(
+            data_root=self.root, offline=True, budget_limit=400, client=BirthClient()
+        )
         self.httpd = hub_server.create_server(
             self.sched,
             host="127.0.0.1",
@@ -97,7 +100,7 @@ class AdminApiTests(unittest.TestCase):
         self.req(
             "POST",
             f"/api/device/{act1['agent_id']}/heartbeat",
-            {"room": "Salon", "pose": "idle"},
+            {"room": "Salon", "pose": "idle", "fw": "2026.12.28-1"},
             headers={"X-Device-Secret": b1["device_secret"]},
         )
 
@@ -121,6 +124,7 @@ class AdminApiTests(unittest.TestCase):
         self.assertEqual(s1["portal_pin"], "1234")
         self.assertTrue(s1["device_online"])
         self.assertEqual(s1["device_room"], "Salon")
+        self.assertEqual(s1["device_fw"], "2026.12.28-1")
         self.assertTrue(any(cn["key"] == "hunger" and cn["level"] == "bad" for cn in s1["critical_needs"]))
         self.assertIn("money", s1)
         self.assertTrue(s1["view_path"])
@@ -329,6 +333,12 @@ class AdminApiTests(unittest.TestCase):
             self.assertIn(k, js)
         # 7) Aynı-origin canlı ekran açılışında sessionStorage korunması için rel="noopener" yok
         self.assertNotIn('rel="noopener"', js)
+        # 8) Cihaz yazılım sürümü Türkçe: Yazılım + sürüm; yoksa Bilinmiyor. Ham fw etiketi yok.
+        self.assertIn("Yazılım", js)
+        self.assertIn("Bilinmiyor", js)
+        self.assertIn("device_fw", js)
+        self.assertNotRegex(js, r">\s*fw\s*<")
+        self.assertNotIn('"fw"', js)
 
     def test_pending_device_rebind_ignores_stale_claim_token(self):
         """Admin assign-device (pending_device_id) varken cihazın bayat NVS claim_token'ı rebind'ı bozmamalı."""

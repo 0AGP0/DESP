@@ -122,6 +122,23 @@
       gate('<section class="auth-card"><div class="auth-intro"><h1>Bağlantı geçersiz</h1><p>Bu sahiplenme bağlantısı tanınmıyor.</p></div></section>');
       return;
     }
+    if (s === "pending_identity") {
+      const who = esc(st.body.name || "Desp");
+      gate(
+        '<section class="auth-card"><div class="auth-intro"><h1>' + who + "</h1>" +
+        "<p>İsim alındı. Kişi yazısı henüz hazır değil; biraz sonra sayfayı yenile.</p></div>" +
+        '<button type="button" class="auth-cta" id="claim-retry">Yeniden dene</button></section>'
+      );
+      const retry = document.getElementById("claim-retry");
+      if (retry) {
+        retry.addEventListener("click", async function () {
+          retry.disabled = true;
+          await DESP_API.claimRequest(token, st.body.name || "");
+          runClaim(token);
+        });
+      }
+      return;
+    }
     if (s === "active") {
       const mine = DESP_API.viewerToken();
       gate(
@@ -164,7 +181,7 @@
       }
       btn.disabled = false;
       const e = res.body.error;
-      if (e === "already_claimed") {
+      if (e === "already_claimed" || e === "identity_pending") {
         runClaim(token);
         return;
       }

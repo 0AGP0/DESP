@@ -2,7 +2,7 @@
 """L7 — Evcil yaşam döngüsü + uyum (§13.10).
 
 Ölçek: 1 oyun yaşı = AGE_DAYS_PER_YEAR (30) gerçek gün.
-Tür ömürleri (oyun yılı): kedi 15, köpek 13, tavşan 9, balık 4.
+Tür ve ad serbest. Host bakım sınıfından fiyat, mama, ömür, veteriner üretir.
 Aşamalar: yavru / yetişkin / yaşlı; yaşa bağlı veteriner; doğal ölüm; yas ≥5 gün.
 """
 from __future__ import annotations
@@ -13,38 +13,60 @@ from typing import Any
 
 import age_model as agem  # noqa: E402
 
-# Tür kataloğu: fiyat/mama/mood + L7 ömür
-PET_CATALOG: dict[str, dict[str, Any]] = {
-    "kedi": {
-        "price": 3500, "daily_food": 60, "mood_bonus": 6,
-        "lifespan_years": 15, "vet_base": 80,
-        "prefer": {"resilience": 0.55, "orderliness": 0.4, "sociability": 0.35},
-    },
-    "köpek": {
-        "price": 4000, "daily_food": 75, "mood_bonus": 7,
-        "lifespan_years": 13, "vet_base": 100,
-        "prefer": {"sociability": 0.7, "impulsivity": 0.45, "work_drive": 0.4},
-    },
-    "tavşan": {
-        "price": 2000, "daily_food": 45, "mood_bonus": 5,
-        "lifespan_years": 9, "vet_base": 60,
-        "prefer": {"orderliness": 0.55, "resilience": 0.45, "spending_drive": 0.3},
-    },
-    "balık": {
-        "price": 1000, "daily_food": 25, "mood_bonus": 4,
-        "lifespan_years": 4, "vet_base": 40,
-        "prefer": {"orderliness": 0.6, "chronotype": 0.4, "sociability": 0.25},
-    },
-}
-
-PET_NAMES = ("Pamuk", "Mırnav", "Boncuk", "Limon", "Bulut", "Kömür", "Zeytin", "Pati", "Maviş", "Fındık")
 MOURNING_DAYS = 5
+PRICE_RANGE = (800, 5000)
+FOOD_RANGE = (20, 90)
+LIFE_RANGE = (3.0, 18.0)
+VET_RANGE = (30, 120)
+MOOD_RANGE = (3, 8)
+
+_AQUATIC = ("balık", "balik", "japon", "beta", "lepistes")
+_SMALL = ("kuş", "kus", "hamster", "tavşan", "tavsan", "fare", "muhabbet", "papağan", "papagan")
+_LARGE = ("köpek", "kopek", "kangal", "çoban")
 STAGE_YAVRU_FRAC = 0.18
 STAGE_YASLI_FRAC = 0.32  # ömrün son %32'si yaşlı
 
 
+def _fold(species: str) -> str:
+    return str(species or "").strip().casefold()
+
+
+def care_class(species: str) -> str:
+    t = _fold(species)
+    if any(k in t for k in _AQUATIC):
+        return "aquatic"
+    if any(k in t for k in _SMALL):
+        return "small"
+    if any(k in t for k in _LARGE):
+        return "large"
+    return "medium"
+
+
+def _clamp_num(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
+
+
+def care_stats(species: str) -> dict[str, Any]:
+    """Bakım sınıfından sıkıştırılmış sayılar. Aynı tür her zaman aynı sonucu verir."""
+    cls = care_class(species)
+    table = {
+        "aquatic": {"price": 1000, "daily_food": 25, "mood_bonus": 4, "lifespan_years": 4.0, "vet_base": 40},
+        "small": {"price": 2000, "daily_food": 45, "mood_bonus": 5, "lifespan_years": 9.0, "vet_base": 60},
+        "medium": {"price": 3500, "daily_food": 60, "mood_bonus": 6, "lifespan_years": 15.0, "vet_base": 80},
+        "large": {"price": 4000, "daily_food": 75, "mood_bonus": 7, "lifespan_years": 13.0, "vet_base": 100},
+    }
+    raw = dict(table[cls])
+    raw["price"] = int(_clamp_num(raw["price"], PRICE_RANGE[0], PRICE_RANGE[1]))
+    raw["daily_food"] = int(_clamp_num(raw["daily_food"], FOOD_RANGE[0], FOOD_RANGE[1]))
+    raw["mood_bonus"] = int(_clamp_num(raw["mood_bonus"], MOOD_RANGE[0], MOOD_RANGE[1]))
+    raw["lifespan_years"] = float(_clamp_num(raw["lifespan_years"], LIFE_RANGE[0], LIFE_RANGE[1]))
+    raw["vet_base"] = int(_clamp_num(raw["vet_base"], VET_RANGE[0], VET_RANGE[1]))
+    raw["care_class"] = cls
+    return raw
+
+
 def lifespan_days(species: str) -> int:
-    years = float(PET_CATALOG.get(species, {}).get("lifespan_years", 10))
+    years = float(care_stats(species)["lifespan_years"])
     return max(agem.AGE_DAYS_PER_YEAR, int(round(years * agem.AGE_DAYS_PER_YEAR)))
 
 
@@ -73,12 +95,18 @@ def compatibility(species: str, traits: dict[str, float]) -> float:
     """0..1 — kişilik ile tür tercihi örtüşmesi (life axes; prefer map axis adları)."""
     import personality as pers
     axes = pers.life_axes(traits)
-    pref = PET_CATALOG.get(species, {}).get("prefer") or {}
-    if not pref:
+    cls = care_class(species)
+    prefer = {
+        "aquatic": {"orderliness": 0.6, "sociability": 0.25},
+        "small": {"orderliness": 0.55, "resilience": 0.45},
+        "medium": {"resilience": 0.55, "orderliness": 0.4, "sociability": 0.35},
+        "large": {"sociability": 0.7, "impulsivity": 0.45, "work_drive": 0.4},
+    }.get(cls) or {}
+    if not prefer:
         return 0.5
     score = 0.0
     n = 0
-    for k, target in pref.items():
+    for k, target in prefer.items():
         n += 1
         have = float(axes.get(k, 0.5))
         score += 1.0 - min(1.0, abs(have - float(target)))
@@ -86,7 +114,7 @@ def compatibility(species: str, traits: dict[str, float]) -> float:
 
 
 def mood_bonus_scaled(species: str, compat: float, stage: str) -> int:
-    base = int(PET_CATALOG.get(species, {}).get("mood_bonus", 5))
+    base = int(care_stats(species)["mood_bonus"])
     mult = 0.7 + 0.6 * max(0.0, min(1.0, compat))
     if stage == "yavru":
         mult *= 1.1
@@ -96,7 +124,7 @@ def mood_bonus_scaled(species: str, compat: float, stage: str) -> int:
 
 
 def vet_cost(species: str, stage: str, day_inflated_fn=None) -> int:
-    base = int(PET_CATALOG.get(species, {}).get("vet_base", 60))
+    base = int(care_stats(species)["vet_base"])
     if stage == "yavru":
         raw = int(round(base * 0.6))
     elif stage == "yaşlı":
@@ -163,13 +191,14 @@ def normalize_pet(raw: dict | None, day: str = "") -> dict | None:
     if adopted and d:
         pet["age_years"] = round(pet_age_years(adopted, d), 2)
         pet["stage"] = stage_of(species, adopted, d)
-        pet["lifespan_years"] = float(PET_CATALOG.get(species, {}).get("lifespan_years", 10))
+        pet["lifespan_years"] = float(care_stats(species)["lifespan_years"]) if species else 10.0
     return pet
 
 
 def food_word(species: str) -> str:
     """Balık ve tavşan mama yemez; günlük satırı türe uyar."""
-    if str(species or "").strip() in ("balık", "tavşan"):
+    cls = care_class(species)
+    if cls in ("aquatic", "small"):
         return "Yem"
     return "Mama"
 
@@ -198,6 +227,18 @@ def living_pet(pet) -> dict | None:
     return pet
 
 
+def _closed_families(label: str) -> set[str]:
+    """Tür adındaki kapalı aileler: 'tekir kedi' → kedi, 'japon balığı' → balık."""
+    t = str(label or "").lower()
+    found: set[str] = set()
+    if not t:
+        return found
+    for key, pats in _SPECIES_PATTERNS.items():
+        if any(re.search(rf"(^|[^a-zçğıöşü])(?:{pat})([^a-zçğıöşü]|$)", t) for pat in pats):
+            found.add(key)
+    return found
+
+
 def text_invents_pet(text: str, pet) -> bool:
     """Evcil türünü başka hayvana çevirmek veya yanlış yem sözcüğü kullanmak."""
     p = living_pet(pet)
@@ -207,8 +248,11 @@ def text_invents_pet(text: str, pet) -> bool:
     if not t:
         return False
     species = str(p.get("species") or "").strip()
+    own = _closed_families(species)
+    if species in _SPECIES_PATTERNS:
+        own.add(species)
     for other, pats in _SPECIES_PATTERNS.items():
-        if other == species:
+        if other in own or other == species:
             continue
         if any(re.search(rf"(^|[^a-zçğıöşü])(?:{pat})([^a-zçğıöşü]|$)", t) for pat in pats):
             return True

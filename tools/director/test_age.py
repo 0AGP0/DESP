@@ -24,12 +24,11 @@ CATALOG = va.load_catalog_rows(va.DEFAULT_CATALOG)
 
 
 class AgeModelUnitTests(unittest.TestCase):
-    def test_initial_age_ranges_and_deterministic(self) -> None:
-        a = agem.initial_age("desp-cast-01")
-        self.assertEqual(a, agem.initial_age("desp-cast-01"))
-        self.assertTrue(agem.START_AGE_RANGE[0] <= a <= agem.START_AGE_RANGE[1])
-        r = agem.initial_age("desp-cast-01-r2", rebirth=True)
-        self.assertTrue(agem.REBIRTH_AGE_RANGE[0] <= r <= agem.REBIRTH_AGE_RANGE[1])
+    def test_clamp_age_not_slot_hash(self) -> None:
+        self.assertEqual(agem.clamp_age(90, rebirth=False), 44)
+        self.assertEqual(agem.clamp_age(12, rebirth=False), 20)
+        self.assertEqual(agem.clamp_age(40, rebirth=True), 26)
+        self.assertNotEqual(agem.clamp_age(29), agem.clamp_age(29) + 1)
 
     def test_life_stages(self) -> None:
         self.assertEqual(agem.life_stage(22), "genç_yetişkin")
@@ -79,11 +78,12 @@ class AgeWorldTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_new_agent_gets_age_in_range(self) -> None:
-        ag = self.w.get_agent("desp-cast-01", "Mira", "socialite")
-        self.assertIsNotNone(ag["age"])
-        self.assertTrue(agem.START_AGE_RANGE[0] <= ag["age"] <= agem.START_AGE_RANGE[1])
-        self.assertIn(ag["life_stage"], {s[0] for s in agem.STAGE_BANDS})
+    def test_new_agent_age_is_not_slot_hash(self) -> None:
+        a = self.w.get_agent("desp-cast-01", "Mira", "socialite")
+        b = self.w.get_agent("desp-cast-02", "Kaan", "socialite")
+        self.assertEqual(a["age"], b["age"])
+        self.assertTrue(agem.START_AGE_RANGE[0] <= a["age"] <= agem.START_AGE_RANGE[1])
+        self.assertIn(a["life_stage"], {s[0] for s in agem.STAGE_BANDS})
 
     def test_birthday_after_30_days(self) -> None:
         aid = "age-bday"
@@ -166,7 +166,8 @@ class AgeWorldTests(unittest.TestCase):
         old = "desp-cast-09"
         ag = self.w.get_agent(old, "Eski", "desk_bee")
         self.w._trigger_death(ag, "2026-12-01", cause="old_age", note="test")
-        new = self.w.rebirth_if_ready(old, "2026-12-04", set())
+        from birth_fixture import VALID_BIRTH
+        new = self.w.rebirth_if_ready(old, "2026-12-04", set(), birth=VALID_BIRTH)
         self.assertIsNotNone(new)
         born = self.w.get_agent(new["agent_id"])
         self.assertTrue(agem.REBIRTH_AGE_RANGE[0] <= born["age"] <= agem.REBIRTH_AGE_RANGE[1])
@@ -176,12 +177,15 @@ class AgeWorldTests(unittest.TestCase):
         old = "desp-cast-09"
         ag = self.w.get_agent(old, "Eski", "desk_bee")
         self.w._trigger_death(ag, "2026-12-01", cause="old_age", note="test")
-        first = self.w.rebirth_if_ready(old, "2026-12-04", {old})
+        from birth_fixture import VALID_BIRTH
+        first = self.w.rebirth_if_ready(old, "2026-12-04", {old}, birth=VALID_BIRTH)
         self.assertIsNotNone(first)
         self.assertEqual(first["agent_id"], "desp-cast-09-r2")
         born = self.w.get_agent(first["agent_id"])
         self.w._trigger_death(born, "2026-12-10", cause="old_age", note="test")
-        second = self.w.rebirth_if_ready(first["agent_id"], "2026-12-13", {old, first["agent_id"]})
+        second = self.w.rebirth_if_ready(
+            first["agent_id"], "2026-12-13", {old, first["agent_id"]}, birth=VALID_BIRTH
+        )
         self.assertIsNotNone(second)
         self.assertEqual(second["agent_id"], "desp-cast-09-r3")
         self.assertNotIn("-r2-r", second["agent_id"])

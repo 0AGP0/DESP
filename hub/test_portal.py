@@ -10,13 +10,17 @@ from pathlib import Path
 from hub import live_scheduler as ls
 from hub import ownership as own
 from hub import server as hub_server
+import sys
+from pathlib import Path as _P
+sys.path.insert(0, str(_P(__file__).resolve().parents[1] / "tools" / "director"))
+from birth_fixture import BirthClient
 
 
 class PortalLoginTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
-        self.s = ls.LiveScheduler(offline=True, data_root=root)
+        self.s = ls.LiveScheduler(offline=True, data_root=root, client=BirthClient())
         # Bilinen hesap
         self.s.cast[0]["portal_user"] = "ayse"
         self.s.cast[0]["portal_pin"] = "4242"

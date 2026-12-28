@@ -169,7 +169,8 @@ class EconWorldTests(unittest.TestCase):
         ag["debt"] = 0
         ag["rent_amount"] = 5000
         ag["life_goal"] = {
-            "kind": "grand_purchase",
+            "kind": "money",
+            "measure": "money",
             "status": "active",
             "title": "Plak",
             "target": {"item": "Plak", "price": 12000, "unique_id": "u-plak"},

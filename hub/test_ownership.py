@@ -20,13 +20,14 @@ sys.path.insert(0, str(ROOT / "tools" / "director"))
 import live_scheduler as ls  # noqa: E402
 import ownership as own  # noqa: E402
 import server as srv_mod  # noqa: E402
+from birth_fixture import BirthClient  # noqa: E402
 
 FIXTURE = ROOT / "data" / "fixtures" / "cast_v1.json"
 NOW = datetime(2026, 11, 29, 9, 15)
 
 
 def product_sched(root: Path) -> ls.LiveScheduler:
-    return ls.LiveScheduler(data_root=root, offline=True, budget_limit=400)
+    return ls.LiveScheduler(data_root=root, offline=True, budget_limit=400, client=BirthClient())
 
 
 class GenesisSlotTests(unittest.TestCase):
@@ -96,9 +97,9 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(out["agent_id"], slot["agent_id"])
         self.assertTrue(out["viewer_token"])
         self.assertTrue(slot["life_started"])
-        self.assertTrue(slot["archetype"] and slot["blurb"])
+        self.assertTrue(slot.get("portrait") and slot["blurb"])
         import personality as pers
-        self.assertEqual(len(slot["traits"]), len(pers.TRAIT_KEYS))
+        self.assertEqual(set(slot["axes"]), set(pers.LIFE_AXIS_KEYS))
         self.assertEqual(self.s.world.get_agent(slot["agent_id"])["name"], "Ayşe Nur")
         self.assertEqual([c["agent_id"] for c in self.s.living_cast()], [slot["agent_id"]])
         # Eski claim rotate → unknown; yeni claim_token ile active

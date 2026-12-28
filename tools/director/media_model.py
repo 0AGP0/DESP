@@ -167,7 +167,7 @@ def ensure_media_for_agenda(
         "day": day,
         "character": {
             "name": character.get("name", ag.get("name", "")),
-            "personality": pers.llm_personality(character.get("traits"), character.get("values")),
+            "personality": pers.llm_personality_of(character),
             "passions": ag.get("passions") or [],
             "mood": ag.get("mood", 60),
             "career": (ag.get("career") or {}).get("title"),

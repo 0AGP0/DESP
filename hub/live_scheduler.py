@@ -66,6 +66,15 @@ LOG = logging.getLogger("desp.hub")
 DEVICE_AGENDA_WINDOW = 16
 
 
+def formula_axes(row: dict | None) -> dict:
+    """Canlı formüller: yeni doğumda axes SSOT; yoksa facet torbası."""
+    c = row if isinstance(row, dict) else {}
+    axes = c.get("axes")
+    if isinstance(axes, dict) and all(k in axes for k in pers.LIFE_AXIS_KEYS):
+        return pers.life_axes(axes)
+    return pers.life_axes(c.get("traits"))
+
+
 def device_agenda_window(agenda: dict | None, minute: int, limit: int = DEVICE_AGENDA_WINDOW) -> dict | None:
     """Süren ve gelecekteki blokları başlangıç sırasıyla döndürür; en fazla `limit` blok.
     Günün son bloğu bitmişse (upcoming boşsa) son bloğu fallback olarak korur ki cihaz boş
@@ -208,7 +217,12 @@ class LiveScheduler:
         self.media_cache_path = Path(media_cache_path)
         self._feed_comment_minute = -1
         self.offline = bool(offline)
-        self.client = None if offline else (client if client is not None else rd.client_from_env(budget=self.budget))
+        if client is not None:
+            self.client = client
+        elif offline:
+            self.client = None
+        else:
+            self.client = rd.client_from_env(budget=self.budget)
         self.log_path = Path(log_path) if log_path else (self.data_root / "hub.log")
 
         self.lock = threading.RLock()
@@ -450,6 +464,9 @@ class LiveScheduler:
             agenda = agendas.get(aid)
             if agenda is None:
                 agenda = self.today_agenda(aid)
+            if agenda is None:
+                # Faz 1 B: plansız günde ihtiyaç donar.
+                continue
             try:
                 self.world.integrate_needs(
                     aid, day, start, end, agenda,
@@ -668,9 +685,11 @@ class LiveScheduler:
                 self._append_log(f"summary_pending {prev_day}")
                 # summary_done_day ilerletilmez → retry_world_pendings / sonraki start_day dener
 
-        # 1b) 3+ gündür vefat etmiş karakterler için yeni RNG kişilik; isim ve sahiplik halefe geçer (T6)
+        # 1b) 3+ gündür vefat etmiş karakterler için LLM kişi doğumu; isim ve sahiplik halefe geçer (T6)
         for c in self.living_cast():
-            reborn_char = self.world.rebirth_if_ready(c["agent_id"], day, set(self.by_id))
+            reborn_char = self.world.rebirth_if_ready(
+                c["agent_id"], day, set(self.by_id), client=self.client
+            )
             if reborn_char is not None:
                 reborn_char = self._hand_over(c, reborn_char)
                 self.cast.append(reborn_char)
@@ -723,8 +742,8 @@ class LiveScheduler:
             aid = c["agent_id"]
             pers.ensure_traits(c)
             pers.ensure_values(c)
-            traits = c["traits"]  # facet SSOT
-            axes = pers.life_axes(traits)
+            axes = formula_axes(c)
+            traits = axes
             prev_contacts = sum(
                 1 for m in all_msgs_prev
                 if m.get("day") == prev_day and aid in (m.get("author"), m.get("to"))
@@ -816,6 +835,7 @@ class LiveScheduler:
 
             # L4: yaşam amacı yok / bitti / kayıp → üretim (K10)
             gres = self.world.ensure_life_goal(aid, day, c, self.client, self.budget, peers=cast)
+            self.world.ensure_pet_offer(aid, day, c, self.client, self.budget)
             if gres.get("status") == "active":
                 gt = (gres.get("life_goal") or {}).get("title", "")
                 # Duvar: yalnız LLM amaç başlığı (birinci tekil host öneki yok); durum kind'da.
@@ -841,7 +861,7 @@ class LiveScheduler:
 
             fresh_plan = aid not in self.agendas and not rd.already_planned(agenda_path, day)
             if fresh_plan:
-                char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits")}
+                char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in c}
                 snap, digest, hist = rp.director_context(c, day, self.world, self.social, cast)
                 wire, meta = rd.plan(
                     char, day, snap, digest, self.catalog, self.client,
@@ -933,7 +953,7 @@ class LiveScheduler:
                     sp = adir / f"session_{block['start_min']:04d}.json"
                     if sp.exists():
                         continue
-                    char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits")}
+                    char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in c}
                     pack, smeta = sw.generate(
                         char, day, block, digest, self.catalog, self.client, None,
                         world_state=self.world.agent_prompt_state(aid, day=day),
@@ -1322,7 +1342,7 @@ class LiveScheduler:
             adir = self.out_root / tomorrow / aid
             adir.mkdir(parents=True, exist_ok=True)
             agenda_path = adir / "agenda.json"
-            char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits") if k in c}
+            char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in c}
             with self.lock:
                 snap, digest, hist = rp.director_context(
                     c, tomorrow, self.world, self.social, self.living_cast(),
@@ -1364,7 +1384,7 @@ class LiveScheduler:
             sp = adir / f"session_{int(block['start_min']):04d}.json"
             if sp.exists():
                 continue
-            char = {k: cast_row[k] for k in ("agent_id", "name", "archetype", "blurb", "traits") if k in cast_row}
+            char = {k: cast_row[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in cast_row}
             pack, smeta = sw.generate(
                 char, day, block, digest, self.catalog, self.client, None,
                 world_state=self.world.agent_prompt_state(agent_id, day=day),
@@ -1401,8 +1421,8 @@ class LiveScheduler:
                         "block_start": block["start_min"], "reason": smeta.get("reason"),
                         **pq.new_pending(pq.utcnow(), smeta.get("errors", [])),
                     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        traits = pers.normalize_traits(cast_row.get("traits"))
-        axes = pers.life_axes(traits)
+        axes = formula_axes(cast_row)
+        traits = axes
         rent_reserve = int(ag_now.get("rent_amount") or 5000) + 2500
         spend_bias = calm.active_event_bias(self.world._calendar(), day)["spend"]
         can_shop = (
@@ -1502,6 +1522,10 @@ class LiveScheduler:
             if need_start_day:
                 self.start_day(day, minute=minute)
 
+            if self.client is not None:
+                with self.lock:
+                    self.retry_pending_births()
+
             do_retry = False
             do_feed = False
             with self.lock:
@@ -1515,7 +1539,7 @@ class LiveScheduler:
                         self._dm_agendas(living), living, after_min=self._plan_arrived_min,
                     )
                 # Canlı ihtiyaç SSOT: [prev_min, minute) piecewise (gün içi)
-                # K10: bugün plan yoksa son onaylı ajanda — açlık/öğün/kesici donmasın.
+                # Faz 1 B: bugün plan yoksa ihtiyaç donar. Kira/kapı wait_day ile sürer.
                 # İmleç: sticky/restart aynı dilimi ikinci kez basmasın.
                 eff = self._effective_agendas()
                 if minute > prev_min:
@@ -1735,6 +1759,9 @@ class LiveScheduler:
                 "pose": str(payload.get("pose", "")),
                 "vitality_hash": str(payload.get("vitality_hash", "")),
             }
+            fw = str(payload.get("fw") or "").strip()
+            if fw:
+                hb["fw"] = fw[:32]
             self.device_heartbeats[agent_id] = hb
             return hb
 
@@ -1753,6 +1780,8 @@ class LiveScheduler:
             if not ag.get("alive"):
                 continue
             agenda = self.today_agenda(aid)
+            if agenda is None:
+                continue
             applied = self.world.apply_body_interrupt_relief(
                 aid, day, minute, agenda=agenda
             )
@@ -1851,7 +1880,7 @@ class LiveScheduler:
                 self.social.save()
             # agenda: None → JSON null → cihaz clear; boş blocks da clear
             agenda_wire = device_agenda_window(agenda, minute) if agenda else None
-            return {
+            out = {
                 "server_time_iso": dt.isoformat(timespec="seconds"),
                 "game_day": day,
                 "game_minute": minute,
@@ -1868,6 +1897,12 @@ class LiveScheduler:
                 "successor": successor,
                 "body_events": body_events,
             }
+            hb = self.device_heartbeats.get(agent_id) or {}
+            import firmware_ota as fwota
+            offer = fwota.ota_offer(hb.get("fw"))
+            if offer:
+                out["ota"] = offer
+            return out
 
     # ---- Sahiplenme: claim → isim → hayat; izleyici; cihaz bağlama ----
 
@@ -1905,6 +1940,22 @@ class LiveScheduler:
         expected = self.device_secret_for(agent_id)
         return bool(expected and secret and hmac.compare_digest(str(expected), str(secret)))
 
+    def retry_pending_births(self) -> int:
+        """K10: isim verilmiş ama kişi yazılamamış slotları yeniden dener."""
+        if self.client is None:
+            return 0
+        n = 0
+        for row in list(self.cast):
+            if row.get("birth_status") != "pending":
+                continue
+            name = str(row.get("name") or "").strip()
+            if not name or row.get("life_started"):
+                continue
+            err, _out = self._activate_slot_unlocked(row, name)
+            if err is None:
+                n += 1
+        return n
+
     def claim_status(self, claim_token: str) -> dict:
         with self.lock:
             row = self._row_by_token("claim_token", claim_token)
@@ -1912,6 +1963,12 @@ class LiveScheduler:
                 return {"status": "unknown"}
             if own.is_living(row):
                 return {"status": "active", "agent_id": row["agent_id"], "name": row.get("name", "")}
+            if (row.get("name") or "").strip() and row.get("birth_status") == "pending":
+                return {
+                    "status": "pending_identity",
+                    "agent_id": row["agent_id"],
+                    "name": row.get("name", ""),
+                }
             return {"status": "pending_name", "agent_id": row["agent_id"]}
 
     def _row_by_portal_pin(self, pin: str) -> dict | None:
@@ -2018,12 +2075,47 @@ class LiveScheduler:
         if want_key in taken:
             return "name_taken", {"message": "Bu isim başka bir Desp'te kullanılıyor."}
         aid = row["agent_id"]
-        char = ws.born_character(aid, f"claim|{aid}|{row['claim_token']}", name)
+        existing_name = (row.get("name") or "").strip()
+        if existing_name and own.normalize_login_key(existing_name) != want_key:
+            return "name_locked", {"message": "Bu Desp'in adı zaten verildi."}
+        if existing_name:
+            name = existing_name
+        char = ws.born_character(
+            aid,
+            f"claim|{aid}|{row.get('claim_token') or ''}",
+            name,
+            client=self.client,
+            rebirth="-r" in str(aid),
+        )
+        if char.get("birth_status") != "born":
+            pending_updates = dict(
+                name=name,
+                birth_status="pending",
+                life_started=False,
+            )
+            if portal_pin is not None:
+                pending_updates["portal_pin"] = portal_pin
+            row.update(pending_updates)
+            self._save_cast()
+            return "identity_pending", {
+                "status": "pending_identity",
+                "agent_id": aid,
+                "name": name,
+                "message": "Kişi henüz yazılamadı. Biraz sonra yeniden dene.",
+            }
         updates = dict(
             name=name,
             archetype=char["archetype"],
             blurb=char["blurb"],
+            portrait=char["portrait"],
             traits=char["traits"],
+            axes=char["axes"],
+            values=char.get("values") or {},
+            values_text=list(char.get("values_text") or []),
+            passions=list(char.get("passions") or []),
+            age=char.get("age"),
+            sleep_need_min=char.get("sleep_need_min"),
+            birth_status="born",
             digest="",
             life_started=True,
             viewer_token=own.new_token(),
@@ -2039,6 +2131,17 @@ class LiveScheduler:
         ag = self.world.get_agent(aid, name, char["archetype"])
         ag["name"] = name
         ag["archetype"] = char["archetype"]
+        ag["portrait"] = char["portrait"]
+        ag["passions"] = list(char.get("passions") or [])
+        sat = ag.get("passion_sat") if isinstance(ag.get("passion_sat"), dict) else {}
+        for p in ag["passions"]:
+            sat.setdefault(p, 60.0)
+        ag["passion_sat"] = sat
+        if char.get("age") is not None:
+            ag["age"] = int(char["age"])
+        if char.get("sleep_need_min") is not None:
+            ag["base_sleep_need_min"] = int(char["sleep_need_min"])
+            ag["sleep_need_min"] = int(char["sleep_need_min"])
         self._save_cast()
         self.world.save()
         # Aynı gün motor yeniden kurulur (world guard'ları çift etki engeller) → yeni hayat bugüne katılır.
@@ -2505,6 +2608,7 @@ class LiveScheduler:
             "device_last_seen": hb.get("last_seen_iso"),
             "device_room": hb.get("room"),
             "device_pose": hb.get("pose"),
+            "device_fw": hb.get("fw") or None,
             "viewer_token": c.get("viewer_token") if living else None,
             "view_path": (
                 f"/web/app.html?view={c['viewer_token']}"

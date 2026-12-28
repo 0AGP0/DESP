@@ -3,7 +3,7 @@
 
 Ürün kararları (3 Ara 2026):
 - 1 oyun yaşı = 30 gerçek gün (takvim 1:1 kalır).
-- İlk kadro yaşı deterministik RNG 20–44; yeniden doğum 20–26.
+- İlk yaş doğum LLM; host 20–44 sıkıştırır. Yeniden doğum 20–26. Slot hash yok.
 - Emeklilik 65+: L3 meslek gelene kadar stub emekli maaşı
   (WORK bandı ortası × 4 sa × %50 × work_drive). Ajanda iş geliri emeklide yok.
 - Doğal ölüm 70+: Gompertz-benzeri günlük risk; cause=`old_age`.
@@ -52,13 +52,24 @@ def _rng(seed: str) -> random.Random:
     return random.Random(h)
 
 
-def initial_age(agent_id: str, rebirth: bool = False) -> int:
+def clamp_age(age: int | float | None, rebirth: bool = False) -> int:
     lo, hi = REBIRTH_AGE_RANGE if rebirth else START_AGE_RANGE
-    return _rng(f"{agent_id}|age").randint(lo, hi)
+    try:
+        n = int(round(float(age)))
+    except (TypeError, ValueError):
+        n = 23 if rebirth else 32
+    return max(lo, min(hi, n))
+
+
+def initial_age(agent_id: str, rebirth: bool = False) -> int:
+    """Eski imza: slot hash yok; doğum yaşı yoksa host varsayılanı."""
+    del agent_id
+    return clamp_age(None, rebirth=rebirth)
 
 
 def initial_days_into_age(agent_id: str) -> int:
-    return _rng(f"{agent_id}|age_day").randint(0, AGE_DAYS_PER_YEAR - 1)
+    del agent_id
+    return 0
 
 
 def life_stage(age: int) -> str:

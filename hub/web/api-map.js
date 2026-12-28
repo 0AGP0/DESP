@@ -154,13 +154,7 @@
     temizlik: "Toparlanıyor",
   };
 
-  const PLACE_TR = {
-    market: "Market",
-    yuruyus: "Yürüyüş",
-    kafe: "Kafe",
-    park: "Park",
-    eczane: "Eczane",
-  };
+  const PLACE_TR = {};
 
   /* Katalog atomları → kısa eylem (intent bilinmiyorsa yedek) */
   const ATOM_TR = {
@@ -212,11 +206,7 @@
     cilt_bakim: "cilt bakımı yapıyor",
     tirnak_kes: "tırnak kesiyor",
     lavabo_temizle: "lavaboyu siliyor",
-    out_market: "markette",
-    out_yuruyus: "yürüyüşte",
-    out_kafe: "kafede",
-    out_park: "parkta",
-    out_eczane: "eczanede",
+    disari: "dışarıda",
     salona: "salona geçiyor",
     banyoya: "banyoya geçiyor",
     yataga: "yatağa gidiyor",
@@ -415,9 +405,10 @@
   }
 
   function placeTr(place) {
-    const p = String(place == null ? "" : place).trim().toLowerCase();
-    if (!p) return "";
-    return PLACE_TR[p] || humanize(p);
+    const raw = String(place == null ? "" : place).trim();
+    if (!raw) return "";
+    const p = raw.toLowerCase();
+    return PLACE_TR[p] || raw;
   }
 
   function intentTr(intent, atoms, place) {
@@ -1544,7 +1535,7 @@
       name: ag.name || "Desp",
       alive,
       pending: false,
-      bio: home.blurb || null,
+      bio: home.portrait || home.blurb || null,
       archetype: archetypeTr(home.archetype),
       descriptors: mapDescriptors(home.descriptors),
       identityParagraphs: mapIdentityParagraphs(home.identity_paragraphs),

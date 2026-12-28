@@ -81,7 +81,7 @@ def build_prompt(
         "character": {
             "agent_id": character["agent_id"],
             "name": character.get("name", ""),
-            "personality": pers.llm_personality(character.get("traits"), character.get("values")),
+            "personality": pers.llm_personality_of(character),
         },
         "memory_digest": digest[: rd.MAX_DIGEST_CHARS],
     }

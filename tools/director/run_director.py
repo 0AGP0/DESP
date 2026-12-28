@@ -55,10 +55,9 @@ Kurallar (yaşanabilirlik ihlali reddedilir; ritim ve süre öneridir):
 - Yalnızca verilen katalog `id` değerlerini kullan. Uydurma atom yazma.
 - Her EV bloğunda atomlar AYNI ODADA olmalı (room alanına bak). Oda geçişi cihazda otomatik.
 - Yasak atomlar: teslimat, hol_s, hol_b, hol_y, banyoya, salona, yataga.
-- DIŞARI (isteğe bağlı, günde en fazla 2 blok): intent tam "out", `place` alanı places listesinden,
-  atoms yalnız o yerin atomu (örn. place=market → atoms:["out_market"]). ai="none".
-  Süre places.dur_min aralığında. Ev atomları (dizi, pc_surf…) out bloğuna KONMAZ.
-  out_* atomları ev bloğuna KONMAZ. Para düşükse pahalı yerleri (kafe) yazma.
+- DIŞARI (isteğe bağlı, günde en fazla 2 blok): intent tam "out", `place` serbest Türkçe yer adı,
+  atoms yalnız ["disari"]. ai="none". Süre 15–90 dk. Ev atomları out bloğuna KONMAZ.
+  disari atomu ev bloğuna KONMAZ.
 - MİKRO-PLAN (gerçekçi günlük ritim, öneri): Günü 18–26 mikro bloğa bölmek iyidir (en fazla 32 blok). Her şeye 60 dk yazma!
   * Tuvalet / el-yüz yıkama / duş: 5–25 dk (günde 2–3 kısa banyo bloğu: sabah uyanınca, gün ortası/akşam).
   * Kahve / atıştırma / camdan bakma / kısa egzersiz / toparlama: 5–20 dk.
@@ -95,7 +94,7 @@ Kurallar (yaşanabilirlik ihlali reddedilir; ritim ve süre öneridir):
 
 Çıktı şeması:
 {"blocks":[{"start_min":int,"dur_min":int,"intent":str,"ai":"none|surf|chat","atoms":[str,...],"note":str,"place":str?}, ...]}
-place yalnız intent=out iken zorunlu (places listesindeki id).
+place yalnız intent=out iken zorunlu: serbest Türkçe yer adı. atoms yalnız ["disari"].
 """
 
 
@@ -338,7 +337,7 @@ def seed_for(agent_id: str, day: str, digest: str) -> str:
 
 
 def catalog_brief(catalog: dict[str, dict]) -> list[dict]:
-    """Ev atomları. out_* yer listesinde (places) verilir; buraya konmaz."""
+    """Ev atomları. disari yer listesinde (places) verilir; buraya konmaz."""
     rows = []
     for atom_id, row in sorted(catalog.items()):
         if atom_id in va.BANNED_IN_AGENDA:
@@ -387,7 +386,7 @@ def build_user_prompt(
         "character": {
             "agent_id": character["agent_id"],
             "name": character.get("name", ""),
-            "personality": pers.llm_personality(raw_traits, character.get("values")),
+            "personality": pers.llm_personality_of(character),
         },
         "world": world_ctx,
         "memory_digest": digest[:MAX_DIGEST_CHARS],
@@ -399,7 +398,7 @@ def build_user_prompt(
             "max_blocks": outp.MAX_OUT_BLOCKS_PER_DAY,
             "intent": "out",
             "ai": "none",
-            "note": "place + matching out_* atom; optional 0–2 blocks/day",
+            "note": "serbest yer adı + yalnız disari atomu; günde 0–2 blok",
         },
     }
     if errors:
@@ -463,17 +462,13 @@ def normalize(raw: dict, character: dict, day: str, digest: str,
         atoms = b.get("atoms", [])
         if not isinstance(atoms, list):
             atoms = []
-        place = str(b.get("place", "") or "").strip().lower()
-        # out: place yoksa atom'dan türet; atom yoksa place'den atom ekle
-        if intent == "out" or place in outp.OUT_PLACES or (outp.OUT_ATOM_IDS & {str(a) for a in atoms}):
+        place = outp.clip_place(b.get("place"))
+        # out: tek atom disari; yer adı serbest
+        if intent == "out" or (outp.OUT_ATOM_IDS & {str(a) for a in atoms}):
             intent = "out"
-            if place not in outp.OUT_PLACES:
+            if not place:
                 place = outp.place_of_block({"atoms": atoms, "place": place, "intent": "out"}) or ""
-            if place in outp.OUT_PLACES:
-                want = outp.atom_for_place(place)
-                if want and want not in atoms:
-                    atoms = [want] + [a for a in atoms if a != want]
-                atoms = [a for a in atoms if a in outp.OUT_ATOM_IDS][:5] or ([want] if want else atoms)
+            atoms = [outp.OUT_ATOM]
         blk = {
             "start_min": start,
             "dur_min": dur,
@@ -482,7 +477,7 @@ def normalize(raw: dict, character: dict, day: str, digest: str,
             "atoms": atoms,
             "interrupt": b.get("interrupt", "soft"),
         }
-        if intent == "out" and place in outp.OUT_PLACES:
+        if intent == "out" and place:
             blk["place"] = place
         if note:
             blk["note"] = note

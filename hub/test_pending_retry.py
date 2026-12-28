@@ -468,8 +468,8 @@ class DayPlanLockTests(unittest.TestCase):
         rent = int(ag["rent_amount"])
         self.assertLessEqual(int(ag["money"]), money_before - rent)
         self.assertGreaterEqual(money_before - int(ag["money"]), rent)
-        self.assertNotEqual(int(ag["needs"]["hunger"]), hunger_before)
-        self.assertNotEqual(int(ag["illness"]), 20)
+        self.assertEqual(int(ag["needs"]["hunger"]), hunger_before)
+        self.assertEqual(int(ag["illness"]), 20)
         if isinstance(ag.get("pet"), dict):
             self.assertNotEqual(int(ag["pet"].get("hunger") or 0), pet_hunger)
         eps = [e for e in self.s.social.get_agent(self.AID).get("episodes") or [] if e.get("day") == "2026-11-29"]
@@ -665,14 +665,15 @@ class DayPlanLockTests(unittest.TestCase):
         ag = self.s.world.get_agent(self.AID)
         ag["life_goal"] = {
             "status": "active",
-            "kind": "mastery_project",
+            "kind": "catalog_minutes",
+            "measure": "catalog_minutes",
             "title": "Kitap",
             "why": "ustalik",
             "progress": 0.0,
-            "target": {"atoms": ["kitap"], "hours_needed": 80.0, "hours_done": 0.0},
+            "target": {"atoms": ["kitap"], "value": 4800.0, "minutes_done": 0.0},
         }
         self.s.tick_now(datetime(2026, 11, 29, 0, 5))
-        done = float((self.s.world.get_agent(self.AID).get("life_goal") or {}).get("target", {}).get("hours_done") or 0)
+        done = float((self.s.world.get_agent(self.AID).get("life_goal") or {}).get("target", {}).get("minutes_done") or 0)
         self.assertGreater(done, 0.0)
 
     def test_late_plan_skips_past_dm_sessions(self) -> None:

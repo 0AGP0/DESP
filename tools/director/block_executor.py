@@ -68,8 +68,7 @@ ATOM_TR = {
     "foto_arsiv": "foto arşiv", "ortak_oyku": "ortak öykü", "nefes": "nefes",
     "dis_fircala": "diş fırçalama", "cilt_bakim": "cilt bakımı",
     "tirnak_kes": "tırnak", "lavabo_temizle": "lavabo silme",
-    "out_market": "market", "out_yuruyus": "yürüyüş", "out_kafe": "kafe",
-    "out_park": "park", "out_eczane": "eczane",
+    "disari": "dışarı",
 }
 
 ACTIVITY_KIND = {

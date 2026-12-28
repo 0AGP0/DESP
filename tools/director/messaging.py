@@ -384,7 +384,7 @@ def build_prompt(day: str, minute: int, me: dict, candidates: list[dict], messag
         cand_rows.append({
             "agent_id": cid,
             "name": c.get("name", ""),
-            "personality": pers.llm_personality(c.get("traits"), c.get("values")),
+            "personality": pers.llm_personality_of(c),
             "bond": int(p["bond"]),
             "stage": st,
             "stage_guidance": ss.stage_guidance(st),
@@ -422,7 +422,7 @@ def build_prompt(day: str, minute: int, me: dict, candidates: list[dict], messag
         ]
 
     digest = social.get_digest(my_id, me.get("digest", ""))
-    me_pers = pers.llm_personality(me.get("traits"), me.get("values"))
+    me_pers = pers.llm_personality_of(me)
     tone_hint = pers.dm_tone_hint(me.get("traits"))
     if tone_hint:
         me_pers = dict(me_pers)
@@ -851,7 +851,7 @@ class SessionEngine:
 
     def _effective_sociability(self, agent_id: str, char: dict) -> float:
         """Sosyallik ekseni − depresyon çekilmesi (psikoloji ↔ sosyal bağ)."""
-        base = pers.life_axes(char.get("traits"))["sociability"]
+        base = pers.life_axes(char.get("axes") or char.get("traits"))["sociability"]
         if self.world is not None:
             ag = self.world.get_agent(agent_id)
             _sn = (ag.get("needs") or {}).get("social")

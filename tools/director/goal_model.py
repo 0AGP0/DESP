@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 """L4 — Yaşam amacı (§13.6).
 
-Ürün kararları (3 Ara 2026):
-- Tür enum host'ta sabit (5); unvan/hikâye LLM kurgusu (K10: fail → pending, sahte hedef yok).
+Ürün kararları (28 Aralık 2026):
+- Amaç türü kapalı liste değildir. Ölçüt yalnız dünya niceliğidir.
 - İlerleme yalnız host'ta; LLM bildiremez.
-- grand_purchase fiyatı ~60–400 günlük birikim bandına sıkıştırılır; ürün dünyada tekil.
+- Para ölçütünde fiyat sıkışır; ürün adı varsa dünyada tekil.
 - Aktif hedef depresyon birikimini yumuşatır; kayıp mood/kriz baskısı üretir.
 """
 from __future__ import annotations
 
 from typing import Any
 
-GOAL_KINDS = frozenset({
-    "career_peak",
-    "grand_purchase",
-    "bond_goal",
-    "mastery_project",
-    "stability",
+GOAL_MEASURES = frozenset({
+    "tier",
+    "money",
+    "bond",
+    "catalog_minutes",
+    "health",
+    "debt",
 })
 
 STATUS_NONE = "none"
@@ -36,40 +37,38 @@ COMPLETE_THOUGHT_DAYS = 7
 LOST_THOUGHT_DELTA = -15
 LOST_THOUGHT_DAYS = 5
 LOST_DEPRESSION_ADD = 12
-DEPRESSION_SHIELD = 0.65  # aktif hedef varken depresyon birikim çarpanı
+DEPRESSION_SHIELD = 0.65
 
 PURCHASE_MIN_DAYS = 60
 PURCHASE_MAX_DAYS = 400
 PURCHASE_PRICE_FLOOR = 800
 PURCHASE_PRICE_CEIL = 80000
 
-DEFAULT_MASTERY_ATOMS = ("ders", "pc_surf", "mail", "egzersiz")
+DEFAULT_CATALOG_ATOMS = ("ders", "pc_surf", "mail", "egzersiz")
 DEFAULT_BOND_MIN = 70
-DEFAULT_BOND_SUSTAIN = 14
-DEFAULT_STABILITY_HEALTH = 70
-DEFAULT_STABILITY_DAYS = 14
-DEFAULT_CAREER_TIER = 4
+DEFAULT_HEALTH = 70
+DEFAULT_TIER = 4
 
 GOAL_SYSTEM = """Evde yaşayan bir karakter için özgün bir yaşam amacı oluştur.
 
 Kurallar:
-- kind yalnızca: career_peak | grand_purchase | bond_goal | mastery_project | stability
+- measure yalnızca: tier | money | bond | catalog_minutes | health | debt
 - title ve why Türkçe; gerçek marka/ürün kopyalama. why alanında bu amacın tam ne anlama geldiğini ve karakterin bunu neden istediğini sade, anlaşılır 1–2 cümleyle açıkla.
 - Yazdığın metinlerin içinde ASLA "kurgusal", "hayali", "simülasyon", "oyun", "yapay" gibi dışarıdan bakan ifadeler kullanma; bu dünyanın gerçek bir parçasıymış gibi doğal anlat.
-- kind serbest: sükunet/denge/huzur da kariyer/ustalık/bağ/büyük alım da doğal. stability = sağlık/düzen/güvenlik sürdürmek veya sakin yaşam olabilir.
 - milestones 3–5 kısa metin basamağı.
-- target alanları kind'e göre:
-  career_peak: {"tier":3..5}
-  grand_purchase: {"item":str,"price":int}  (fiyat host sıkıştırır)
-  bond_goal: {"peer_id":str}  (yalnız peers listesinden)
-  mastery_project: {"atoms":[str,..],"hours_needed":40..200}
-  stability: {"health_min":60..85,"sustain_days":10..30}
-- peers boşsa bond_goal seçme.
+- target.measure değerine göre:
+  tier: {"value":3..5}
+  money: {"value":int} veya {"value":int,"item":str,"price":int}  (fiyat host sıkıştırır)
+  bond: {"value":50..95,"peer_id":str}  (yalnız peers listesinden)
+  catalog_minutes: {"value":600..12000,"atoms":[katalog id,..]}
+  health: {"value":60..95}
+  debt: {"value":0..}  (borç bu değere insin)
+- peers boşsa bond seçme.
 - avoid_items içindeki ürün adlarını tekrarlama.
 - Yalnızca JSON döndür.
 
 Çıktı:
-{"kind":str,"title":str,"why":str,"milestones":[str,...],"target":{...}}
+{"title":str,"why":str,"milestones":[str,...],"measure":str,"target":{...}}
 """
 
 
@@ -77,6 +76,7 @@ def empty_goal() -> dict[str, Any]:
     return {
         "status": STATUS_NONE,
         "kind": "",
+        "measure": "",
         "title": "",
         "why": "",
         "milestones": [],
@@ -93,6 +93,20 @@ def empty_goal() -> dict[str, Any]:
     }
 
 
+def _measure_of(raw: dict | None) -> str:
+    if not isinstance(raw, dict):
+        return ""
+    m = str(raw.get("measure") or raw.get("kind") or "").strip()
+    legacy = {
+        "career_peak": "tier",
+        "grand_purchase": "money",
+        "bond_goal": "bond",
+        "mastery_project": "catalog_minutes",
+        "stability": "health",
+    }
+    return legacy.get(m, m)
+
+
 def normalize_goal(raw: dict | None) -> dict[str, Any]:
     g = empty_goal()
     if not isinstance(raw, dict):
@@ -103,8 +117,11 @@ def normalize_goal(raw: dict | None) -> dict[str, Any]:
         STATUS_COMPLETED, STATUS_LOST, STATUS_ABANDONED,
     ):
         g["status"] = STATUS_NONE
-    if g["kind"] and g["kind"] not in GOAL_KINDS:
-        g["kind"] = ""
+    measure = _measure_of(raw)
+    if measure and measure not in GOAL_MEASURES:
+        measure = ""
+    g["measure"] = measure
+    g["kind"] = measure
     ms = g.get("milestones") or []
     if not isinstance(ms, list):
         ms = []
@@ -122,8 +139,7 @@ def normalize_goal(raw: dict | None) -> dict[str, Any]:
 
 
 def estimate_daily_surplus(money: int, work_drive: float, rent_amount: int = 5000) -> float:
-    """Kabaca günlük net birikim hızı (fiyat bandı için)."""
-    work = max(0.2, min(1.0, work_drive)) * 520.0 * 5.0  # ~orta kademe × 5 sa
+    work = max(0.2, min(1.0, work_drive)) * 520.0 * 5.0
     burn = (rent_amount / 7.0) + 400.0
     surplus = max(40.0, work - burn + max(0, money) * 0.002)
     return surplus
@@ -155,6 +171,13 @@ def atom_minutes_from_agenda(agenda: dict | None) -> dict[str, float]:
     return out
 
 
+def _num(raw: Any, default: float) -> float:
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return float(default)
+
+
 def parse_llm_goal(
     obj: dict,
     *,
@@ -162,12 +185,16 @@ def parse_llm_goal(
     avoid_items: list[str] | None = None,
     daily_surplus: float = 200.0,
     life_stage: str = "",
+    health: int | float | None = None,
+    debt: int | float | None = None,
+    catalog: dict | None = None,
 ) -> dict[str, Any] | None:
     """LLM çıktısını doğrular; geçersizse None (K10)."""
+    del life_stage
     if not isinstance(obj, dict):
         return None
-    kind = str(obj.get("kind", "")).strip()
-    if kind not in GOAL_KINDS:
+    measure = _measure_of(obj)
+    if measure not in GOAL_MEASURES:
         return None
     import content_tone as ct
     title = ct.truncate_natural(str(obj.get("title", "")), 80)
@@ -184,72 +211,73 @@ def parse_llm_goal(
     peer_ids = {str(p.get("agent_id")) for p in (peers or []) if p.get("agent_id")}
     target: dict[str, Any] = {}
 
-    if kind == "career_peak":
-        try:
-            tier = int(raw_target.get("tier", DEFAULT_CAREER_TIER))
-        except Exception:
-            return None
-        target["tier"] = max(3, min(5, tier))
-    elif kind == "grand_purchase":
-        item = str(raw_target.get("item", "")).strip()[:80] or title
-        for a in avoid_items or []:
-            if item.lower() == str(a).lower():
-                return None
-        price = clamp_purchase_price(raw_target.get("price", 5000), daily_surplus)
-        unique_id = "uniq-" + "".join(ch.lower() if ch.isalnum() else "-" for ch in item)[:48].strip("-")
-        target = {"item": item, "price": price, "unique_id": unique_id}
-    elif kind == "bond_goal":
+    if measure == "tier":
+        tier = int(_num(raw_target.get("value", raw_target.get("tier", DEFAULT_TIER)), DEFAULT_TIER))
+        target["value"] = max(3, min(5, tier))
+        target["tier"] = target["value"]
+    elif measure == "money":
+        item = str(raw_target.get("item", "")).strip()[:80]
+        raw_price = raw_target.get("price", raw_target.get("value", 5000))
+        price = clamp_purchase_price(raw_price, daily_surplus)
+        target = {"value": price, "price": price}
+        if item:
+            for a in avoid_items or []:
+                if item.lower() == str(a).lower():
+                    return None
+            unique_id = "uniq-" + "".join(ch.lower() if ch.isalnum() else "-" for ch in item)[:48].strip("-")
+            target["item"] = item
+            target["unique_id"] = unique_id
+    elif measure == "bond":
         if not peer_ids:
             return None
         peer = str(raw_target.get("peer_id", "")).strip()
         if peer not in peer_ids:
-            # host: listedeki ilk peer'a bağla
             peer = sorted(peer_ids)[0]
-        target = {
-            "peer_id": peer,
-            "bond_min": int(raw_target.get("bond_min", DEFAULT_BOND_MIN)),
-            "sustain_days": int(raw_target.get("sustain_days", DEFAULT_BOND_SUSTAIN)),
-            "streak": 0,
-        }
-        target["bond_min"] = max(50, min(95, target["bond_min"]))
-        target["sustain_days"] = max(7, min(40, target["sustain_days"]))
-    elif kind == "mastery_project":
+        need = int(_num(raw_target.get("value", raw_target.get("bond_min", DEFAULT_BOND_MIN)), DEFAULT_BOND_MIN))
+        target = {"peer_id": peer, "value": max(50, min(95, need)), "bond_min": max(50, min(95, need))}
+    elif measure == "catalog_minutes":
         atoms = raw_target.get("atoms")
         if not isinstance(atoms, list) or not atoms:
-            atoms = list(DEFAULT_MASTERY_ATOMS)
+            return None
         atoms = [str(a).strip() for a in atoms[:6] if str(a).strip()]
-        try:
-            hours = float(raw_target.get("hours_needed", 80))
-        except Exception:
-            hours = 80.0
+        if not atoms:
+            return None
+        if catalog:
+            atoms = [a for a in atoms if a in catalog]
+            if not atoms:
+                return None
+        if raw_target.get("value") is None and raw_target.get("hours_needed") is None:
+            return None
+        minutes = _num(raw_target.get("value"), 0)
+        if minutes <= 0 and raw_target.get("hours_needed") is not None:
+            minutes = _num(raw_target.get("hours_needed"), 0) * 60.0
+        if minutes <= 0:
+            return None
         target = {
-            "atoms": atoms or list(DEFAULT_MASTERY_ATOMS),
-            "hours_needed": max(40.0, min(200.0, hours)),
-            "hours_done": 0.0,
+            "atoms": atoms,
+            "value": max(60.0, min(12000.0, minutes)),
+            "minutes_done": 0.0,
         }
-    elif kind == "stability":
-        # yaşlı evrede doğal tercih; diğer evrelerde de geçerli
-        try:
-            health_min = int(raw_target.get("health_min", DEFAULT_STABILITY_HEALTH))
-        except Exception:
-            health_min = DEFAULT_STABILITY_HEALTH
-        try:
-            sustain = int(raw_target.get("sustain_days", DEFAULT_STABILITY_DAYS))
-        except Exception:
-            sustain = DEFAULT_STABILITY_DAYS
-        target = {
-            "health_min": max(55, min(90, health_min)),
-            "sustain_days": max(7, min(40, sustain)),
-            "streak": 0,
-            "prefer_stage": life_stage,
-        }
+    elif measure == "health":
+        need = int(_num(raw_target.get("value", raw_target.get("health_min", DEFAULT_HEALTH)), DEFAULT_HEALTH))
+        need = max(55, min(95, need))
+        if health is not None and int(health) >= need:
+            return None
+        target = {"value": need, "start": None}
+    elif measure == "debt":
+        need_debt = int(_num(raw_target.get("value", 0), 0))
+        need_debt = max(0, need_debt)
+        if debt is not None and int(debt) <= need_debt:
+            return None
+        target = {"value": need_debt, "start": None}
     else:
         return None
 
     g = empty_goal()
     g.update({
         "status": STATUS_ACTIVE,
-        "kind": kind,
+        "kind": measure,
+        "measure": measure,
         "title": title,
         "why": why,
         "milestones": milestones,
@@ -265,18 +293,13 @@ def parse_llm_goal(
 
 
 def _milestone_index(progress: float, n: int) -> int:
-    """Kaç kilometre taşı geçildi (0..n)."""
     if n <= 0:
         return 0
     return min(n, int(progress * n + 1e-9))
 
 
 def evaluate_day(goal: dict, ctx: dict[str, Any]) -> dict[str, Any]:
-    """Bir gün ilerleme hesabı. goal yerinde güncellenir.
-
-    ctx: career_tier, career_xp, money, debt, health, bond_to_peer,
-         atom_minutes, unique_owners, agent_id, owns_unique (bool)
-    """
+    """Bir gün ilerleme hesabı. goal yerinde güncellenir."""
     out: dict[str, Any] = {
         "advanced": False,
         "purpose_day": False,
@@ -289,66 +312,71 @@ def evaluate_day(goal: dict, ctx: dict[str, Any]) -> dict[str, Any]:
     if goal.get("status") != STATUS_ACTIVE:
         return out
 
-    kind = goal.get("kind")
+    measure = _measure_of(goal)
+    goal["measure"] = measure
+    goal["kind"] = measure
     target = goal.setdefault("target", {})
     old = float(goal.get("progress") or 0.0)
     new = old
     lost = False
 
-    if kind == "career_peak":
-        need = max(1, int(target.get("tier", DEFAULT_CAREER_TIER)))
+    if measure == "tier":
+        need = max(1, int(target.get("value", target.get("tier", DEFAULT_TIER))))
         have = int(ctx.get("career_tier") or 1)
         new = min(1.0, have / need)
         if have >= need:
             new = 1.0
-    elif kind == "grand_purchase":
+    elif measure == "money":
         uid = str(target.get("unique_id", ""))
         owners = ctx.get("unique_owners") or {}
-        owner = owners.get(uid)
+        owner = owners.get(uid) if uid else None
         if owner and owner != ctx.get("agent_id"):
             lost = True
         else:
-            price = max(1, int(target.get("price") or 1))
+            price = max(1, int(target.get("price", target.get("value", 1)) or 1))
             money = int(ctx.get("money") or 0)
             new = min(1.0, money / price)
             if money >= price:
                 new = 1.0
-    elif kind == "bond_goal":
+    elif measure == "bond":
         bond = int(ctx.get("bond_to_peer") or 0)
-        need = int(target.get("bond_min", DEFAULT_BOND_MIN))
-        sustain = int(target.get("sustain_days", DEFAULT_BOND_SUSTAIN))
+        need = int(target.get("value", target.get("bond_min", DEFAULT_BOND_MIN)))
+        new = min(1.0, bond / max(1, need))
         if bond >= need:
-            target["streak"] = int(target.get("streak", 0)) + 1
-        else:
-            target["streak"] = 0
-        # Tamamlanma yalnız sustain + eşik ile; ara ilerleme 0.99'da tavanlanır
-        new = min(
-            0.99,
-            min(1.0, bond / max(1, need)) * 0.55
-            + min(1.0, target["streak"] / max(1, sustain)) * 0.44,
-        )
-        if target["streak"] >= sustain and bond >= need:
             new = 1.0
-    elif kind == "mastery_project":
-        atoms = target.get("atoms") or list(DEFAULT_MASTERY_ATOMS)
+    elif measure == "catalog_minutes":
+        atoms = target.get("atoms") or list(DEFAULT_CATALOG_ATOMS)
         am = ctx.get("atom_minutes") or {}
-        gained_h = sum(float(am.get(a, 0.0)) for a in atoms) / 60.0
-        target["hours_done"] = float(target.get("hours_done", 0.0)) + gained_h
-        need_h = float(target.get("hours_needed", 80.0))
-        new = min(1.0, target["hours_done"] / max(1.0, need_h))
-    elif kind == "stability":
-        debt = int(ctx.get("debt") or 0)
-        health = int(ctx.get("health") or 0)
-        need_h = int(target.get("health_min", DEFAULT_STABILITY_HEALTH))
-        sustain = int(target.get("sustain_days", DEFAULT_STABILITY_DAYS))
-        ok = debt == 0 and health >= need_h
-        if ok:
-            target["streak"] = int(target.get("streak", 0)) + 1
-        else:
-            target["streak"] = 0
-        new = min(1.0, target["streak"] / max(1, sustain))
-        if target["streak"] >= sustain:
+        gained = sum(float(am.get(a, 0.0)) for a in atoms)
+        target["minutes_done"] = float(target.get("minutes_done", 0.0)) + gained
+        if "hours_done" in target:
+            target["hours_done"] = target["minutes_done"] / 60.0
+        need = float(target.get("value") or (float(target.get("hours_needed") or 80) * 60.0))
+        new = min(1.0, target["minutes_done"] / max(1.0, need))
+    elif measure == "health":
+        health_now = int(ctx.get("health") or 0)
+        need = int(target.get("value", target.get("health_min", DEFAULT_HEALTH)))
+        if target.get("start") is None:
+            target["start"] = health_now
+        start = int(target.get("start") or 0)
+        if health_now >= need and start < need:
             new = 1.0
+        elif start >= need:
+            new = 0.0
+        else:
+            new = min(0.99, health_now / max(1, need))
+    elif measure == "debt":
+        debt = int(ctx.get("debt") or 0)
+        need = int(target.get("value", 0))
+        if target.get("start") is None:
+            target["start"] = debt
+        start = int(target.get("start") or 0)
+        if debt <= need and start > need:
+            new = 1.0
+        elif start <= need:
+            new = 0.0
+        else:
+            new = min(0.99, max(0.0, (start - debt) / max(1, start - need)))
     else:
         return out
 
@@ -367,11 +395,9 @@ def evaluate_day(goal: dict, ctx: dict[str, Any]) -> dict[str, Any]:
         out["purpose_day"] = True
     else:
         goal["days_since_progress"] = int(goal.get("days_since_progress", 0)) + 1
-        # küçük ilerleme olmasa bile aktif gün "amaç" sayılır (kısmi)
         if new >= old and new > 0:
             out["purpose_day"] = True
 
-    # Kilometre taşları
     n = len(goal.get("milestones") or [])
     done = goal.get("milestone_done") or [False] * n
     while len(done) < n:
@@ -382,7 +408,7 @@ def evaluate_day(goal: dict, ctx: dict[str, Any]) -> dict[str, Any]:
             done[i] = True
             out["milestone_hit"] = goal["milestones"][i]
             out["purpose_day"] = True
-            break  # günde en fazla bir kilometre taşı olayı
+            break
     goal["milestone_done"] = done
 
     if goal["days_since_progress"] >= STALL_DAYS:
@@ -399,26 +425,28 @@ def evaluate_day(goal: dict, ctx: dict[str, Any]) -> dict[str, Any]:
 
 
 def weight_bias(goal: dict | None) -> dict[str, float]:
-    """Director ağırlık kayması (work/social/rest + save ipucu)."""
     g = normalize_goal(goal)
     bias = {"work": 0.0, "social": 0.0, "rest": 0.0, "save": 0.0}
     if g["status"] != STATUS_ACTIVE:
         return bias
-    kind = g["kind"]
-    if kind == "career_peak":
+    measure = g["measure"]
+    if measure == "tier":
         bias["work"] = 0.18
-    elif kind == "grand_purchase":
+    elif measure == "money":
         bias["work"] = 0.12
         bias["save"] = 0.25
-    elif kind == "bond_goal":
+    elif measure == "bond":
         bias["social"] = 0.22
-    elif kind == "mastery_project":
+    elif measure == "catalog_minutes":
         bias["work"] = 0.10
         bias["rest"] = -0.05
-    elif kind == "stability":
+    elif measure == "health":
         bias["rest"] = 0.15
         bias["work"] = -0.05
         bias["social"] = 0.05
+    elif measure == "debt":
+        bias["work"] = 0.12
+        bias["save"] = 0.20
     return bias
 
 
@@ -428,7 +456,8 @@ def summary_for_prompt(goal: dict | None) -> dict[str, Any] | None:
         return {"status": g["status"]}
     return {
         "status": g["status"],
-        "kind": g["kind"],
+        "kind": g["measure"],
+        "measure": g["measure"],
         "title": g["title"],
         "why": g["why"],
         "progress": round(float(g["progress"]), 3),
@@ -443,3 +472,8 @@ def depression_gain_mult(goal: dict | None) -> float:
     if g["status"] == STATUS_ACTIVE and g.get("title"):
         return DEPRESSION_SHIELD
     return 1.0
+
+
+def is_money_goal(goal: dict | None) -> bool:
+    g = normalize_goal(goal)
+    return g.get("measure") == "money"

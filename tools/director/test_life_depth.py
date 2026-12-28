@@ -111,6 +111,24 @@ class PetLifecycleTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_closed_pet_lists_are_gone(self) -> None:
+        self.assertFalse(hasattr(petm, "PET_CATALOG"))
+        self.assertFalse(hasattr(petm, "PET_NAMES"))
+        self.assertFalse(hasattr(ws, "PET_CATALOG"))
+
+    def test_free_species_gets_host_care_numbers(self) -> None:
+        stats = petm.care_stats("muhabbet kuşu")
+        self.assertGreater(stats["price"], 0)
+        self.assertGreater(stats["daily_food"], 0)
+        self.assertGreater(stats["lifespan_years"], 0)
+        self.assertEqual(petm.care_stats("muhabbet kuşu"), stats)
+        ag = self.w.get_agent("bird", "Ada")
+        ag["money"] = 20000
+        r = self.w.adopt_pet("bird", "2026-12-01", "muhabbet kuşu", name="Cıvıltı")
+        self.assertEqual(r["status"], "adopted")
+        self.assertEqual(ag["pet"]["species"], "muhabbet kuşu")
+        self.assertEqual(ag["pet"]["name"], "Cıvıltı")
+
     def test_stages_and_lifespan(self) -> None:
         self.assertEqual(petm.lifespan_days("balık"), 4 * 30)
         self.assertEqual(petm.stage_of("balık", "2026-01-01", "2026-01-10"), "yavru")
@@ -138,16 +156,24 @@ class PetLifecycleTests(unittest.TestCase):
                 break
         self.assertIsNone(ag["pet"])
         self.assertTrue(petm.mourning_active(ag, "2026-12-07"))
-        self.assertEqual(self.w.adopt_pet("p1", "2026-12-07", "balık")["status"], "mourning")
+        self.assertEqual(self.w.adopt_pet("p1", "2026-12-07", "balık", name="Mırnav")["status"], "mourning")
         # yas bitince
         self.assertFalse(petm.mourning_active(ag, ag["pet_mourning_until"]))
         ag["money"] = 20000
-        ok = self.w.adopt_pet("p1", ag["pet_mourning_until"], "balık", traits=t)
+        ok = self.w.adopt_pet("p1", ag["pet_mourning_until"], "balık", name="Mırnav", traits=t)
         self.assertEqual(ok["status"], "adopted")
 
     def test_natural_death_chance_ramps(self) -> None:
         self.assertEqual(petm.natural_death_chance("balık", "2026-01-01", "2026-01-20"), 0.0)
         self.assertGreater(petm.natural_death_chance("balık", "2026-01-01", "2026-04-01"), 0.0)
+
+    def test_free_species_name_keeps_own_animal_talk(self) -> None:
+        """Serbest tür adı kapalı listedeki sözcüğü içeriyorsa kendi hayvanından söz etmek uydurma sayılmaz."""
+        cat = {"name": "Mırnav", "species": "tekir kedi", "alive": True}
+        fish = {"name": "Zeytin", "species": "japon balığı", "alive": True}
+        self.assertFalse(petm.text_invents_pet("Kedim mama yedi", cat))
+        self.assertFalse(petm.text_invents_pet("Balığıma yem verdim", fish))
+        self.assertTrue(petm.text_invents_pet("Mırnav klasik kedi gibi bakıyor", fish))
 
     def test_missing_species_is_not_invented_as_cat(self) -> None:
         pet = petm.normalize_pet({"name": "Mırnav", "alive": True, "adopted_day": "2026-12-01"})

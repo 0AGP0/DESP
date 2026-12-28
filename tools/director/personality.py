@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""M3 Kişilik — IPIP-NEO 30 facet + chronotype (saklama) ve hayat eksenleri (türetim).
+"""M3 Kişilik — hayat eksenleri (formül) ve eski IPIP torbası (uyum).
 
-Saklama SSOT (cast.traits): 30 IPIP facet + chronotype (0..1).
-Hayat formülleri facet id ezberlemez: life_axes() ile 8 davranış eksenine iner.
-GARP: yalnız belirgin sapmalar (≤0.35 / ≥0.65) çip olur; max 6; LLM skor uydurmaz.
+Yeni doğum SSOT: axes + portrait. Hayat formülleri life_axes() okur.
+Eski kayıtlar 30 facet torbasından blend edilir.
 """
 from __future__ import annotations
 
@@ -168,7 +167,10 @@ def normalize_traits(raw: dict | None) -> dict[str, float]:
 
 
 def life_axes(raw: dict | None) -> dict[str, float]:
-    """Davranış eksenleri (hayat formülleri). Saklama değildir."""
+    """Davranış eksenleri (hayat formülleri). Yeni doğumda axes SSOT; eski IPIP torbası blend edilir."""
+    src = dict(raw or {})
+    if all(k in src for k in LIFE_AXIS_KEYS) and not _is_facet_bag(src):
+        return {k: _clamp01(src[k]) for k in LIFE_AXIS_KEYS}
     facets = normalize_traits(raw)
     out: dict[str, float] = {}
     for axis, parts in _AXIS_BLEND.items():
@@ -332,10 +334,7 @@ def identity_portrait(raw_traits: dict | None, passions: list[str] | None = None
     if not paragraphs:
         paragraphs = ["Belirgin uçları az; gününü dengeli ve orta halli sürdürür."]
 
-    passion_labels: list[str] = []
-    for p in passions or []:
-        if p in PASSION_LABELS:
-            passion_labels.append(PASSION_LABELS[p])
+    passion_labels: list[str] = [str(p).strip() for p in (passions or []) if str(p).strip()]
 
     return {
         "paragraphs": paragraphs,
@@ -345,26 +344,66 @@ def identity_portrait(raw_traits: dict | None, passions: list[str] | None = None
     }
 
 
-def identity_for_api(raw_traits: dict | None, passions: list[str] | None = None) -> dict:
-    """Hub/web için tek paket."""
+def identity_for_api(
+    raw_traits: dict | None,
+    passions: list[str] | None = None,
+    *,
+    portrait: str | None = None,
+    values_text: list[str] | None = None,
+) -> dict:
+    """Hub/web için tek paket. Yeni doğumda kişi yazısı SSOT."""
     port = identity_portrait(raw_traits, passions)
-    paras = list(port.get("paragraphs") or [])
+    text = " ".join(str(portrait or "").split())
+    if text:
+        paras = [s.strip() for s in text.replace("!", ".").replace("?", ".").split(".") if s.strip()]
+        paras = [p if p.endswith(".") else p + "." for p in paras][:4]
+    else:
+        paras = list(port.get("paragraphs") or [])
+    chips = [str(v).strip() for v in (values_text or []) if str(v).strip()]
+    if not chips:
+        chips = list(port.get("highlights") or []) or describe_traits(raw_traits)
+    passion_labels = [str(p).strip() for p in (passions or []) if str(p).strip()]
     return {
-        "descriptors": list(port.get("highlights") or []) or describe_traits(raw_traits),
+        "descriptors": chips[:6],
         "punch_line": paras[0] if paras else "Dengeli ve orta halli biri.",
         "identity_paragraphs": paras,
-        "identity_spectrum": list(port.get("spectrum") or []),
-        "passions": list(port.get("passions") or []),
+        "identity_spectrum": [] if text else list(port.get("spectrum") or []),
+        "passions": passion_labels,
+        "portrait": text,
     }
 
 
-def llm_personality(raw_traits: dict | None, raw_values: dict | None = None) -> dict:
-    """LLM'e giden tek kişilik paketi: chips + punch (+ değer çipleri). Ham float yok."""
+def llm_personality_of(character: dict | None) -> dict:
+    """Cast/karakter kaydından LLM kişilik paketi."""
+    c = character if isinstance(character, dict) else {}
+    return llm_personality(
+        c.get("axes") or c.get("traits"),
+        c.get("values"),
+        portrait=c.get("portrait"),
+        values_text=c.get("values_text"),
+        passions=c.get("passions"),
+    )
+
+
+def llm_personality(
+    raw_traits: dict | None,
+    raw_values: dict | None = None,
+    *,
+    portrait: str | None = None,
+    values_text: list[str] | None = None,
+    passions: list[str] | None = None,
+) -> dict:
+    """LLM'e giden tek kişilik paketi: kişi yazısı + değer/tutku. Ham float yok."""
+    ident = identity_for_api(
+        raw_traits, passions, portrait=portrait, values_text=values_text
+    )
     out = {
-        "descriptors": describe_traits(raw_traits),
-        "punch_line": punch_line(raw_traits),
+        "descriptors": ident["descriptors"],
+        "punch_line": ident["punch_line"],
+        "portrait": ident.get("portrait") or "",
+        "passions": ident["passions"],
     }
-    vchips = describe_values(raw_values)
+    vchips = list(values_text or []) or describe_values(raw_values)
     if vchips:
         out["value_chips"] = vchips
     return out
@@ -431,7 +470,15 @@ def normalize_values(raw: dict | None, seed: str = "") -> dict[str, float]:
 
 
 def ensure_values(container: dict, seed: str = "") -> dict[str, float]:
-    """Normalize + cast.values writeback."""
+    """Normalize + cast.values writeback. Yeni doğumda values_text SSOT; zar yok."""
+    if isinstance(container, dict):
+        texts = container.get("values_text")
+        portrait = str(container.get("portrait") or "").strip()
+        if (isinstance(texts, list) and any(str(x).strip() for x in texts)) or portrait:
+            raw = container.get("values")
+            if not isinstance(raw, dict) or not raw:
+                container["values"] = {}
+                return {}
     sid = seed or str(container.get("agent_id") or container.get("name") or "anon")
     norm = normalize_values(container.get("values") if isinstance(container, dict) else None, sid)
     if not isinstance(container, dict):
@@ -547,18 +594,29 @@ NEED_DECAY_CHANNELS: dict[str, tuple[str, int]] = {
 NEED_DECAY_SPAN = 0.3
 ATOM_BOOST_SPAN = 0.4
 
-PASSION_ATOMS: dict[str, tuple[str, ...]] = {
-    "muzik": ("muzik",),
-    "dizi": ("dizi",),
-    "kitap": ("kitap", "yatakta_oku"),
-    "spor": ("egzersiz",),
-    "sohbet": ("tel_chat",),
-}
-PASSION_LABELS: dict[str, str] = {
-    "muzik": "müzik", "dizi": "dizi", "kitap": "kitap", "spor": "spor", "sohbet": "sohbet",
-}
-PASSIONS_PER_AGENT = 2
 PASSION_STARVED_BELOW = 30.0
+_PASSION_HINTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("müzik", "muzik", "plak", "şarkı", "sarki", "radyo"), ("muzik", "yatakta_muzik")),
+    (("kitap", "roman", "öykü", "oyku", "oku"), ("kitap", "yatakta_oku")),
+    (("dizi", "film", "sinema"), ("dizi",)),
+    (("spor", "egzersiz", "koşu", "kosu", "yoga"), ("egzersiz",)),
+    (("sohbet", "konuş", "konus"), ("tel_chat", "yatakta_tel")),
+    (("çizim", "cizim", "resim"), ("cizim",)),
+    (("hikaye", "hikâye", "yazı", "yazi", "günlük", "gunluk"), ("hikaye_yaz", "gunluk")),
+    (("sudoku", "bulmaca"), ("sudoku", "bilmece")),
+    (("foto", "fotoğraf", "fotograf"), ("foto_arsiv",)),
+    (("oyun", "turnuva"), ("turnuva",)),
+    (("yürüyüş", "yuruyus", "gezinti"), ("disari",)),
+)
+
+
+def _fold_tr(text: str) -> str:
+    return (
+        str(text or "")
+        .casefold()
+        .replace("ı", "i")
+        .replace("İ", "i")
+    )
 
 
 def need_decay_multipliers(raw_traits: dict | None) -> dict[str, float]:
@@ -587,15 +645,54 @@ def atom_boost_factor(boost_traits: list | None, raw_traits: dict | None) -> flo
     return round(1.0 + ATOM_BOOST_SPAN * (avg - 0.5), 3)
 
 
-def derive_passions(agent_id: str) -> list[str]:
-    h = int(hashlib.sha256(f"passion|{agent_id}".encode("utf-8")).hexdigest()[:16], 16)
-    rng = random.Random(h)
-    return rng.sample(list(PASSION_ATOMS), PASSIONS_PER_AGENT)
+def _hint_in_text(text: str, key: str) -> bool:
+    k = _fold_tr(key)
+    if not k or not text:
+        return False
+    import re
+    tokens = re.findall(r"[a-z0-9çğıöşü]+", text)
+    for tok in tokens:
+        if tok == k:
+            return True
+        if len(k) >= 4 and tok.startswith(k):
+            return True
+    return False
 
 
-def passions_met_by(atoms: list[str] | tuple[str, ...]) -> list[str]:
+def bind_passion(name: str, catalog: dict | None = None) -> list[str]:
+    """Serbest tutku adını katalog atomlarına bağlar. Bağ yoksa boş liste."""
+    text = _fold_tr(name)
+    if not text:
+        return []
+    hits: list[str] = []
+    cat = catalog or {}
+    for keys, atoms in _PASSION_HINTS:
+        if any(_hint_in_text(text, k) for k in keys):
+            for atom in atoms:
+                if (not cat or atom in cat) and atom not in hits:
+                    hits.append(atom)
+    for atom_id, row in cat.items():
+        aid = str(atom_id)
+        label = _fold_tr(str((row or {}).get("label") or ""))
+        if _hint_in_text(text, aid) or (label and len(label) >= 4 and _hint_in_text(text, label)):
+            if aid not in hits:
+                hits.append(aid)
+    return hits
+
+
+def passions_met_by(
+    atoms: list[str] | tuple[str, ...],
+    passions: list[str] | None = None,
+    catalog: dict | None = None,
+) -> list[str]:
     present = set(atoms or [])
-    return [p for p, names in PASSION_ATOMS.items() if present.intersection(names)]
+    names = list(passions or [])
+    out: list[str] = []
+    for p in names:
+        bound = bind_passion(p, catalog)
+        if present.intersection(bound) or p in present:
+            out.append(p)
+    return out
 
 
 def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = "") -> dict:
@@ -673,11 +770,11 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
             "küçük değişimleri (uyku, tutku, sosyal) izle. Sakin gün de geçerli."
         )
 
-    passions = [p for p in (w.get("passions") or []) if p in PASSION_ATOMS]
+    passions = [str(p).strip() for p in (w.get("passions") or []) if str(p).strip()]
     if passions:
         sat = w.get("passion_sat") if isinstance(w.get("passion_sat"), dict) else {}
-        notes.append(f"Kişisel tutkuları: {', '.join(PASSION_LABELS[p] for p in passions)}.")
-        starved = [PASSION_LABELS[p] for p in passions if float(sat.get(p, 100.0)) < PASSION_STARVED_BELOW]
+        notes.append(f"Kişisel tutkuları: {', '.join(passions)}.")
+        starved = [p for p in passions if float(sat.get(p, 100.0)) < PASSION_STARVED_BELOW]
         if starved:
             notes.append(
                 f"Tutkusu uzun süredir karşılanmadı ({', '.join(starved)}); "
@@ -787,7 +884,7 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
             if st == "active" and life_goal.get("title"):
                 prog = float(life_goal.get("progress") or 0.0)
                 notes.append(
-                    f"Yaşam amacı ({life_goal.get('kind')}): {life_goal.get('title')} "
+                    f"Yaşam amacı ({life_goal.get('measure') or life_goal.get('kind')}): {life_goal.get('title')} "
                     f"— ilerleme %{int(prog * 100)}."
                 )
                 if bias.get("save", 0) > 0:

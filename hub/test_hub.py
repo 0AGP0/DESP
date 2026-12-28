@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "tools" / "director"))
 
 import live_scheduler as ls  # noqa: E402
 import server as srv_mod  # noqa: E402
+from birth_fixture import BirthClient  # noqa: E402
 
 
 class HubIntegrationTests(unittest.TestCase):
@@ -36,6 +37,7 @@ class HubIntegrationTests(unittest.TestCase):
             media_cache_path=base / "media_query_cache.json",
             budget_limit=400,
             offline=True,
+            client=BirthClient(),
         )
         self.sched.tick_now(datetime(2026, 11, 29, 9, 15))
         self.httpd = srv_mod.create_server(self.sched, host="127.0.0.1", port=0)
@@ -399,11 +401,12 @@ class HubIntegrationTests(unittest.TestCase):
         self.assertEqual(sync["death_room"], "Hol")
         self.assertIsNone(sync["agenda"])
 
-        # 3 gün sonra canlı zamanlayıcı yeni RNG karakter doğurur (T6)
+        # 3 gün sonra canlı zamanlayıcı LLM kişi doğurur (T6); zar yok
         self.sched.tick_now(datetime(2026, 12, 3, 10, 0))
         self.assertEqual(len(self.sched.cast), 8)
         new_char = self.sched.cast[-1]
         self.assertNotEqual(new_char["agent_id"], "desp-cast-02")
+        self.assertTrue(new_char.get("portrait"))
         import personality as pers
         self.assertEqual(len(new_char["traits"]), len(pers.TRAIT_KEYS))
 
@@ -545,23 +548,23 @@ class HubIntegrationTests(unittest.TestCase):
                 {"start_min": 480, "dur_min": 30, "intent": "uyanma", "ai": "none", "atoms": ["kahve"]},
                 {
                     "start_min": 570, "dur_min": 60, "intent": "out", "ai": "none",
-                    "atoms": ["out_market"], "place": "market",
+                    "atoms": ["disari"], "place": "Köşe bakkal",
                 },
                 {"start_min": 1320, "dur_min": 120, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
             ],
         }
-        self.sched.current_minute = 600  # 10:00, market bloğunun içinde
+        self.sched.current_minute = 600  # 10:00, dışarı bloğunun içinde
         st, raw = self._get(f"/api/home?agent={aid}")
         self.assertEqual(st, 200)
         nd = json.loads(raw)["now_doing"]
         self.assertEqual(nd["intent"], "out")
-        self.assertEqual(nd.get("place"), "market")
+        self.assertEqual(nd.get("place"), "Köşe bakkal")
         self.assertEqual(nd["start_min"], 570)
         st2, raw2 = self._get("/api/admin/overview")
         self.assertEqual(st2, 200)
         slot = [s for s in json.loads(raw2)["slots"] if s["agent_id"] == aid][0]
         self.assertEqual(slot["now_doing"]["intent"], "out")
-        self.assertEqual(slot["now_doing"].get("place"), "market")
+        self.assertEqual(slot["now_doing"].get("place"), "Köşe bakkal")
 
     def test_home_life_log_sorted_chronologically_and_bond_note_clean(self):
         aid = "desp-cast-01"

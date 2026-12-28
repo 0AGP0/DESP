@@ -52,21 +52,18 @@ class ChannelMathTests(unittest.TestCase):
         self.assertEqual(pers.atom_boost_factor(["sociability"], {"sociability": 0.0}), 0.8)
         self.assertEqual(pers.atom_boost_factor(["uydurma"], {"sociability": 1.0}), 1.0)
 
-    def test_passions_are_deterministic_two_distinct_and_varied(self) -> None:
-        pairs = set()
-        for i in range(1, 31):
-            aid = f"desp-cast-{i:02d}"
-            p1 = pers.derive_passions(aid)
-            self.assertEqual(p1, pers.derive_passions(aid))
-            self.assertEqual(len(p1), pers.PASSIONS_PER_AGENT)
-            self.assertEqual(len(set(p1)), 2)
-            self.assertTrue(set(p1) <= set(pers.PASSION_ATOMS))
-            pairs.add(tuple(sorted(p1)))
-        self.assertGreaterEqual(len(pairs), 4)  # tüm karakterler aynı tutkuya düşmesin
+    def test_passions_are_not_derived_from_slot_id(self) -> None:
+        self.assertFalse(hasattr(pers, "derive_passions") and pers.derive_passions("desp-cast-01"))
+
+    def test_free_passion_binds_to_catalog_atoms(self) -> None:
+        bound = pers.bind_passion("eski plaklar", CATALOG)
+        self.assertTrue(set(bound) & {"muzik", "yatakta_muzik"})
+        self.assertEqual(pers.bind_passion("uzay madenciliği", CATALOG), [])
 
     def test_passions_met_by_block_atoms(self) -> None:
-        self.assertEqual(pers.passions_met_by(["yatakta_oku"]), ["kitap"])
-        self.assertEqual(pers.passions_met_by(["pc_surf", "ders"]), [])
+        met = pers.passions_met_by(["yatakta_oku"], passions=["eski kitaplar", "uzay madenciliği"], catalog=CATALOG)
+        self.assertEqual(met, ["eski kitaplar"])
+        self.assertEqual(pers.passions_met_by(["pc_surf", "ders"], passions=["eski kitaplar"], catalog=CATALOG), [])
 
 
 class StepMinuteChannelTests(unittest.TestCase):
@@ -238,28 +235,37 @@ class SchemaAndGuidanceTests(unittest.TestCase):
     def test_old_agent_record_gains_passions_without_loss(self) -> None:
         self.w.data["agents"]["old1"] = {"agent_id": "old1", "alive": True, "name": "Eski", "needs": dict(NEEDS)}
         ag = self.w.get_agent("old1")
-        self.assertEqual(ag["passions"], pers.derive_passions("old1"))
-        self.assertEqual(set(ag["passion_sat"]), set(ag["passions"]))
-        self.assertTrue(all(v == 60.0 for v in ag["passion_sat"].values()))
+        self.assertEqual(ag["passions"], [])
+        self.assertEqual(ag["passion_sat"], {})
         self.assertEqual(ag["name"], "Eski")
         self.assertEqual(ag["needs"]["hunger"], NEEDS["hunger"])
 
     def test_guidance_names_passions_and_flags_starved_ones(self) -> None:
-        g = pers.daily_plan_guidance({}, {"passions": ["muzik", "spor"], "passion_sat": {"muzik": 12, "spor": 80}}, DAY)
+        g = pers.daily_plan_guidance({}, {"passions": ["eski plaklar", "spor"], "passion_sat": {"eski plaklar": 12, "spor": 80}}, DAY)
         notes = " | ".join(g["notes"])
-        self.assertIn("Kişisel tutkuları: müzik, spor.", notes)
-        self.assertIn("Tutkusu uzun süredir karşılanmadı (müzik)", notes)
+        self.assertIn("Kişisel tutkuları: eski plaklar, spor.", notes)
+        self.assertIn("Tutkusu uzun süredir karşılanmadı (eski plaklar)", notes)
         self.assertNotIn("(spor)", notes)
 
     def test_guidance_silent_without_passions(self) -> None:
         g = pers.daily_plan_guidance({}, {"money": 12000}, DAY)
         self.assertFalse(any("tutku" in n.lower() for n in g["notes"]))
 
+    def test_walk_passion_binds_disari_and_short_stem_does_not_overmatch(self) -> None:
+        walk = pers.bind_passion("gece yürüyüşü", CATALOG)
+        self.assertIn("disari", walk)
+        self.assertNotIn("pencere", walk)
+        school = pers.bind_passion("okul sonrası", CATALOG)
+        self.assertNotIn("kitap", school)
+        self.assertNotIn("yatakta_oku", school)
+
     def test_snapshot_for_director_exposes_passions(self) -> None:
-        self.w.get_agent("snap1", "Snap", "socialite")
+        ag = self.w.get_agent("snap1", "Snap", "socialite")
+        ag["passions"] = ["eski plaklar"]
+        ag["passion_sat"] = {"eski plaklar": 60.0}
         snap = self.w.snapshot_for_director("snap1", {}, DAY)
-        self.assertEqual(snap["passions"], pers.derive_passions("snap1"))
-        self.assertEqual(set(snap["passion_sat"]), set(snap["passions"]))
+        self.assertEqual(snap["passions"], ["eski plaklar"])
+        self.assertEqual(set(snap["passion_sat"]), {"eski plaklar"})
 
 
 if __name__ == "__main__":

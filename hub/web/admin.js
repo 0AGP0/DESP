@@ -397,11 +397,16 @@
         (s.device_online ? "Çevrimiçi" : "Çevrimdışı") + "</span>"
       );
       parts.push('<div class="adm-sub">' + esc(s.device_id) + " · " + esc(fmtAgo(s.device_last_seen)) + "</div>");
+      parts.push('<div class="adm-sub">Yazılım: ' + esc(s.device_fw || "Bilinmiyor") + "</div>");
     } else if (s.pending_device_id) {
       parts.push('<span class="adm-badge is-amber">Aktarım bekliyor</span>');
       parts.push('<div class="adm-sub">' + esc(s.pending_device_id) + "</div>");
+      parts.push('<div class="adm-sub">Yazılım: ' + esc(s.device_fw || "Bilinmiyor") + "</div>");
     } else {
       parts.push('<span class="adm-badge is-slate">Cihaz yok</span>');
+    }
+    if (!s.device_id && !s.pending_device_id) {
+      parts.push('<div class="adm-sub">Yazılım: ' + esc(s.device_fw || "Bilinmiyor") + "</div>");
     }
     if (s.setup_code && s.status !== "active") {
       parts.push('<div class="adm-code-chip">Kod: ' + esc(s.setup_code) + "</div>");
@@ -569,6 +574,7 @@
         "<dt>Durum</dt><dd>" + renderStatusBadge(slot.status) + "</dd>" +
         "<dt>Kurulum kodu</dt><dd>" + esc(slot.setup_code || "Cihaz bağlandığında üretilir") + "</dd>" +
         "<dt>Bağlı cihaz</dt><dd>" + esc(slot.device_id || "Henüz bağlı değil") + "</dd>" +
+        "<dt>Yazılım</dt><dd>" + esc(slot.device_fw || "Bilinmiyor") + "</dd>" +
         "<dt>Kullanıcı adı</dt><dd>" + esc(slot.portal_user || "—") + "</dd>" +
         "<dt>4 haneli şifre</dt><dd>" + esc(slot.portal_pin || "—") + "</dd>" +
         "</dl></section>"
@@ -658,6 +664,7 @@
       "</div>" +
       '<dl class="adm-kv">' +
       "<dt>Konum</dt><dd>" + esc(ROOM_TR[ag.current_room] || ag.current_room || "—") + (ag.presence === "away" && ag.away_place ? " (" + esc(ag.away_place) + ")" : "") + "</dd>" +
+      "<dt>Yazılım</dt><dd>" + esc(slot.device_fw || "Bilinmiyor") + "</dd>" +
       "<dt>Şimdi</dt><dd>" + esc(formatNowDoing(slot.now_doing)) + "</dd>" +
       "<dt>Para ve borç</dt><dd>" + esc(fmtMoney(ag.money)) + (ag.debt ? " · Borç " + esc(fmtMoney(ag.debt)) : "") + "</dd>" +
       "<dt>Yaş ve kariyer</dt><dd>" + esc((ag.age != null ? ag.age + " yaş" : "—") + (home.career && home.career.title ? " · " + home.career.title : "")) + "</dd>" +
@@ -708,6 +715,7 @@
       '<section class="adm-sec"><h3>Cihaz yönetimi</h3>' +
       '<dl class="adm-kv">' +
       "<dt>Bağlı cihaz</dt><dd>" + esc(slot.device_id || "Yok") + "</dd>" +
+      "<dt>Yazılım</dt><dd>" + esc(slot.device_fw || "Bilinmiyor") + "</dd>" +
       "<dt>Bekleyen aktarım</dt><dd>" + esc(slot.pending_device_id || "Yok") + "</dd>" +
       "</dl>" +
       '<form id="mgr-assign-form" class="auth-form" novalidate>' +

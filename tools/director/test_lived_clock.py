@@ -179,7 +179,7 @@ class LivedClockTests(unittest.TestCase):
             self.assertTrue(med_econ and med_econ[-1].get("minute") == 615, med_econ)
 
     def test_wait_day_pet_uses_cast_traits_not_missing_agent_traits(self) -> None:
-        """Plansız günde evcil zarı çağıranın kişiliğini kullanır; dünya kaydında traits yok."""
+        """Plansız günde evcil zarı çağıranın kişiliğini kullanır; tür/ad LLM teklifinden gelir."""
         with tempfile.TemporaryDirectory() as td:
             w = ws.WorldState(Path(td) / "w.json")
             ag = w.get_agent("a1", "Haldun", "socialite")
@@ -193,7 +193,26 @@ class LivedClockTests(unittest.TestCase):
             w.step_day("a1", "2026-11-16", skip_sleep=True, agenda=None, wait_day=True)
             traits = pers.normalize_traits({"spending_drive": 1.0})
             w.apply_due_lived_actions("a1", "2026-11-16", 600, agenda=None, traits=traits)
+            self.assertIsNone(ag.get("pet"))
+            self.assertTrue(ag.get("pet_offer_pending"))
+
+        with tempfile.TemporaryDirectory() as td:
+            w = ws.WorldState(Path(td) / "w.json")
+            ag = w.get_agent("a1", "Haldun", "socialite")
+            ag["life_start_day"] = "2026-11-01"
+            ag["last_sim_day"] = "2026-11-15"
+            ag["money"] = 20000
+            ag["debt"] = 0
+            ag["mood"] = 70
+            ag["pet"] = None
+            ag["_pending_pet_offer"] = {"species": "muhabbet kuşu", "name": "Cıvıltı"}
+            ag["_continuity_win"] = {"bedtime": 1320, "wake": 480, "morning_only": True}
+            w.step_day("a1", "2026-11-16", skip_sleep=True, agenda=None, wait_day=True)
+            traits = pers.normalize_traits({"spending_drive": 1.0})
+            w.apply_due_lived_actions("a1", "2026-11-16", 600, agenda=None, traits=traits)
             self.assertIsNotNone(ag.get("pet"))
+            self.assertEqual(ag["pet"]["species"], "muhabbet kuşu")
+            self.assertEqual(ag["pet"]["name"], "Cıvıltı")
 
     def test_work_income_waits_until_last_work_block_ends(self) -> None:
         """Maaş son iş bloğunun başında değil, iş bitince yatar."""

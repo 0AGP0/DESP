@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L4 yaşam amacı testleri (§13.6). LLM yok / sahte istemci.
+"""L4 yaşam amacı testleri (§13.6). Ölçüt dünya niceliğidir; 5 tür yok.
 
 Çalıştırma:  python3 tools/director/test_goal.py
 """
@@ -23,20 +23,21 @@ import world_sim as ws  # noqa: E402
 CATALOG = va.load_catalog_rows(va.DEFAULT_CATALOG)
 
 
-def sample_llm(kind: str = "mastery_project", **target_extra) -> dict:
-    base_targets = {
-        "career_peak": {"tier": 4},
-        "grand_purchase": {"item": "Gümüş Sessizlik Plağı", "price": 12000},
-        "bond_goal": {"peer_id": "peer-1", "bond_min": 70, "sustain_days": 7},
-        "mastery_project": {"atoms": ["ders", "pc_surf"], "hours_needed": 10},
-        "stability": {"health_min": 70, "sustain_days": 5},
+def sample_llm(measure: str = "catalog_minutes", **target_extra) -> dict:
+    targets = {
+        "tier": {"value": 4},
+        "money": {"value": 12000, "item": "Gümüş Sessizlik Plağı", "price": 12000},
+        "bond": {"value": 70, "peer_id": "peer-1"},
+        "catalog_minutes": {"value": 600, "atoms": ["ders", "pc_surf"]},
+        "health": {"value": 80},
+        "debt": {"value": 0},
     }
-    target = {**base_targets[kind], **target_extra}
+    target = {**targets[measure], **target_extra}
     return {
-        "kind": kind,
-        "title": f"Test amacı {kind}",
-        "why": "Kurgusal bir neden, kısa ve net.",
+        "title": f"Test amacı {measure}",
+        "why": "Bu işi kendi temposunda bitirmek istiyor.",
         "milestones": ["Başlangıç", "Orta basamak", "Zirve yaklaşımı", "Tamamlama eşiği"],
+        "measure": measure,
         "target": target,
     }
 
@@ -55,8 +56,19 @@ class FakeClient:
 
 
 class GoalModelUnitTests(unittest.TestCase):
-    def test_parse_rejects_bad_kind_and_short_milestones(self) -> None:
-        self.assertIsNone(glm.parse_llm_goal({"kind": "x", "title": "a", "why": "b", "milestones": ["1", "2", "3"]}))
+    def test_five_kinds_are_gone(self) -> None:
+        self.assertFalse(hasattr(glm, "GOAL_KINDS"))
+        self.assertEqual(
+            set(glm.GOAL_MEASURES),
+            {"tier", "money", "bond", "catalog_minutes", "health", "debt"},
+        )
+        self.assertNotIn("career_peak", glm.GOAL_SYSTEM)
+
+    def test_parse_rejects_unknown_measure_and_short_milestones(self) -> None:
+        self.assertIsNone(glm.parse_llm_goal({
+            "measure": "happiness", "title": "a", "why": "b",
+            "milestones": ["1", "2", "3"], "target": {"value": 1},
+        }))
         bad = sample_llm()
         bad["milestones"] = ["a", "b"]
         self.assertIsNone(glm.parse_llm_goal(bad))
@@ -68,8 +80,8 @@ class GoalModelUnitTests(unittest.TestCase):
         p2 = glm.clamp_purchase_price(10**9, daily_surplus=100)
         self.assertLessEqual(p2, min(glm.PURCHASE_PRICE_CEIL, 100 * glm.PURCHASE_MAX_DAYS))
 
-    def test_career_peak_completes_at_tier(self) -> None:
-        g = glm.parse_llm_goal(sample_llm("career_peak", tier=3))
+    def test_tier_completes_at_target(self) -> None:
+        g = glm.parse_llm_goal(sample_llm("tier", value=3))
         assert g is not None
         res = glm.evaluate_day(g, {"career_tier": 2, "agent_id": "a"})
         self.assertFalse(res["completed"])
@@ -78,15 +90,14 @@ class GoalModelUnitTests(unittest.TestCase):
         self.assertTrue(res2["completed"])
         self.assertEqual(g["status"], glm.STATUS_COMPLETED)
 
-    def test_grand_purchase_progress_and_unique_loss(self) -> None:
-        g = glm.parse_llm_goal(sample_llm("grand_purchase"), daily_surplus=200)
+    def test_money_progress_and_unique_loss(self) -> None:
+        g = glm.parse_llm_goal(sample_llm("money"), daily_surplus=200)
         assert g is not None
         price = int(g["target"]["price"])
-        uid = g["target"]["unique_id"]
         res = glm.evaluate_day(g, {"money": price // 2, "agent_id": "a", "unique_owners": {}})
         self.assertGreater(res["progress"], 0)
         self.assertFalse(res["completed"])
-        g2 = glm.parse_llm_goal(sample_llm("grand_purchase"), daily_surplus=200)
+        g2 = glm.parse_llm_goal(sample_llm("money"), daily_surplus=200)
         assert g2 is not None
         lost = glm.evaluate_day(
             g2,
@@ -95,57 +106,77 @@ class GoalModelUnitTests(unittest.TestCase):
         self.assertTrue(lost["lost"])
         self.assertEqual(g2["status"], glm.STATUS_LOST)
 
-    def test_bond_goal_needs_sustain(self) -> None:
+    def test_bond_reaches_target(self) -> None:
         g = glm.parse_llm_goal(
-            sample_llm("bond_goal", sustain_days=7),
+            sample_llm("bond", value=70),
             peers=[{"agent_id": "peer-1", "name": "P"}],
         )
         assert g is not None
-        sustain = int(g["target"]["sustain_days"])
-        for _ in range(sustain - 1):
-            res = glm.evaluate_day(g, {"bond_to_peer": 80, "agent_id": "a"})
-            self.assertFalse(res["completed"])
-        res = glm.evaluate_day(g, {"bond_to_peer": 80, "agent_id": "a"})
+        res = glm.evaluate_day(g, {"bond_to_peer": 40, "agent_id": "a"})
+        self.assertFalse(res["completed"])
+        res = glm.evaluate_day(g, {"bond_to_peer": 70, "agent_id": "a"})
         self.assertTrue(res["completed"])
 
-    def test_mastery_accumulates_hours(self) -> None:
-        g = glm.parse_llm_goal(sample_llm("mastery_project", hours_needed=40))
+    def test_catalog_minutes_accumulate(self) -> None:
+        g = glm.parse_llm_goal(sample_llm("catalog_minutes", value=60))
         assert g is not None
-        need = float(g["target"]["hours_needed"])
-        # İlk gün yarım yol
-        res = glm.evaluate_day(g, {"atom_minutes": {"ders": need * 30}, "agent_id": "a"})
+        res = glm.evaluate_day(g, {"atom_minutes": {"ders": 30}, "agent_id": "a"})
         self.assertFalse(res["completed"])
         self.assertGreater(res["progress"], 0.4)
-        res2 = glm.evaluate_day(g, {"atom_minutes": {"ders": need * 30}, "agent_id": "a"})
+        res2 = glm.evaluate_day(g, {"atom_minutes": {"ders": 30}, "agent_id": "a"})
         self.assertTrue(res2["completed"])
 
-    def test_stability_streak(self) -> None:
-        g = glm.parse_llm_goal(sample_llm("stability", sustain_days=7, health_min=70))
-        assert g is not None
-        sustain = int(g["target"]["sustain_days"])
-        glm.evaluate_day(g, {"debt": 0, "health": 80, "agent_id": "a"})
-        glm.evaluate_day(g, {"debt": 100, "health": 80, "agent_id": "a"})  # streak kırılır
-        self.assertEqual(g["target"]["streak"], 0)
-        for _ in range(sustain - 1):
-            res = glm.evaluate_day(g, {"debt": 0, "health": 80, "agent_id": "a"})
-            self.assertFalse(res["completed"])
-        res = glm.evaluate_day(g, {"debt": 0, "health": 80, "agent_id": "a"})
-        self.assertTrue(res["completed"])
+    def test_health_and_debt_measures(self) -> None:
+        gh = glm.parse_llm_goal(sample_llm("health", value=80))
+        assert gh is not None
+        self.assertFalse(glm.evaluate_day(gh, {"health": 70, "agent_id": "a"})["completed"])
+        self.assertTrue(glm.evaluate_day(gh, {"health": 80, "agent_id": "a"})["completed"])
+        gd = glm.parse_llm_goal(sample_llm("debt", value=0))
+        assert gd is not None
+        glm.evaluate_day(gd, {"debt": 400, "agent_id": "a"})
+        self.assertFalse(gd["status"] == glm.STATUS_COMPLETED)
+        self.assertTrue(glm.evaluate_day(gd, {"debt": 0, "agent_id": "a"})["completed"])
+
+    def test_already_met_health_and_debt_goals_are_rejected(self) -> None:
+        self.assertIsNone(glm.parse_llm_goal(sample_llm("health", value=80), health=100))
+        self.assertIsNone(glm.parse_llm_goal(sample_llm("debt", value=0), debt=0))
+        gh = glm.parse_llm_goal(sample_llm("health", value=80), health=70)
+        self.assertIsNotNone(gh)
+        gd = glm.parse_llm_goal(sample_llm("debt", value=0), debt=400)
+        self.assertIsNotNone(gd)
+
+    def test_healthy_newborn_does_not_complete_health_goal_on_day_one(self) -> None:
+        self.assertIsNone(glm.parse_llm_goal(sample_llm("health", value=80), health=100))
+        gh2 = glm.parse_llm_goal(sample_llm("health", value=95))
+        assert gh2 is not None
+        self.assertFalse(glm.evaluate_day(gh2, {"health": 100, "agent_id": "a"})["completed"])
+
+    def test_zero_debt_does_not_complete_debt_goal_on_first_eval(self) -> None:
+        gd = glm.parse_llm_goal(sample_llm("debt", value=0))
+        assert gd is not None
+        self.assertFalse(glm.evaluate_day(gd, {"debt": 0, "agent_id": "a"})["completed"])
+
+    def test_catalog_minutes_requires_explicit_atoms_and_minutes(self) -> None:
+        raw = sample_llm("catalog_minutes")
+        raw["target"] = {"value": 600}
+        self.assertIsNone(glm.parse_llm_goal(raw))
+        raw2 = sample_llm("catalog_minutes")
+        raw2["target"] = {"atoms": ["ders"]}
+        self.assertIsNone(glm.parse_llm_goal(raw2))
 
     def test_stall_after_30_days(self) -> None:
-        g = glm.parse_llm_goal(sample_llm("career_peak", tier=5))
+        g = glm.parse_llm_goal(sample_llm("tier", value=5))
         assert g is not None
-        # İlk gün ilerleme (0→0.2) sayacı sıfırlar; ardından STALL_DAYS gün durağanlık
         glm.evaluate_day(g, {"career_tier": 1, "agent_id": "a"})
         for _ in range(glm.STALL_DAYS):
             res = glm.evaluate_day(g, {"career_tier": 1, "agent_id": "a"})
         self.assertTrue(res["stalled"])
 
-    def test_weight_bias_by_kind(self) -> None:
-        g = glm.parse_llm_goal(sample_llm("bond_goal"), peers=[{"agent_id": "peer-1"}])
+    def test_weight_bias_by_measure(self) -> None:
+        g = glm.parse_llm_goal(sample_llm("bond"), peers=[{"agent_id": "peer-1"}])
         bias = glm.weight_bias(g)
         self.assertGreater(bias["social"], 0)
-        g2 = glm.parse_llm_goal(sample_llm("grand_purchase"), daily_surplus=150)
+        g2 = glm.parse_llm_goal(sample_llm("money"), daily_surplus=150)
         self.assertGreater(glm.weight_bias(g2)["save"], 0)
 
 
@@ -167,15 +198,16 @@ class GoalWorldTests(unittest.TestCase):
 
     def test_generate_with_fake_client(self) -> None:
         aid = "g2"
-        self.w.get_agent(aid, "Can", "desk_bee")
-        client = FakeClient(sample_llm("stability"))
+        ag = self.w.get_agent(aid, "Can", "desk_bee")
+        ag["health"] = 70
+        client = FakeClient(sample_llm("health"))
         res = self.w.generate_life_goal(
             aid, "2026-12-01",
             {"agent_id": aid, "name": "Can", "traits": {}},
             client,
         )
         self.assertEqual(res["status"], "active")
-        self.assertEqual(self.w.get_agent(aid)["life_goal"]["kind"], "stability")
+        self.assertEqual(self.w.get_agent(aid)["life_goal"]["measure"], "health")
 
     def test_llm_fail_stays_pending(self) -> None:
         aid = "g3"
@@ -187,10 +219,10 @@ class GoalWorldTests(unittest.TestCase):
         )
         self.assertEqual(res["status"], "pending")
 
-    def test_mastery_progress_via_step_day(self) -> None:
+    def test_catalog_minutes_via_step_day(self) -> None:
         aid = "g4"
         ag = self.w.get_agent(aid, "Mert", "desk_bee")
-        g = glm.parse_llm_goal(sample_llm("mastery_project", hours_needed=1))
+        g = glm.parse_llm_goal(sample_llm("catalog_minutes", value=60))
         assert g is not None
         ag["life_goal"] = g
         day = "2026-12-01"
@@ -206,7 +238,7 @@ class GoalWorldTests(unittest.TestCase):
     def test_unique_conflict_marks_lost_and_regen(self) -> None:
         a = self.w.get_agent("owner", "A", "desk_bee")
         b = self.w.get_agent("rival", "B", "desk_bee")
-        g = glm.parse_llm_goal(sample_llm("grand_purchase"), daily_surplus=300)
+        g = glm.parse_llm_goal(sample_llm("money"), daily_surplus=300)
         assert g is not None
         uid = g["target"]["unique_id"]
         self.w.data["unique_items"][uid] = "owner"
@@ -223,11 +255,10 @@ class GoalWorldTests(unittest.TestCase):
     def test_complete_purchase_registers_unique(self) -> None:
         aid = "buyer"
         ag = self.w.get_agent(aid, "Defne", "desk_bee")
-        g = glm.parse_llm_goal(sample_llm("grand_purchase"), daily_surplus=500)
+        g = glm.parse_llm_goal(sample_llm("money"), daily_surplus=500)
         assert g is not None
-        # fiyata yetebilsin
         price = int(g["target"]["price"])
-        ag["money"] = price + 50000  # kira/yemek sonrası hâlâ yetmeli
+        ag["money"] = price + 50000
         ag["life_goal"] = g
         day = "2026-12-01"
         res = self.w.step_day(
@@ -241,11 +272,10 @@ class GoalWorldTests(unittest.TestCase):
         self.assertTrue(any(x["title"] == g["title"] for x in ag["completed_goals"]))
         self.assertTrue(ag["life_goal_regen_pending"])
 
-    def test_grand_purchase_not_completed_if_rent_eats_price(self) -> None:
-        """Kira vadesi fiyatı yerse grand_purchase bedava tamamlanmaz."""
+    def test_money_not_completed_if_rent_eats_price(self) -> None:
         aid = "rentbuy"
         ag = self.w.get_agent(aid, "Defne", "desk_bee")
-        g = glm.parse_llm_goal(sample_llm("grand_purchase"), daily_surplus=500)
+        g = glm.parse_llm_goal(sample_llm("money"), daily_surplus=500)
         assert g is not None
         price = int(g["target"]["price"])
         ag["life_goal"] = g
@@ -272,7 +302,7 @@ class GoalWorldTests(unittest.TestCase):
     def test_depression_shield_with_active_goal(self) -> None:
         bare = self.w.get_agent("bare", "X", "desk_bee")
         shielded = self.w.get_agent("shield", "Y", "desk_bee")
-        g = glm.parse_llm_goal(sample_llm("stability"))
+        g = glm.parse_llm_goal(sample_llm("health"))
         assert g is not None
         shielded["life_goal"] = g
         traits = pers.normalize_traits({"resilience": 0.3})
@@ -280,14 +310,14 @@ class GoalWorldTests(unittest.TestCase):
             ag["mood"] = 20
             ag["depression"] = 40
             ag["thoughts"] = []
-            ag["money"] = 500  # danışmanlık almasın
+            ag["money"] = 500
             ag["debt"] = 0
         self.w._step_psychology(bare, "2026-12-01", traits, [])
         self.w._step_psychology(shielded, "2026-12-01", traits, [])
         self.assertGreater(bare["depression"], shielded["depression"])
 
     def test_guidance_includes_life_goal(self) -> None:
-        g = glm.parse_llm_goal(sample_llm("career_peak"))
+        g = glm.parse_llm_goal(sample_llm("tier"))
         snap = {
             "money": 10000, "debt": 0, "rent_due_in_days": 5, "rent_amount": 5000,
             "rent_overdue_days": 0, "illness": 0, "mood": 70, "depression": 0,
@@ -305,7 +335,7 @@ class GoalWorldTests(unittest.TestCase):
         ag["age"] = 29
         ag["days_into_age"] = 29
         ag["life_stage"] = "genç_yetişkin"
-        ag["life_goal"] = glm.parse_llm_goal(sample_llm("mastery_project"))
+        ag["life_goal"] = glm.parse_llm_goal(sample_llm("catalog_minutes"))
         day = "2026-12-01"
         res = self.w.step_day(
             aid, day, traits=pers.normalize_traits({}),

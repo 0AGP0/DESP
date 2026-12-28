@@ -93,11 +93,10 @@ class SleepModelTests(unittest.TestCase):
         self.assertEqual(slm.energy_step(100, 40), 80)       # düşüş en fazla −20
         self.assertEqual(slm.energy_step(40, 100), 65)       # yükseliş en fazla +25
 
-    def test_sleep_need_is_deterministic_and_in_range(self) -> None:
-        values = [slm.sleep_need_for(f"desp-test-{i}") for i in range(50)]
-        self.assertTrue(all(slm.SLEEP_NEED_RANGE[0] <= v <= slm.SLEEP_NEED_RANGE[1] for v in values))
-        self.assertEqual(values[3], slm.sleep_need_for("desp-test-3"))
-        self.assertGreater(len(set(values)), 10)  # karakterler birbirinden farklı
+    def test_sleep_need_clamps_not_slot_hash(self) -> None:
+        self.assertEqual(slm.clamp_sleep_need(100), 390)
+        self.assertEqual(slm.clamp_sleep_need(900), 480)
+        self.assertEqual(slm.clamp_sleep_need(430), 430)
 
 
 class SleepWorldTests(unittest.TestCase):

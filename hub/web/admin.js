@@ -1,7 +1,7 @@
 /* DESP Yerleşik Yönetim Paneli */
 (function () {
   const TOKEN_KEY = "desp_hub_token";
-  const POLL_MS = 30000;
+  const POLL_MS = 5000;
 
   const NEED_TR = {
     hunger: "Tokluk",

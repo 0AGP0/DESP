@@ -54,19 +54,26 @@ class CountClient:
             }, ensure_ascii=False)
         if system == ws.WorldState.MEMORIAL_SYSTEM:
             return json.dumps({"epitaph": "Sessizce ayrıldı."}, ensure_ascii=False)
-        if system == rd.SYSTEM_PROMPT or category == "director":
-            day = "2026-12-28"
-            aid = "desp-cast-01"
-            for token in user.split():
-                if token.startswith("2026-"):
-                    day = token.strip(".,")
-                    break
-            if "agent_id" in user:
-                for part in user.replace('"', " ").replace("'", " ").split():
-                    if part.startswith("desp-cast-"):
-                        aid = part.strip(".,:")
-                        break
-            return json.dumps(_agenda_for(aid, day), ensure_ascii=False)
+        if system == rd.SYSTEM_PROMPT or category == "director" or "Yakın saatleri yaz" in system:
+            minute = 0
+            try:
+                payload = json.loads(user.split("\nÖnceki cihaz hatası:")[0])
+                minute = int(payload.get("dakika") or 0)
+            except Exception:
+                minute = 0
+            if minute >= 22 * 60:
+                blocks = [{
+                    "start_min": minute, "dur_min": 1440 - minute, "intent": "sleep",
+                    "ai": "none", "atoms": ["uyu"], "note": "Yatıyorum.",
+                }]
+            else:
+                blocks = [
+                    {"start_min": minute, "dur_min": 120, "intent": "hobi", "ai": "none",
+                     "atoms": ["kitap"], "note": "Okuyorum."},
+                    {"start_min": minute + 120, "dur_min": 120, "intent": "hobi", "ai": "none",
+                     "atoms": ["muzik"], "note": "Müzik dinliyorum."},
+                ]
+            return json.dumps({"intention": "Günü yaşıyorum.", "blocks": blocks}, ensure_ascii=False)
         return json.dumps({"ok": True, "text": "kısa"}, ensure_ascii=False)
 
 

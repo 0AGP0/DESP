@@ -30,6 +30,7 @@ sys.path.insert(0, str(HERE))
 import memory_model as memm  # noqa: E402
 import pending as pq  # noqa: E402
 import personality as pers  # noqa: E402
+import life_mind as lm  # noqa: E402
 import run_director as rd  # noqa: E402
 import session_writer as sw  # noqa: E402
 import validate_agenda as va  # noqa: E402
@@ -62,7 +63,15 @@ def bond_notes_for(agent_id: str, cast: list[dict], social) -> list[dict]:
     return notes
 
 
-def director_context(entry: dict, day: str, world, social, cast: list[dict]) -> tuple[dict, str, list[dict]]:
+def director_context(
+    entry: dict,
+    day: str,
+    world,
+    social,
+    cast: list[dict],
+    minute: int | None = None,
+    live_day: str = "",
+) -> tuple[dict, str, list[dict]]:
     """Director planı bağlamı: (snapshot+memory pack, social digest, ajanda geçmişi).
     live_scheduler.start_day ve retry_day aynı builder'ı kullanır."""
     aid = entry["agent_id"]
@@ -71,13 +80,16 @@ def director_context(entry: dict, day: str, world, social, cast: list[dict]) -> 
     digest = social.get_digest(aid, entry.get("digest", ""))
     history = social.agenda_history_of(aid)
     snap = memm.enrich_director_world(
-        world.snapshot_for_director(aid, traits=traits, values=values, day=day),
+        world.snapshot_for_director(aid, traits=traits, values=values, day=day, minute=minute),
         digest=digest,
         mem=social.memory_of(aid),
         life_goal=world.get_agent(aid).get("life_goal"),
         bond_notes=bond_notes_for(aid, cast, social),
         agenda_history=history,
     )
+    if minute is not None:
+        live = live_day or day
+        snap["plan_scope"] = "remaining" if day == live and int(minute) > 0 else "full"
     return snap, digest, history
 
 
@@ -97,6 +109,7 @@ def retry_day(
     max_cycles: int = pq.DEFAULT_MAX_CYCLES,
     world=None,
     social=None,
+    minute: int | None = None,
 ) -> dict:
     live_ctx = world is not None and social is not None
     by_id = {e["agent_id"]: e for e in cast}
@@ -121,11 +134,27 @@ def retry_day(
         if client is None:
             rep["director"].append({"agent_id": aid, "result": "no_client"})
             continue
+        minute_now = int(minute or 0)
         if live_ctx:
-            snap, digest, hist = director_context(by_id[aid], day, world, social, cast)
-            wire, m = rd.plan(_character(by_id[aid]), day, snap, digest, catalog, client, agenda_history=hist)
+            snap, digest, hist = director_context(
+                by_id[aid], day, world, social, cast, minute=minute_now, live_day=day,
+            )
+            asleep = False
+            try:
+                asleep = bool(world.agent_asleep_at(aid, minute_now, None))
+            except Exception:
+                asleep = False
+            brief = lm.make_brief(
+                by_id[aid], day, minute_now, snap, digest, asleep=asleep,
+            )
+            char = {k: by_id[aid][k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in by_id[aid]}
+            wire, m = lm.decide(char, day, minute_now, brief, catalog, client)
         else:
-            wire, m = rd.plan(_character(by_id[aid]), day, dict(rd.DEFAULT_WORLD), by_id[aid].get("digest", ""), catalog, client)
+            brief = lm.make_brief(
+                by_id[aid], day, minute_now, dict(rd.DEFAULT_WORLD), by_id[aid].get("digest", ""),
+                asleep=False,
+            )
+            wire, m = lm.decide(_character(by_id[aid]), day, minute_now, brief, catalog, client)
         if wire is not None:
             _save(agenda_p, wire)
             _save(meta_p, {**m, "day": day, "status": "done", "cycles": item.get("cycles", 1)})

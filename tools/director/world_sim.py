@@ -56,6 +56,26 @@ import agenda_model as agm  # noqa: E402
 ROOT = HERE.parents[1]
 DEFAULT_WORLD_PATH = ROOT / "state" / "world_state.json"
 
+
+def _media_brief_for_director(raw: dict | None) -> dict:
+    media = medm.normalize_media(raw)
+    book = media.get("book") if isinstance(media.get("book"), dict) else None
+    series = media.get("series") if isinstance(media.get("series"), dict) else None
+    out: dict = {"book": None, "series": None}
+    if book and book.get("title"):
+        out["book"] = {
+            "title": book.get("title"),
+            "page": int(book.get("page") or 0),
+            "total_pages": int(book.get("total_pages") or 0),
+        }
+    if series and series.get("title"):
+        out["series"] = {
+            "title": series.get("title"),
+            "episode": int(series.get("episode") or 0),
+            "total_episodes": int(series.get("total_episodes") or 0),
+        }
+    return out
+
 # Kasım onaylı ekonomi ölçeği
 INITIAL_MONEY = 12000
 RENT_CYCLE_DAYS = 7
@@ -720,6 +740,7 @@ class WorldState:
         traits: dict | None = None,
         day: str = "",
         values: dict | None = None,
+        minute: int | None = None,
     ) -> dict:
         ag = self.get_agent(agent_id)
         snap = {
@@ -745,6 +766,15 @@ class WorldState:
             "last_sleep": ag.get("last_sleep"),
             "sleep_last3": slm.recent_summary(ag.get("sleep_history")),
             "need_day": ag.get("need_day"),
+            "body_now": {
+                k: int((ag.get("needs") or {}).get(k) or 0)
+                for k in ("hunger", "energy", "hygiene", "fun", "social", "bladder")
+            },
+            "last_bedtime_clock": slm.clock_hhmm(
+                (ag.get("last_sleep") or {}).get("bedtime_min")
+                if isinstance(ag.get("last_sleep"), dict)
+                else ag.get("last_bedtime_min")
+            ),
             "age": ag.get("age"),
             "life_stage": ag.get("life_stage"),
             "retired": bool(ag.get("retired")),
@@ -753,18 +783,39 @@ class WorldState:
             "life_satisfaction": round(float(ag.get("life_satisfaction", 55.0)), 2),
             "passions": list(ag.get("passions") or []),
             "passion_sat": {k: round(float(v), 1) for k, v in (ag.get("passion_sat") or {}).items()},
+            "passion_atoms": {
+                str(p).strip(): pers.bind_passion(str(p).strip())
+                for p in (ag.get("passions") or [])
+                if str(p).strip()
+            },
+            "food_stock": [
+                {"item": str(e.get("item") or ""), "portions": int(e.get("portions") or 0)}
+                for e in (ag.get("food_stock") or [])
+                if isinstance(e, dict) and int(e.get("portions") or 0) > 0
+            ],
+            "media": _media_brief_for_director(ag.get("media")),
             "world": calm.summary_for_prompt(self._calendar(), day),
             "values": pers.normalize_values(
                 values if values is not None else ag.get("values"),
                 agent_id,
             ),
         }
+        if minute is not None:
+            snap["now_min"] = int(minute)
+            snap["now_clock"] = slm.clock_hhmm(int(minute))
         snap["guidance"] = pers.daily_plan_guidance(traits, snap, day=day)
         return snap
 
     # ---- İş Geliri (süre + kişilik + sağlık/depresyon verimi) ----
 
-    def apply_work_income(self, agent_id: str, agenda: dict, traits: dict | None = None, day: str = "") -> int:
+    def apply_work_income(
+        self,
+        agent_id: str,
+        agenda: dict,
+        traits: dict | None = None,
+        day: str = "",
+        arrived_min: int | None = None,
+    ) -> int:
         ag = self.get_agent(agent_id)
         if not ag["alive"]:
             return 0
@@ -778,11 +829,13 @@ class WorldState:
         import agenda_model as agm
         for b in agenda.get("blocks", []):
             intent_l = str(b.get("intent", "")).lower()
-            is_work = agm.is_work_intent(intent_l) or any(
-                a in ("ders", "mail") for a in b.get("atoms", [])
-            )
-            if is_work:
-                work_mins += int(b.get("dur_min", 0) or 0)
+            if not agm.is_work_intent(intent_l):
+                continue
+            start = int(b.get("start_min", 0) or 0)
+            dur = int(b.get("dur_min", 0) or 0)
+            if arrived_min is not None and start + dur <= int(arrived_min):
+                continue
+            work_mins += dur
         hours = min(MAX_WORK_HOURS_PER_DAY, work_mins / 60.0)
         day_s = day or ag.get("last_sim_day") or ""
         career = crm.normalize_career(ag.get("career"))
@@ -907,7 +960,21 @@ class WorldState:
         if not ag["alive"]:
             return events
         self._step_sleep(ag, day, agenda, events, catalog, chronotype=chronotype)
+        if agenda is not None:
+            self.refresh_tonight_from_agenda(agent_id, agenda)
         return events
+
+    def refresh_tonight_from_agenda(self, agent_id: str, agenda: dict | None) -> None:
+        """Yeniden plan: dünkü uyku borcuna dokunmadan bu gecenin yatışını yeni ajandadan alır."""
+        ag = self.get_agent(agent_id)
+        if not ag.get("alive") or not agenda:
+            return
+        win = slm.sleep_window(agenda)
+        if win is None:
+            return
+        ag["last_bedtime_min"] = win["bedtime"]
+        ag["pre_sleep"] = slm.pre_sleep_flags(agenda, win["bedtime"])
+        ag["pre_sleep_naps"] = slm.naps_minutes(agenda)
 
     def apply_deferred_impulse_spend(
         self,
@@ -1449,8 +1516,8 @@ class WorldState:
         if day and ag.get("sleep_applied_day") == day:
             return
         ag["collapse_day"] = False
-        win = slm.sleep_window(agenda)
-        if win is None:
+        wake = slm.first_awake_min(agenda)
+        if wake is None:
             return
         if day:
             ag["sleep_applied_day"] = day
@@ -1458,7 +1525,7 @@ class WorldState:
         prev_bed = ag.get("last_bedtime_min")
         if prev_bed is not None:
             flags = ag.get("pre_sleep") or {}
-            tib = slm.time_in_bed(int(prev_bed), win["wake"])
+            tib = slm.time_in_bed(int(prev_bed), int(wake))
             eff = slm.efficiency(bool(flags.get("screen")), bool(flags.get("caffeine")),
                                  ag["depression"], ag["illness"])
             # L3: sabahçı + gece vardiyası → uyku verimine ek ceza
@@ -1486,9 +1553,11 @@ class WorldState:
             self.add_thought(ag, "sleep_collapse", "bayıldı; zorunlu dinlenme", -12, days=2)
             events.append("sleep_collapse")
 
-        ag["last_bedtime_min"] = win["bedtime"]
-        ag["pre_sleep"] = slm.pre_sleep_flags(agenda, win["bedtime"])
-        ag["pre_sleep_naps"] = slm.naps_minutes(agenda)
+        win = slm.sleep_window(agenda)
+        if win is not None:
+            ag["last_bedtime_min"] = win["bedtime"]
+            ag["pre_sleep"] = slm.pre_sleep_flags(agenda, win["bedtime"])
+            ag["pre_sleep_naps"] = slm.naps_minutes(agenda)
 
         tier = slm.tier_for(ag["sleep_debt_min"])
         ag["sleep_tier"] = tier.name
@@ -1583,7 +1652,7 @@ class WorldState:
                 int(b.get("dur_min", 0) or 0)
                 for b in blocks
                 if not agm.is_meal_block(b)
-                and str(b.get("intent") or "") != "sleep"
+                and not slm.is_sleep_block(b)
                 and not agm.is_work_intent(b.get("intent"))
             )
             # Katalog relief tablosundan atom bazlı iyileşme payı (boşta durmayan katalog bağlantısı)
@@ -2324,7 +2393,9 @@ class WorldState:
         asleep = self.agent_asleep_at(agent_id, minute, agenda)
         if not away:
             if "bladder_hard_relief" in applied or "bladder_night_toilet" in applied:
-                evs.append({"kind": "bladder_hard", "day": day, "minute": minute})
+                self._emit_oled_hard_once(
+                    ag, "bladder_oled_sent", "bladder_hard", day, minute, evs,
+                )
             else:
                 bladder_now = float(n.get("bladder", 80))
                 if (
@@ -2333,16 +2404,22 @@ class WorldState:
                     and not (asleep and ag.get("bladder_sleep_hold"))
                     and not asleep  # uykuda yalnız night_toilet sinyali; sürekli hard yok
                 ):
-                    evs.append({"kind": "bladder_hard", "day": day, "minute": minute})
+                    self._emit_oled_hard_once(
+                        ag, "bladder_oled_sent", "bladder_hard", day, minute, evs,
+                    )
             if "hunger_hard_relief" in applied:
-                evs.append({"kind": "hunger_hard", "day": day, "minute": minute})
+                self._emit_oled_hard_once(
+                    ag, "hunger_oled_sent", "hunger_hard", day, minute, evs,
+                )
             elif (
                 npol.is_veto("hunger", float(n.get("hunger", 80)))
                 and not ag.get("hunger_hard_relieved")
                 and not asleep
                 and not self._meal_soon(agenda, minute, ag=ag, day=day)
             ):
-                evs.append({"kind": "hunger_hard", "day": day, "minute": minute})
+                self._emit_oled_hard_once(
+                    ag, "hunger_oled_sent", "hunger_hard", day, minute, evs,
+                )
         for o in ag.get("orders") or []:
             if o.get("status") != "kapida":
                 continue
@@ -2353,10 +2430,44 @@ class WorldState:
                 "day": day,
                 "minute": minute,
             })
+        n_after = ag.get("needs") or {}
+        if float(n_after.get("bladder", 80)) > npol.VETO_CLEAR_ABOVE:
+            ag.pop("bladder_oled_sent", None)
+        if float(n_after.get("hunger", 80)) > npol.VETO_CLEAR_ABOVE:
+            ag.pop("hunger_oled_sent", None)
         return evs
 
+    def mark_oled_hard_sent(self, agent_id: str, kind: str) -> None:
+        """Cihaza giden hard sinyal bir kez işaretlenir; pending tekrar basmasın."""
+        ag = self.get_agent(agent_id)
+        if kind == "bladder_hard":
+            ag["bladder_oled_sent"] = True
+        elif kind == "hunger_hard":
+            ag["hunger_oled_sent"] = True
+
+    def oled_hard_already_sent(self, agent_id: str, kind: str) -> bool:
+        ag = self.get_agent(agent_id)
+        if kind == "bladder_hard":
+            return bool(ag.get("bladder_oled_sent"))
+        if kind == "hunger_hard":
+            return bool(ag.get("hunger_oled_sent"))
+        return False
+
+    def _emit_oled_hard_once(
+        self, ag: dict, flag: str, kind: str, day: str, minute: int, evs: list[dict],
+    ) -> None:
+        if ag.get(flag):
+            return
+        ag[flag] = True
+        evs.append({"kind": kind, "day": day, "minute": minute})
+
     def settle_out_costs(
-        self, agent_id: str, day: str, agenda: dict | None, minute: int | None = None,
+        self,
+        agent_id: str,
+        day: str,
+        agenda: dict | None,
+        minute: int | None = None,
+        arrived_min: int | None = None,
     ) -> list[str]:
         """Dışarı blokları: genel dışarı ücreti blok başlangıcında bir kez düşer.
 
@@ -2381,9 +2492,12 @@ class WorldState:
                 continue
             try:
                 start = int(b.get("start_min") or 0)
+                dur = int(b.get("dur_min") or 0)
             except (TypeError, ValueError):
                 continue
             if start > now_m or start in settled:
+                continue
+            if arrived_min is not None and start + dur <= int(arrived_min):
                 continue
             place = outp.place_of_block(b)
             cost = int(outp.OUT_COST)
@@ -3223,6 +3337,9 @@ class WorldState:
         self, ag: dict, day: str, agenda: dict | None, traits: dict | None = None,
     ) -> int:
         if isinstance(agenda, dict):
+            wake = slm.first_awake_min(agenda)
+            if wake is not None:
+                return int(wake)
             win = slm.sleep_window(agenda)
             if win:
                 return int(win["wake"])
@@ -3343,6 +3460,9 @@ class WorldState:
             if ends:
                 # Blok bitiş dakikası sonraki bloğun/uykunun başlangıcıdır; son iş dakikasında öde.
                 work_due = max(0, max(ends) - 1)
+            else:
+                # Yaşam parçası: iş henüz yazılmadıysa ücreti sabah kilitleme.
+                work_due = 1439
         raw = {
             "wake": wake,
             "rent": wake,
@@ -3578,6 +3698,7 @@ class WorldState:
         agenda: dict | None = None,
         traits: dict | None = None,
         catalog: dict | None = None,
+        arrived_min: int | None = None,
     ) -> dict:
         """Vadesi gelmiş yaşanan eylemleri kendi dakikasında uygular. Çift harcama yok."""
         ag = self.get_agent(agent_id)
@@ -3742,13 +3863,17 @@ class WorldState:
 
         if agenda is not None and not first_life:
             before_out = list(ag.get("out_settled_blocks") or [])
-            self.settle_out_costs(agent_id, day, agenda, minute=minute)
+            self.settle_out_costs(
+                agent_id, day, agenda, minute=minute, arrived_min=arrived_min,
+            )
             if list(ag.get("out_settled_blocks") or []) != before_out:
                 out["applied"].append("out")
             if "income" not in done and minute >= int(dues["income"]):
                 if not self.agent_asleep_at(agent_id, int(dues["income"]), agenda):
                     ag["_lived_minute"] = stamp("income")
-                    earned = self.apply_work_income(agent_id, agenda, traits=traits, day=day)
+                    earned = self.apply_work_income(
+                        agent_id, agenda, traits=traits, day=day, arrived_min=arrived_min,
+                    )
                     ag.pop("_lived_minute", None)
                     self._mark_lived(ag, day, "income")
                     out["income"] = earned
@@ -4854,6 +4979,14 @@ class WorldState:
             if res.get("status") == "published":
                 published.append(res["news"])
             elif res.get("status") in ("pending", "skipped_budget", "invalid_response"):
+                if published:
+                    return {
+                        "status": "published",
+                        "news": published[-1],
+                        "all": published,
+                        "partial": True,
+                        "reason": res.get("reason") or res.get("status"),
+                    }
                 return res
 
         cal = self._calendar()
@@ -4864,6 +4997,14 @@ class WorldState:
             if res.get("status") == "published":
                 published.append(res["news"])
             elif res.get("status") in ("pending", "skipped_budget", "invalid_response"):
+                if published:
+                    return {
+                        "status": "published",
+                        "news": published[-1],
+                        "all": published,
+                        "partial": True,
+                        "reason": res.get("reason") or res.get("status"),
+                    }
                 return res
 
         cal = self._calendar()

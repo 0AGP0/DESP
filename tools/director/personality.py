@@ -709,17 +709,18 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
     mood = int(w.get("mood", 70))
     depression = int(w.get("depression", 0))
     illness = int(w.get("illness", 0))
+    health = int(w.get("health", 100) or 100)
     goal = w.get("savings_goal")
 
     econ_pressure = 0.0
     if rent_overdue > 0 or debt > 0:
         econ_pressure += 0.45
-    elif rent_due <= 3 and money < rent_amt:
+    elif rent_due <= 7 and money < rent_amt:
         econ_pressure += 0.35
     elif goal and money < int(goal.get("target_price", 0)) + rent_amt:
         econ_pressure += 0.20
 
-    health_brake = (illness / 160.0) + (depression / 200.0)
+    health_brake = (illness / 160.0) + (depression / 200.0) + (max(0, 40 - health) / 200.0)
     anger = float(facets.get("anger", 0.5))
     # İnce anger bağları: zorunlu kavga yok; iş/sosyal prior kayması
     anger_work = max(0.0, (anger - 0.55) * 0.12)
@@ -740,14 +741,19 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
         )
     if illness >= 40:
         notes.append("Hasta hissediyor; dinlenme/uyku ve hafif tempo öncelikli.")
+    elif health <= 35:
+        notes.append(f"Sağlık düşük ({health}); dinlenme ve hafif tempo bu hale uyar.")
     if depression >= 50:
         notes.append("Ruh hali ağır; sosyal çekilme ve düşük enerji eğilimi var.")
     elif mood <= 35:
         notes.append("Keyifsiz; sakin/rahatlatıcı bloklar veya sevdiği uğraşlar öne çıkabilir.")
     if rent_overdue > 0 or debt >= 2000:
         notes.append("Borç/kira baskısı yüksek; gelir getirecek çalışma blokları kritik.")
-    elif rent_due <= 2 and money < rent_amt:
-        notes.append("Kira çok yakın ve nakit yetersiz; çalışmaya ağırlık ver.")
+    elif rent_due <= 7 and money < rent_amt:
+        notes.append(
+            f"Kira {rent_due} gün sonra {rent_amt}; nakit {money} yetmiyor. "
+            "Çalışmak ücret getirir, çalışmamak getirmez."
+        )
     if goal:
         notes.append(f"Birikim hedefi var: {goal.get('item', '')} ({goal.get('target_price', 0)} birim).")
     if anger >= 0.70:
@@ -780,6 +786,44 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
                 f"Tutkusu uzun süredir karşılanmadı ({', '.join(starved)}); "
                 "bu uğraşlardan birine plan içinde yer açmak doğal olur."
             )
+
+    body = w.get("body_now") if isinstance(w.get("body_now"), dict) else {}
+    if body:
+        energy_now = int(body.get("energy") or 0)
+        hunger_now = int(body.get("hunger") or 0)
+        debt_now = int(w.get("sleep_debt_min", 0) or 0)
+        if energy_now >= 50 and debt_now < 120:
+            notes.append(f"Şu an enerji {energy_now}: yorgun değil. Tokluk {hunger_now}.")
+        elif energy_now <= 35:
+            notes.append(f"Şu an enerji {energy_now}: beden yorgun. Tokluk {hunger_now}.")
+        else:
+            notes.append(f"Şu an enerji {energy_now}. Tokluk {hunger_now}.")
+        last = w.get("last_sleep") if isinstance(w.get("last_sleep"), dict) else {}
+        asleep = last.get("asleep_min", last.get("asleep"))
+        try:
+            asleep_n = int(asleep) if asleep is not None else None
+        except (TypeError, ValueError):
+            asleep_n = None
+        if asleep_n:
+            notes.append(
+                f"Dün {asleep_n} dk uyudu. Uyku borcu {debt_now} dk. "
+                "Bugünün yatışını dünkü saat belirlemez."
+            )
+        else:
+            notes.append(
+                f"Uyku borcu {debt_now} dk. Bugünün yatışını dünkü saat belirlemez."
+            )
+        stock_rows = [
+            e for e in (w.get("food_stock") or [])
+            if isinstance(e, dict) and int(e.get("portions") or 0) > 0
+        ]
+        if stock_rows:
+            stock_txt = ", ".join(
+                f"{e.get('item')} ({int(e.get('portions') or 0)} porsiyon)" for e in stock_rows
+            )
+            notes.append(f"Evde mutfak yok. Stok: {stock_txt}.")
+        else:
+            notes.append("Evde mutfak yok. Stok boş; yerse dışarıdan söyler.")
 
     sleep_debt = int(w.get("sleep_debt_min", 0) or 0)
     if sleep_debt >= 300:
@@ -818,7 +862,7 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
             shift = career.get("shift") or "gündüz"
             notes.append(f"Meslek: {title} ({career.get('employer', '')}, {shift} vardiya, kademe {career.get('tier', 1)}).")
             if shift == "gece":
-                notes.append("Gece vardiyası: geç uyanış ve geç yatış doğal olabilir.")
+                notes.append("Gece vardiyası: iş ve uyku saatini bu vardiyaya göre sen seçersin.")
             elif shift == "esnek":
                 notes.append("Esnek vardiya: çalışma saatleri serbestçe dağılabilir.")
         elif st == "unemployed":

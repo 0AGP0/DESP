@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/web/auth.css?v=20261216c">
-<link rel="stylesheet" href="/web/canli.css?v=20261220a">
+<link rel="stylesheet" href="/web/canli.css?v=20261230a">
 <style>
   .boot {
     min-height: 100dvh;
@@ -42,13 +42,13 @@
 <body>
 <div class="boot auth" id="boot"><div class="auth-shell"><div class="boot-msg">Yaşam açılıyor…</div></div></div>
 <div id="app" hidden></div>
-<script src="/web/api-map.js?v=20261227a"></script>
-<script src="/web/lab/canli.js?v=20261226a"></script>
+<script src="/web/api-map.js?v=20261229a"></script>
+<script src="/web/lab/canli.js?v=20261230a"></script>
 <script>
 (async function () {
   const boot = document.getElementById("boot");
   const app = document.getElementById("app");
-  const POLL_MS = 30000;
+  const POLL_MS = 5000;
   const esc = window.escapeHtml || function (v) {
     return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];

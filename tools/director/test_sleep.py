@@ -46,6 +46,70 @@ class SleepModelTests(unittest.TestCase):
         a["blocks"] = [b for b in a["blocks"] if b["intent"] != "sleep"]
         self.assertIsNone(slm.sleep_window(a))
 
+    def test_uyu_atom_counts_as_sleep_even_if_intent_is_turkish(self) -> None:
+        a = {
+            "day": "2026-12-29",
+            "agent_id": "x",
+            "blocks": [
+                {"start_min": 90, "dur_min": 360, "intent": "gece_uykusu", "ai": "none", "atoms": ["uyu"]},
+                {"start_min": 450, "dur_min": 30, "intent": "uyanma", "ai": "none", "atoms": ["yika"]},
+                {"start_min": 1380, "dur_min": 60, "intent": "uyu", "ai": "none", "atoms": ["uyu"]},
+            ],
+        }
+        self.assertEqual(slm.first_awake_min(a), 450)
+        win = slm.sleep_window(a)
+        self.assertEqual(win, {"bedtime": 1380, "wake": 450, "awake_min": 930})
+
+    def test_garbage_start_min_does_not_crash_sleep_window(self) -> None:
+        a = {
+            "blocks": [
+                {"intent": None, "atoms": None, "start_min": "x", "dur_min": 5},
+                {"start_min": 450, "dur_min": 30, "intent": "uyanma", "atoms": ["yika"]},
+                {"start_min": 1380, "dur_min": 60, "intent": "sleep", "atoms": ["uyu"]},
+            ]
+        }
+        self.assertEqual(slm.first_awake_min(a), 450)
+        self.assertEqual(slm.sleep_window(a), {"bedtime": 1380, "wake": 450, "awake_min": 930})
+
+    def test_morning_sleep_remnant_is_not_tonight_bedtime(self) -> None:
+        a = {
+            "day": "2026-12-29",
+            "agent_id": "x",
+            "blocks": [
+                {"start_min": 175, "dur_min": 90, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+                {"start_min": 265, "dur_min": 25, "intent": "uyanma", "ai": "none", "atoms": ["yika"]},
+            ],
+        }
+        win = slm.sleep_window(a)
+        self.assertIsNone(win)
+        self.assertEqual(slm.first_awake_min(a), 265)
+
+    def test_sleep_only_agenda_does_not_invent_wake_from_bedtime(self) -> None:
+        a = {
+            "day": "2026-12-29",
+            "agent_id": "x",
+            "blocks": [{
+                "start_min": 175,
+                "dur_min": 1265,
+                "intent": "sleep",
+                "ai": "none",
+                "atoms": ["uyu"],
+            }],
+        }
+        self.assertIsNone(slm.sleep_window(a))
+
+    def test_night_shift_wake_is_first_awake_block(self) -> None:
+        a = {
+            "day": "2026-12-29",
+            "agent_id": "x",
+            "blocks": [
+                {"start_min": 80, "dur_min": 25, "intent": "hijyen", "ai": "none", "atoms": ["tuvalet"]},
+                {"start_min": 480, "dur_min": 960, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+            ],
+        }
+        win = slm.sleep_window(a)
+        self.assertEqual(win, {"bedtime": 480, "wake": 80, "awake_min": 400})
+
     def test_time_in_bed_crosses_midnight(self) -> None:
         self.assertEqual(slm.time_in_bed(1380, 450), 60 + 450)
 
@@ -207,6 +271,27 @@ class SleepWorldTests(unittest.TestCase):
         self.assertEqual(ag["sleep_debt_min"], 200)
         self.assertIsNone(ag["last_bedtime_min"])
 
+    def test_morning_wake_without_tonight_sleep_accounts_last_night(self) -> None:
+        aid = "stretchwake"
+        ag = self.w.get_agent(aid, aid, "x")
+        ag["last_bedtime_min"] = 1200
+        ag["pre_sleep"] = {"screen": False, "caffeine": False}
+        ag["pre_sleep_naps"] = 0
+        ag["sleep_need_min"] = 420
+        agenda = {
+            "day": "2026-12-29",
+            "agent_id": aid,
+            "blocks": [
+                {"start_min": 175, "dur_min": 90, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
+                {"start_min": 265, "dur_min": 25, "intent": "uyanma", "ai": "none", "atoms": ["yika"]},
+            ],
+        }
+        self.w.apply_sleep_for_day(aid, "2026-12-29", agenda, catalog=CATALOG)
+        ag2 = self.w.get_agent(aid)
+        self.assertIsNotNone(ag2.get("last_sleep"))
+        self.assertEqual(ag2["last_sleep"]["time_in_bed"], slm.time_in_bed(1200, 265))
+        self.assertEqual(ag2["last_bedtime_min"], 1200)
+
     def test_hub_style_skip_sleep_then_today_agenda(self) -> None:
         """Hub: step_day(skip_sleep) + apply_sleep_for_day(bugünün uyanışı)."""
         import sleep_model as slm
@@ -310,6 +395,8 @@ class SleepPromptTests(unittest.TestCase):
         self.assertIn("ipucu", rd.SYSTEM_PROMPT)
         self.assertIn("dur_min uyku süresi değildir", rd.SYSTEM_PROMPT)
         self.assertIn('intent tam olarak "meal"', rd.SYSTEM_PROMPT)
+        self.assertIn("sebep", rd.SYSTEM_PROMPT.lower())
+        self.assertNotIn("18:00", rd.SYSTEM_PROMPT)
 
 
 class LiveBugRegressionTests(unittest.TestCase):

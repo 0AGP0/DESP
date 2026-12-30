@@ -733,6 +733,7 @@ class SessionEngine:
         self.records: list[dict] = []
         self._seq = 0
         self._queue: list[tuple[int, int, str, str]] = []  # (minute, seq, agent_id, trigger)
+        self._hydrated_starts: dict[str, set[int]] = {}
 
         # Gün başı: decay uygula ve taban oturumları planla
         self.social.apply_daily_decay(day)
@@ -743,6 +744,7 @@ class SessionEngine:
             tr = self._effective_sociability(aid, c)
             for m in base_sessions_for_day(aid, day, agendas[aid], self.rng, tr):
                 self.schedule_session(m, aid, trigger="base")
+            self._hydrated_starts[aid] = self._block_starts(agendas[aid])
 
         # Restart: aynı günün işlenmiş oturumları ve sayaçları diskten gelir (LLM tekrar basılmaz).
         self._load_state()
@@ -764,14 +766,20 @@ class SessionEngine:
                 continue
             prev = self.agendas.get(aid)
             self.agendas[aid] = agenda
-            # Yeni ajan veya daha önce boşken ilk kez ajanda geldi → taban oturumları
-            had_blocks = bool((prev or {}).get("blocks"))
-            if had_blocks:
-                continue
             char = by_id.get(aid) or self.by_id.get(aid) or {"agent_id": aid, "traits": {}}
             tr = self._effective_sociability(aid, char)
             cut = int((after_min or {}).get(aid) or 0)
-            for m in base_sessions_for_day(aid, self.day, agenda, self.rng, tr):
+            seen = self._hydrated_starts.setdefault(aid, set())
+            had_blocks = bool((prev or {}).get("blocks"))
+            if not had_blocks:
+                minutes = base_sessions_for_day(aid, self.day, agenda, self.rng, tr)
+            else:
+                fresh = [
+                    b for b in (agenda.get("blocks") or [])
+                    if isinstance(b, dict) and self._safe_start(b) not in seen
+                ]
+                minutes = self._sessions_for_new_blocks(aid, agenda, fresh, tr)
+            for m in minutes:
                 if int(m) < cut:
                     continue
                 key = self._session_key(m, aid, "base")
@@ -781,7 +789,39 @@ class SessionEngine:
                     continue
                 self.schedule_session(m, aid, trigger="base")
                 added += 1
+            seen.update(self._block_starts(agenda))
         return added
+
+    @staticmethod
+    def _safe_start(block: dict) -> int | None:
+        try:
+            return int(block.get("start_min"))
+        except (TypeError, ValueError):
+            return None
+
+    def _block_starts(self, agenda: dict | None) -> set[int]:
+        out: set[int] = set()
+        for b in (agenda or {}).get("blocks") or []:
+            if not isinstance(b, dict):
+                continue
+            start = self._safe_start(b)
+            if start is not None:
+                out.add(start)
+        return out
+
+    def _sessions_for_new_blocks(
+        self,
+        agent_id: str,
+        agenda: dict,
+        blocks: list[dict],
+        social_trait: float,
+    ) -> list[int]:
+        """Sonradan eklenen kısa parçalar için oturum dakikası. Tüm günü yeniden zar atmaz."""
+        if not blocks:
+            return []
+        slice_agenda = dict(agenda)
+        slice_agenda["blocks"] = blocks
+        return base_sessions_for_day(agent_id, self.day, slice_agenda, self.rng, social_trait)
 
     # ---- Günlük durum kalıcılığı (restart güvenli) ----
 

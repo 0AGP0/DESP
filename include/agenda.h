@@ -19,6 +19,7 @@ void agendaClearFromHub();
 // Hub M5: mesane/açlık sert → interrupt (yalnız body_events)
 void agendaRequestBathFromHub();
 void agendaRequestEatFromHub();
+bool agendaInterruptActive();
 // Boot: NVS yüklemez; boş pozisyon
 void agendaLoadLastOrEmpty();
 bool agendaHasPlan();

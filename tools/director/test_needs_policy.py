@@ -417,6 +417,58 @@ class NeedsPolicyTests(unittest.TestCase):
         self.assertLess(neglect, 200)
         self.assertGreater(neglect, 50)
 
+    def test_bladder_hard_event_once_while_veto_holds(self) -> None:
+        """Aynı mesane krizinde cihaz her senkronda yeniden banyoya çekilmesin."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["bladder"] = 20
+        ag["_needs_asleep"] = False
+        ag["presence"] = "home"
+        agenda = {"blocks": [_block("hijyen", ["dus"], 600, 30)]}
+        first = self.w.body_events_for(self.aid, "2026-12-15", 610, agenda=agenda)
+        second = self.w.body_events_for(self.aid, "2026-12-15", 611, agenda=agenda)
+        self.assertTrue(any(e.get("kind") == "bladder_hard" for e in first), first)
+        self.assertFalse(any(e.get("kind") == "bladder_hard" for e in second), second)
+
+    def test_hunger_hard_event_once_while_veto_holds(self) -> None:
+        """Aynı açlık krizinde yemek kesicisi her senkronda tekrarlanmasın."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["hunger"] = 20
+        ag["_needs_asleep"] = False
+        ag["presence"] = "home"
+        ag["food_stock"] = [{"item": "çorba", "portions": 1}]
+        agenda = {"blocks": [_block("hobi", ["kitap"], 600, 40)]}
+        first = self.w.body_events_for(self.aid, "2026-12-15", 610, agenda=agenda)
+        second = self.w.body_events_for(self.aid, "2026-12-15", 611, agenda=agenda)
+        self.assertTrue(any(e.get("kind") == "hunger_hard" for e in first), first)
+        self.assertFalse(any(e.get("kind") == "hunger_hard" for e in second), second)
+
+    def test_bladder_relief_does_not_reemit_after_first_signal(self) -> None:
+        """İlk sinyal gittiyse 12 dk sonraki rahatlama banyoyu tekrar başlatmasın."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["bladder"] = 20
+        ag["_needs_asleep"] = False
+        ag["presence"] = "home"
+        agenda = {"blocks": [_block("hijyen", ["dus"], 600, 30)]}
+        first = self.w.body_events_for(self.aid, "2026-12-15", 610, agenda=agenda)
+        later = self.w.body_events_for(self.aid, "2026-12-15", 622, agenda=agenda)
+        self.assertTrue(any(e.get("kind") == "bladder_hard" for e in first), first)
+        self.assertGreater(ag["needs"]["bladder"], npol.VETO_CLEAR_ABOVE)
+        self.assertFalse(any(e.get("kind") == "bladder_hard" for e in later), later)
+
+    def test_bladder_hard_event_again_after_recover(self) -> None:
+        """Mesane toparlanıp yeniden düşünce yeni kriz sinyali gitsin."""
+        ag = self.w.get_agent(self.aid)
+        ag["needs"]["bladder"] = 20
+        ag["_needs_asleep"] = False
+        ag["presence"] = "home"
+        agenda = {"blocks": [_block("hobi", ["kitap"], 600, 80)]}
+        self.w.body_events_for(self.aid, "2026-12-15", 610, agenda=agenda)
+        ag["needs"]["bladder"] = 70
+        self.w.body_events_for(self.aid, "2026-12-15", 620, agenda=agenda)
+        ag["needs"]["bladder"] = 18
+        again = self.w.body_events_for(self.aid, "2026-12-15", 640, agenda=agenda)
+        self.assertTrue(any(e.get("kind") == "bladder_hard" for e in again), again)
+
     def test_relief_emits_body_event(self) -> None:
         ag = self.w.get_agent(self.aid)
         ag["needs"]["hunger"] = 0

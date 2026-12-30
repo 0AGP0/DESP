@@ -111,6 +111,123 @@ class NeglectAndDirectorTests(unittest.TestCase):
         self.assertIn("tokluk ihmali", notes)
         self.assertNotIn("hemen ye", notes.lower())
 
+    def test_snapshot_exposes_body_now_for_life_story(self) -> None:
+        # Plan anındaki beden: hikâye yazarı enerji/açlık görsün; ham `needs` anahtarı yok.
+        ag = self.w.get_agent(self.aid)
+        ag["needs"] = {"hunger": 55, "energy": 100, "hygiene": 95, "fun": 100, "social": 99, "bladder": 57}
+        ag["last_sleep"] = {"bedtime_min": 1000, "asleep": 808, "day": "2026-12-16"}
+        snap = self.w.snapshot_for_director(self.aid, traits={k: 0.5 for k in pers.TRAIT_KEYS}, day="2026-12-16")
+        self.assertNotIn("needs", snap)
+        self.assertEqual(snap["body_now"]["energy"], 100)
+        self.assertEqual(snap["body_now"]["hunger"], 55)
+        self.assertEqual(snap["last_bedtime_clock"], "16:40")
+
+    def test_snapshot_gives_planner_lived_facts_without_raw_needs(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["passions"] = ["spor"]
+        ag["food_stock"] = [{"item": "patlıcan", "portions": 1, "restaurant": "Mahalle"}]
+        ag["media"] = {
+            "book": {"title": "Kıyı Defteri", "author": "A", "genre": "roman", "total_pages": 312, "page": 0},
+            "series": {"title": "Gece Hattı", "genre": "dram", "total_episodes": 8, "episode": 2},
+        }
+        ag["career"] = {
+            "status": "employed",
+            "title": "Bellek Ayıklama Uzmanı",
+            "description": "Gece gelen kayıtları ayıklar.",
+            "shift": "gece",
+            "employer": "Liman",
+            "field": "arşiv",
+            "tier": 1,
+            "tier_names": ["Çırak", "Ayıklayıcı", "Uzman", "Baş", "Usta"],
+            "skill_name": "ayıklama",
+        }
+        snap = self.w.snapshot_for_director(
+            self.aid, traits={k: 0.5 for k in pers.TRAIT_KEYS}, day="2026-12-16", minute=16 * 60 + 50,
+        )
+        self.assertNotIn("needs", snap)
+        self.assertEqual(snap["now_min"], 1010)
+        self.assertEqual(snap["now_clock"], "16:50")
+        self.assertEqual(snap["food_stock"], [{"item": "patlıcan", "portions": 1}])
+        self.assertEqual(snap["media"]["book"]["page"], 0)
+        self.assertEqual(snap["media"]["series"]["episode"], 2)
+        self.assertEqual(snap["career"]["description"], "Gece gelen kayıtları ayıklar.")
+        self.assertIn("spor", snap.get("passion_atoms") or {})
+
+    def test_snapshot_brief_states_body_without_ordering_bedtime(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["needs"] = {"hunger": 45, "energy": 100, "hygiene": 91, "fun": 100, "social": 99, "bladder": 50}
+        ag["sleep_debt_min"] = 0
+        ag["food_stock"] = [{"item": "patlıcan", "portions": 1}]
+        ag["last_sleep"] = {"bedtime_min": 1000, "day": "2026-12-27"}
+        snap = self.w.snapshot_for_director(self.aid, traits={k: 0.5 for k in pers.TRAIT_KEYS}, day="2026-12-28")
+        notes = " ".join(snap["guidance"]["notes"]).lower()
+        self.assertIn("enerji 100", notes)
+        self.assertIn("yorgun değil", notes)
+        self.assertIn("patlıcan", notes)
+        self.assertIn("mutfak yok", notes)
+        self.assertNotIn("erken yatma", notes)
+        self.assertNotIn("18:00", notes)
+        self.assertNotIn("16:40", notes)
+        self.assertNotIn("dün 16:40 yattı", notes)
+        self.assertIn("bugünün yatışını dünkü saat belirlemez", notes)
+
+    def test_guidance_names_low_health_and_near_rent_gap(self) -> None:
+        sick = pers.daily_plan_guidance({}, {"health": 20, "illness": 3, "mood": 40, "depression": 0}, "2026-12-16")
+        sick_notes = " ".join(sick["notes"]).lower()
+        self.assertTrue("sağlık" in sick_notes or "saglik" in sick_notes)
+        rent = pers.daily_plan_guidance(
+            {},
+            {"money": 1474, "rent_amount": 5006, "rent_due_in_days": 5, "debt": 0, "rent_overdue_days": 0},
+            "2026-12-16",
+        )
+        rent_notes = " ".join(rent["notes"]).lower()
+        self.assertIn("kira", rent_notes)
+        self.assertTrue("nakit" in rent_notes or "yetmiyor" in rent_notes)
+
+    def test_late_plan_does_not_charge_skipped_out_block(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["money"] = 500
+        agenda = {
+            "blocks": [
+                {"intent": "out", "place": "Karaköy rıhtımı", "atoms": ["disari"], "start_min": 11 * 60 + 16, "dur_min": 30},
+                {"intent": "sleep", "atoms": ["uyu"], "start_min": 1300, "dur_min": 140},
+            ]
+        }
+        self.w.settle_out_costs(self.aid, "2026-12-16", agenda, minute=17 * 60, arrived_min=16 * 60 + 50)
+        self.assertEqual(ag["money"], 500)
+
+    def test_late_plan_work_income_counts_only_lived_blocks(self) -> None:
+        ag = self.w.get_agent(self.aid)
+        ag["career"] = {
+            "status": "employed",
+            "title": "Arşivci",
+            "employer": "Liman",
+            "field": "arşiv",
+            "description": "Kayıt ayıklar.",
+            "shift": "gündüz",
+            "tier": 1,
+            "tier_names": ["Çırak", "Ayıklayıcı", "Uzman", "Baş", "Usta"],
+            "skill_name": "ayıklama",
+            "xp": 0.0,
+        }
+        agenda = {
+            "blocks": [
+                {"intent": "work", "atoms": ["pc_surf"], "start_min": 10 * 60, "dur_min": 120},
+                {"intent": "work", "atoms": ["mail"], "start_min": 17 * 60, "dur_min": 60},
+                {"intent": "sleep", "atoms": ["uyu"], "start_min": 1300, "dur_min": 140},
+            ]
+        }
+        earned = self.w.apply_work_income(
+            self.aid, agenda, traits={"work_drive": 0.8}, day="2026-12-16", arrived_min=16 * 60 + 50,
+        )
+        self.assertGreater(earned, 0)
+        self.assertEqual(ag["last_work_summary"]["hours"], 1.0)
+
+    def test_hobby_mail_without_work_intent_does_not_pay(self) -> None:
+        agenda = {"blocks": [{"intent": "hobi", "atoms": ["mail"], "start_min": 800, "dur_min": 40}]}
+        earned = self.w.apply_work_income(self.aid, agenda, traits={"work_drive": 0.8}, day="2026-12-16")
+        self.assertEqual(earned, 0)
+
     def test_sleep_step_does_not_write_energy(self) -> None:
         ag = self.w.get_agent(self.aid)
         ag["needs"]["energy"] = 44
@@ -217,6 +334,35 @@ class SocialBandTests(unittest.TestCase):
         self.assertIn(aid, eng.agendas)
         self.assertGreater(eng.pending_events(), 0)
 
+    def test_later_chat_stretch_schedules_new_session(self) -> None:
+        """Kısa parça sonra sohbet eklerse DM kuyruğu güncellenir."""
+        import messaging as ms
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        w = ws.WorldState(Path(tmp.name) / "w.json")
+        aid = "soc3"
+        w.get_agent(aid, "S", "socialite")
+        char = {"agent_id": aid, "traits": {k: 0.5 for k in pers.TRAIT_KEYS}}
+        eng = ms.SessionEngine("2026-12-29", [char], {}, None, root=Path(tmp.name) / "th", world=w)
+        morning = {
+            "blocks": [
+                {"start_min": 180, "dur_min": 90, "intent": "uyanma", "atoms": ["yika"], "ai": "none"},
+            ]
+        }
+        first = eng.hydrate_agendas({aid: morning}, [char], after_min={aid: 180})
+        self.assertGreater(first, 0)
+        queued = {m for m, _, _, _ in ((x[0], x[1], x[2], x[3]) for x in eng._queue)}
+        later = {
+            "blocks": morning["blocks"] + [
+                {"start_min": 760, "dur_min": 45, "intent": "sosyal", "atoms": ["tel_chat"], "ai": "chat"},
+            ]
+        }
+        added = eng.hydrate_agendas({aid: later}, [char], after_min={aid: 400})
+        self.assertGreater(added, 0)
+        chat_minutes = [m for m, _, aid2, trig in eng._queue if aid2 == aid and trig == "base" and 760 <= m < 805]
+        self.assertTrue(chat_minutes, "akşam sohbet parçası DM oturumu açmalı")
+        self.assertTrue(queued.issubset({m for m, _, _, _ in eng._queue}))
+
 
 class CloneGateTests(unittest.TestCase):
     def test_similar_agenda_rejected_routine_below_threshold_ok(self) -> None:
@@ -266,6 +412,131 @@ class CloneGateTests(unittest.TestCase):
             0.85,
         )
         self.assertIsNone(rpm.reject_similar_agenda(hist, varied, "2026-12-16"))
+
+    def test_full_energy_rejects_invented_fatigue_note(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 1071, "dur_min": 369, "intent": "sleep", "atoms": ["uyu"],
+                "note": "Erken saatte uyanmanın getirdiği yorgunlukla erkenden uyudum.",
+            }],
+        }
+        world = {"body_now": {"energy": 100, "hunger": 45}, "sleep_debt_min": 0}
+        errs = va.fact_note_errors(agenda, world, CATALOG)
+        self.assertTrue(any("yorgun" in e for e in errs), errs)
+        agenda["blocks"][0]["note"] = "Günü kapatıp yatıyorum."
+        self.assertEqual(va.fact_note_errors(agenda, world, CATALOG), [])
+
+    def test_rested_body_rejects_early_wake_as_sleep_reason(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 1026, "dur_min": 414, "intent": "sleep", "atoms": ["uyu"],
+                "note": "Erken kalktığım için huzurlu bir uykuyla günü bitiriyorum.",
+            }],
+        }
+        world = {
+            "body_now": {"energy": 100, "hunger": 45},
+            "sleep_debt_min": 0,
+            "illness": 18,
+            "health": 68,
+        }
+        errs = va.fact_note_errors(agenda, world, CATALOG)
+        self.assertTrue(any("sebep" in e for e in errs), errs)
+
+    def test_rested_body_rejects_early_close_as_sleep_reason(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 985, "dur_min": 455, "intent": "sleep", "atoms": ["uyu"],
+                "note": "Günü erken kapatıp yatağıma geçtim.",
+            }],
+        }
+        world = {
+            "body_now": {"energy": 100, "hunger": 35},
+            "sleep_debt_min": 0,
+            "illness": 18,
+            "health": 68,
+        }
+        errs = va.fact_note_errors(agenda, world, CATALOG)
+        self.assertTrue(any("sebep" in e for e in errs), errs)
+        agenda["blocks"][0]["note"] = "Günü kapatıp yatıyorum."
+        self.assertEqual(va.fact_note_errors(agenda, world, CATALOG), [])
+
+    def test_rested_body_rejects_yesterday_clock_as_sleep_reason(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 1000, "dur_min": 440, "intent": "sleep", "atoms": ["uyu"],
+                "note": "Dün 16:40 yattım, bugün de aynı saatte yatıyorum.",
+            }],
+        }
+        world = {"body_now": {"energy": 100}, "sleep_debt_min": 0, "illness": 0, "health": 80}
+        errs = va.fact_note_errors(agenda, world, CATALOG)
+        self.assertTrue(any("sebep" in e or "dun" in e for e in errs), errs)
+
+    def test_illness_allows_early_sleep_without_fatigue_claim(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 1080, "dur_min": 360, "intent": "sleep", "atoms": ["uyu"],
+                "note": "Hastayım, erken kapanıp dinleniyorum.",
+            }],
+        }
+        world = {"body_now": {"energy": 70}, "sleep_debt_min": 0, "illness": 55, "health": 40}
+        self.assertEqual(va.fact_note_errors(agenda, world, CATALOG), [])
+
+    def test_low_energy_allows_fatigue_note(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 1200, "dur_min": 240, "intent": "sleep", "atoms": ["uyu"],
+                "note": "Enerjim bitti, yorgun yatıyorum.",
+            }],
+        }
+        world = {"body_now": {"energy": 22, "hunger": 60}, "sleep_debt_min": 0}
+        self.assertEqual(va.fact_note_errors(agenda, world, CATALOG), [])
+
+    def test_sleep_debt_allows_fatigue_note_even_if_energy_full(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 1260, "dur_min": 180, "intent": "sleep", "atoms": ["uyu"],
+                "note": "Uyku borcum var, yorgun hissediyorum.",
+            }],
+        }
+        world = {"body_now": {"energy": 90}, "sleep_debt_min": 180}
+        self.assertEqual(va.fact_note_errors(agenda, world, CATALOG), [])
+
+    def test_kitchen_cook_note_is_rejected(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 456, "dur_min": 30, "intent": "meal", "atoms": ["ye_masa"],
+                "note": "Mutfakta yumurta pişirip yedim.",
+            }],
+        }
+        errs = va.fact_note_errors(agenda, {"food_stock": []}, CATALOG)
+        self.assertTrue(any("mutfak" in e for e in errs), errs)
+
+    def test_stock_meal_name_must_match_stock_or_order(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 456, "dur_min": 30, "intent": "meal", "atoms": ["ye_masa"],
+                "note": "Zeytinyağlı enginar ve ekşi mayalı ekmek yedim.",
+            }],
+        }
+        world = {"food_stock": [{"item": "Zeytinyağlı enginar ve ekşi mayalı ekmek", "portions": 1}]}
+        self.assertEqual(va.fact_note_errors(agenda, world, CATALOG), [])
+        agenda["blocks"][0]["note"] = "Dünden kalan köfteyi dolaptan çıkarıp yedim."
+        errs = va.fact_note_errors(agenda, world, CATALOG)
+        self.assertTrue(any("stok" in e for e in errs), errs)
+        agenda["blocks"][0]["note"] = "Stok boş, dışarıdan yemek söyledim."
+        self.assertEqual(va.fact_note_errors(agenda, {"food_stock": []}, CATALOG), [])
+
+    def test_note_room_must_match_atom_room(self) -> None:
+        agenda = {
+            "blocks": [{
+                "start_min": 1041, "dur_min": 30, "intent": "dinlen", "atoms": ["dinlen"],
+                "note": "Yatak odasında sakinleşip günü değerlendirdim.",
+            }],
+        }
+        errs = va.fact_note_errors(agenda, {}, CATALOG)
+        self.assertTrue(any("oda" in e for e in errs), errs)
+        agenda["blocks"][0]["note"] = "Koltukta sakinleşip günü değerlendirdim."
+        self.assertEqual(va.fact_note_errors(agenda, {}, CATALOG), [])
 
     def test_snow_day_rejects_rain_note(self) -> None:
         agenda = {

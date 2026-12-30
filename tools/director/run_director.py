@@ -5,7 +5,7 @@ Akış (ARCHITECTURE_PRODUCT.md M6 + §10):
   1. Aynı agent + gün için başarılı LLM planı varsa tekrar çağırma (maliyet ≤1/gün).
   2. LLM'e karakter + digest (≤2000 kr ≈ 800 token) + katalog + dünya durumu gider.
   3. Yanıt JSON → normalize (day/agent_id/seed bizden) → validate.
-  4. Hata varsa 1 kez hata listesiyle yeniden dene (toplam MAX_ATTEMPTS).
+  4. Hata varsa hata listesiyle yeniden dene (toplam MAX_ATTEMPTS).
   5. Hâlâ hata / LLM yoksa: source=pending (K10: şablon fallback YOK; plan yazılmaz).
 
 Ortam değişkenleri (anahtar koda yazılmaz):
@@ -43,53 +43,47 @@ import out_places as outp  # noqa: E402
 ROOT = va.ROOT
 
 MAX_DIGEST_CHARS = 2000  # ≈800 token (§10.6)
-MAX_ATTEMPTS = 2
+MAX_ATTEMPTS = 3
 MIN_INTERVAL_S = 6.0  # genel hız sınırı ≈10 RPM; 7 agent paralel olsa da burst yok
 MAX_TRANSIENT_RETRIES = 3  # uygulama katmanı tek retry (SDK yok)
 DEFAULT_WORLD = {"money": 12000, "debt": 0, "invested": 0, "rent_due_in_days": 7, "rent_amount": 5000, "health": 100, "mood": 70, "depression": 0, "vitality": 88}
 ROOMS = ["Yatak", "Salon", "Banyo"]
 
-SYSTEM_PROMPT = """Sen DESP yaşam planlayıcısısın. Tek bir agent için TEK günün GERÇEKÇİ MİKRO AJANDASINI yaz (çoğunlukla ev; isteğe bağlı kısa dışarı).
+SYSTEM_PROMPT = """Sen bu karaktersin. Sana verilen bilgilere bak: kim olduğu, bedeni, saati, işi, parası, evi, havası, dünü. Sonra "bu insan bugün nasıl yaşar?" diye TEK günün hayatını yaz. Seçim senin: isterse bütün gün dizi izler, isterse çalışır, isterse erken yatar. Her seçimin o günkü hale dayanan bir sebebi olsun; sebep paketteki hale uysun. Notta pakette olmayan bir hal uydurma.
 
-Kurallar (yaşanabilirlik ihlali reddedilir; ritim ve süre öneridir):
+Dünyanın sonuçları (seçebilirsin, sonuç yaşanır):
+- İş intent=work veya intent=is ise ücret yazılır. Çalışmazsan o gün iş ücreti yoktur. Kira yine gelir.
+- Öğün: evde mutfak yok. Stoktaki yemek yenir; stok boşsa dışarıdan söylenir. Yemezsen acıkırsın.
+- Uyku az olursa uyku borcu birikir; iş ve sağlık düşer. Host saati düzeltmez.
+- Dışarı çıkmak para harcar.
+- Sağlık, hastalık, tutku ve amaç paketteki sayılardır. Nota bu sayılarla çelişen hal yazma.
+
+Cihaz kuralları (bunlar yaşanabilirlik; ihlal reddedilir):
 - Yalnızca verilen katalog `id` değerlerini kullan. Uydurma atom yazma.
 - Her EV bloğunda atomlar AYNI ODADA olmalı (room alanına bak). Oda geçişi cihazda otomatik.
 - Yasak atomlar: teslimat, hol_s, hol_b, hol_y, banyoya, salona, yataga.
 - DIŞARI (isteğe bağlı, günde en fazla 2 blok): intent tam "out", `place` serbest Türkçe yer adı,
   atoms yalnız ["disari"]. ai="none". Süre 15–90 dk. Ev atomları out bloğuna KONMAZ.
   disari atomu ev bloğuna KONMAZ.
-- MİKRO-PLAN (gerçekçi günlük ritim, öneri): Günü 18–26 mikro bloğa bölmek iyidir (en fazla 32 blok). Her şeye 60 dk yazma!
-  * Tuvalet / el-yüz yıkama / duş: 5–25 dk (günde 2–3 kısa banyo bloğu: sabah uyanınca, gün ortası/akşam).
-  * Kahve / atıştırma / camdan bakma / kısa egzersiz / toparlama: 5–20 dk.
-  * Öğünler (dışardan yemek veya stoktan yeme — evde mutfak yok): 15–30 dk (ASLA 35 dk'yı geçme).
-  * İş / odak çalışma / kitap / dizi / sohbet: 30–90 dk bloklar; uzun işlerin arasına 10–15 dk gerçekçi mola (kahve, cam, tuvalet, kısa sohbet) serpiştir.
-- ODA ÇEŞİTLİLİĞİ: Bütün günü sadece Salonda geçirme! Yatak odasını gündüz de kullan (giyin, yatak_topla, yatakta_oku, sudoku, gunluk, yatakta_tel, yatakta_muzik, pencere) ve Banyoya günde 2–3 kez uğra (tuvalet, yika, dus, dis_fircala, cilt_bakim).
-- Kısa toparlama/geçiş atomları (sehpa, komodin, lamba, dolap, masa_topla, sehpa_sil, yatak_topla, goz_molasi, nefes, dis_fircala, cilt_bakim, tirnak_kes, lavabo_temizle) 30 dk üzeri bloklara KONMAZ; yalnız 5–30 dk kısa bloklarda kullan.
+- Kısa toparlama atomları (sehpa, komodin, lamba, dolap, masa_topla, sehpa_sil, yatak_topla, goz_molasi, nefes, dis_fircala, cilt_bakim, tirnak_kes, lavabo_temizle) 30 dk üzeri bloklara KONMAZ.
 - ai alanı: "none" | "surf" | "chat".
   * surf: blokta pc_surf veya urun_incele olsun.
   * chat: blokta tel_chat, yatakta_tel, bilmece veya ortak_oyku olsun.
-- Hobilerde çeşitlilik: dizi/scroll/pc_surf'a yapışma; cizim, hikaye_yaz, sudoku, turnuva, gunluk, foto_arsiv, gardrop_ayikla gibi katalog hobilerinden gün içinde en az 1–2 farklı blok yaz.
-- Meslek çalışması için intent="is" veya "work" ve atoms olarak pc_surf / mail kullan; "ders" yalnız gerçekten eğitim/çalışma amaçlıdır.
-- Her blokta kısa, somut Türkçe bir `note` yaz (5–14 kelime; örn. "Kuryeden gelen sıcak çorbayı masada içiyor", "Mola verip camdan sokağı izliyor", "İkinci ses kaydı paketini etiketliyor").
-  * Ton aralığı: soft filtre yok; küfür/argo/huysuzluk serbest ama zorunlu değil. Kişilik ve o günkü baskı ne diyorsa o (sakin de sert de).
-  * Açık cinsel betimleme yok — mahrem örtük. Reşit-altı flört/mahrem yok.
-  * Dünkü konfor kopyasını çekme; guidance ağırlıkları, ekonomi, ruh hali ve digest'i yansıt.
-  * Blok notu o günün havasına uysun. Kar varken yağmur veya güneş yazma.
-- Öğün için intent tam olarak "meal" yaz (kahvalti/oglen_yemegi/aksam_yemegi YAZMA) ve atoms ye_masa / atistir kullan. Öğün sayısı ve süresi karaktere göre senin kararın.
-  En az 1 blok intent="sleep" (uyu).
-- Toplam planlı süre için 480–1080 dakika iyi bir aralıktır; hedef 820–980 dk. Bu bir ipucudur, saati sen seçersin.
-- ZORUNLU: Gün intent="sleep" (atoms: ["uyu"]) bloğu ile BİTER: bu blok yatağa giriş saatidir.
-  guidance.sleep_pref_min ve guidance.wake_pref_min kişilik ipucudur; yatış ve uyanışı sen seçersin.
-  start_min+dur_min ≤ 1440; dur_min'i gün sonuna kadar (1440 − start_min) yaz. Uyku süresini SEN seçersin:
-  yatış saatin (sleep bloğunun start_min'i) ile ertesi günkü ilk blok (uyanma) gerçek uyku süreni belirler. dur_min uyku süresi değildir.
-  Yetersiz uyku verimi, iş performansını ve sağlığı düşürür; bunların sonuçları oyunda hesaplanır.
-- İsteğe bağlı: intent="nap" (atoms: ["uyu"]) gündüz şekerlemesi, en fazla 2 blok, her biri en çok 90 dk sayılır.
-- Gün 0–1439 dakikadır. Toplam süre senin kararın. Bloklar çakışmaz, start_min 0–1439.
-- dur_min 5–480. intent: küçük harf, [a-z0-9_], en fazla 23 karakter.
-- ai alanı: "none" | "surf" | "chat" (surf/chat atom kuralları yukarıdakiyle aynı).
-- Karakterin sürekli kişilik özelliklerini, world.guidance ağırlıklarını (uyanış/uyku penceresi, çalışma/sosyal/dinlenme baskısı),
-  ekonomi durumunu (kira, borç, birikim hedefi), sağlık/ruh halini ve digest'i plana yansıt.
-  Aynı karakter her gün aynı planı yazmaz; o günkü baskılara göre doğal gün kur.
+- Meslek işi için intent="is" veya "work" yaz. "ders" yalnız gerçekten eğitim/çalışma amaçlıdır.
+- Öğün için intent tam olarak "meal" yaz (kahvalti/oglen_yemegi/aksam_yemegi YAZMA) ve atoms ye_masa / atistir kullan. Öğün sayısı ve süresi senin kararın.
+- Her blokta kısa, somut Türkçe bir `note` yaz. Ton serbest. Açık cinsel betimleme yok. Blok notu o günün havasına uysun. Kar varken yağmur veya güneş yazma. Evde mutfak yok; yemek pişirme yazma. Stokta olmayan yemeği stoktan yeme.
+- Host notu paketle karşılaştırır. Enerji doluyken yorgunluk, mutfak, stokta olmayan yemek, atomun odasına uymayan yer reddedilir. Erken yatış serbesttir; sebep paketteki hale uysun.
+- Bugünün yatış saatini bugünkü hal belirler. Dünkü yatış saati bugünü belirlemez. Enerji dolu ve borç yokken "erken kalktım" veya "günü erken kapatıyorum" tek başına yatış sebebi değildir.
+- Gün intent="sleep" (atoms: ["uyu"]) bloğu ile BİTER: bu blok yatağa giriş saatidir.
+  guidance.sleep_clock / wake_clock ve sleep_pref_min / wake_pref_min kişilik ipucudur; yatış ve uyanışı sen seçersin.
+  Erken yatmak, gündüz uyumak, gece ayakta kalmak serbesttir. Uykunun sebebi paketteki hale dayansın.
+  start_min+dur_min ≤ 1440; uyku bloğunun dur_min'i gün sonuna kadar (1440 − start_min) yaz. dur_min uyku süresi değildir.
+- İsteğe bağlı: intent="nap" (atoms: ["uyu"]) gündüz şekerlemesi.
+- Gün 0–1439 dakikadır. En fazla 32 blok. Bloklar çakışmaz. start_min 0–1439. dur_min 5–480 (uyku hariç).
+- intent: küçük harf, [a-z0-9_], en fazla 23 karakter.
+- plan_scope=remaining ise şu andan sonrasını yaz; yaşanmış sabahı yeniden kurma.
+  Kalan gün yalnız uyku bloğu olamaz. Uyanık yaşam yaz, günü uykuyla bitir.
+  Sabah hâlâ dünkü uykunun devamındaysan uyanıştan sonrasını yaz; şu andan gece yarısına kadar uyku yazma.
 - Yalnızca JSON döndür. Açıklama yazma.
 
 Çıktı şeması:
@@ -381,6 +375,23 @@ def build_user_prompt(
         g = dict(g)
         g.pop("descriptors", None)  # tek yer: character.personality
         world_ctx["guidance"] = g
+    g = world_ctx.get("guidance") if isinstance(world_ctx.get("guidance"), dict) else {}
+    if isinstance(g, dict):
+        import sleep_model as slm
+        g = dict(g)
+        wake_clock = slm.clock_hhmm(g.get("wake_pref_min"))
+        sleep_clock = slm.clock_hhmm(g.get("sleep_pref_min"))
+        if wake_clock:
+            g["wake_clock"] = wake_clock
+        if sleep_clock:
+            g["sleep_clock"] = sleep_clock
+        world_ctx["guidance"] = g
+    world_ctx.pop("last_bedtime_clock", None)
+    last = world_ctx.get("last_sleep") if isinstance(world_ctx.get("last_sleep"), dict) else None
+    if last is not None:
+        world_ctx["last_sleep"] = {
+            k: v for k, v in last.items() if k not in ("bedtime_min", "bedtime_clock")
+        }
     payload = {
         "day": day,
         "character": {
@@ -401,12 +412,22 @@ def build_user_prompt(
             "note": "serbest yer adı + yalnız disari atomu; günde 0–2 blok",
         },
     }
+    if world_ctx.get("plan_scope") == "remaining":
+        clock = world_ctx.get("now_clock") or ""
+        payload["day_instruction"] = (
+            f"Şu an {clock}. Bugünün yaşanmış saatlerini yeniden yazma; kalan günü bu andan itibaren yaz. "
+            "Kalan gün yalnız uyku bloğu olamaz; uyanık yaşam yaz, günü uykuyla bitir. "
+            "Sabah hâlâ dünkü uykunun devamındaysan uyanıştan sonrasını yaz."
+        )
     if errors:
         payload["previous_errors"] = errors[:20]
         payload["rule_reminder"] = ("tek sleep bloğu ve gün onunla bitmeli (atoms içinde 'uyu', start+dur ≤1440); "
+                                    "günde en az bir uyanık blok olmalı, yalnız uyku yazma; "
                                     "start_min asla 1440 olamaz; blok içi tek oda; "
                                     "yatış ve uyanış saati senin kararın, guidance yalnız ipucu; "
                                     "kısa toparlama atomları (sehpa, masa_topla, yatak_topla, dis_fircala…) 30 dk üzeri bloklara konmaz; "
+                                    "not paketteki hale uysun: enerji doluyken yorgunluk, mutfak, yanlış stok, yanlış oda yazma; "
+                                    "bugünün yatışını dünkü saat, erken kalkış veya sebepsiz erken kapanış belirlemez; "
                                     "son 3 günle birebir aynı ajanda yazma")
         payload["instruction"] = "Önceki denemen reddedildi. previous_errors'ı düzelt ve yeniden yaz."
     return json.dumps(payload, ensure_ascii=False, indent=2)
@@ -425,7 +446,16 @@ def parse_json_object(text: str) -> dict:
 
 
 def parse_agenda_json(text: str) -> dict:
-    obj = parse_json_object(text)
+    t = text.strip()
+    fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", t, re.S)
+    if fence:
+        t = fence.group(1)
+    obj = json.loads(t)
+    # Gemini json_object kipinde bile bazen {"blocks":[...]} yerine doğrudan blok dizisi döner.
+    if isinstance(obj, list):
+        obj = {"blocks": obj}
+    if not isinstance(obj, dict):
+        raise ValueError("json is not an object")
     if "blocks" not in obj:
         raise ValueError("json has no blocks")
     return obj
@@ -440,6 +470,7 @@ def normalize(raw: dict, character: dict, day: str, digest: str,
     Host ayrıca activity + block_id yazar (serbest intent tüketicilere güvenilmez).
     """
     import agenda_model as agm
+    import sleep_model as slm
 
     blocks = []
     agent_id = character["agent_id"]
@@ -455,8 +486,8 @@ def normalize(raw: dict, character: dict, day: str, digest: str,
             dur = int(dur)
             if isinstance(start, int):
                 # Gece yarısını aşan sleep (canlı hata: start=1440 / start+dur>1440) kırpılır;
-                # sleep bloğunda 480 dk tavanı uygulanmaz (AI erken yatabilir).
-                cap = 1440 - start if intent == "sleep" else min(480, 1440 - start)
+                # uyku bloğunda 480 dk tavanı uygulanmaz (AI erken yatabilir). uyu atomu da uyku.
+                cap = 1440 - start if slm.is_sleep_block(b) else min(480, 1440 - start)
                 dur = int(max(5, min(cap, dur)))
         note = str(b.get("note", "") or "").strip()[:120]
         atoms = b.get("atoms", [])
@@ -487,7 +518,7 @@ def normalize(raw: dict, character: dict, day: str, digest: str,
     int_blocks = [b for b in blocks if isinstance(b.get("start_min"), int)]
     if int_blocks:
         last = max(int_blocks, key=lambda b: int(b["start_min"]))
-        if last.get("intent") == "sleep":
+        if slm.is_sleep_block(last):
             last["dur_min"] = max(5, 1440 - int(last["start_min"]))
     return {
         "day": day,
@@ -539,6 +570,7 @@ def plan(
                 cond = weather.get("condition") if isinstance(weather, dict) else ""
                 if cond:
                     errs = list(errs) + va.weather_note_errors(agenda, str(cond))
+                errs = list(errs) + va.fact_note_errors(agenda, world, catalog)
                 # L7: birebir 3 gün + son 3 günde Jaccard ≥ 0.85
                 rej = rpm.reject_clone_agenda(hist, agenda, day)
                 if rej:

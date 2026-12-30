@@ -207,11 +207,37 @@
     return `<svg viewBox="0 0 24 24" ${s}><circle cx="9" cy="9" r="3"/><circle cx="16" cy="10" r="2.5"/><path d="M4 19c1-3 3-4.5 5.5-4.5S14 16 15 19"/></svg>`;
   }
   function humanAlert(text) {
-    const t = (text || "").toLowerCase();
-    if (t.includes("eğlence")) return "Sıkılmış görünüyor";
-    if (t.includes("açlık") || t.includes("aç")) return "Acıkmaya başladı";
+    const raw = String(text || "").trim();
+    const t = raw.toLowerCase();
+    const kritik = t.includes("kritik") || t.includes("ağır") || t.includes("acil");
+    if (t.includes("tokluk") || t.includes("açlık") || t === "aç") return kritik ? "Aç" : "Biraz aç";
+    if (t.includes("enerji")) return kritik ? "Bitkin" : "Yorgun";
+    if (t.includes("temizlik")) return kritik ? "İhmal" : "Orta";
+    if (t.includes("mesane")) return kritik ? "Acil" : "Sıkışıyor";
+    if (t.includes("eğlence")) return kritik ? "Sıkılmış" : "Sıkılıyor";
+    if (t.includes("sosyal")) return kritik ? "Yalnız" : "Biraz yalnız";
+    if (t.includes("sağlık")) return kritik ? "Sağlık zayıf" : "Sağlık orta";
+    if (t.includes("hastalık") || t.includes("hasta")) return kritik ? "Hastalık ağır" : "Hasta";
     if (t.includes("kira")) return "Kira yaklaşıyor";
-    return text;
+    if (t.includes("borç")) return "Borç var";
+    if (t.includes("ruh hali")) return "Ruh hali ağır";
+    return raw.replace(/\s*\([^)]*\)\s*/g, "").trim() || raw;
+  }
+  function isBarAlert(text) {
+    const t = String(text || "").toLowerCase();
+    return [
+      "tokluk",
+      "açlık",
+      "enerji",
+      "temizlik",
+      "mesane",
+      "eğlence",
+      "sosyal",
+      "sağlık",
+      "hastalık",
+      "hasta",
+      "ruh hali",
+    ].some((k) => t.includes(k));
   }
   function isDesktop() {
     return window.matchMedia("(min-width: 900px)").matches;
@@ -286,6 +312,73 @@
     }).join("");
   }
 
+  function bodyStatTile(lab, val, phrase, t, icon) {
+    const pct = Math.max(0, Math.min(100, Number(val) || 0));
+    return `<div class="need-tile" data-t="${t}">
+        <div class="need-tile-top">
+          <span class="need-tile-ico">${icon}</span>
+          <span class="need-lab">${esc(lab)}</span>
+        </div>
+        <div class="need-bar"><i style="width:${pct}%"></i></div>
+        <div class="need-tile-foot">
+          <span class="need-phrase">${esc(phrase)}</span>
+        </div>
+      </div>`;
+  }
+
+  function bodyStatIcon(kind) {
+    const s = 'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"';
+    if (kind === "health")
+      return `<svg viewBox="0 0 24 24" ${s}><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2 4 4 0 0 1 7 2c0 5.6-7 10-7 10z"/></svg>`;
+    if (kind === "mood")
+      return `<svg viewBox="0 0 24 24" ${s}><circle cx="12" cy="12" r="8"/><path d="M8.5 14s1.5 2.5 3.5 2.5 3.5-2.5 3.5-2.5M9 10h.01M15 10h.01"/></svg>`;
+    if (kind === "vitality")
+      return `<svg viewBox="0 0 24 24" ${s}><path d="M13 3 6 14h6l-1 7 7-11h-6l1-7z"/></svg>`;
+    return `<svg viewBox="0 0 24 24" ${s}><path d="M12 8v5"/><path d="M12 16h.01"/><circle cx="12" cy="12" r="8"/></svg>`;
+  }
+
+  function bodyStatsHtml() {
+    const health = Number(S.health) || 0;
+    const mood = Number(S.mood) || 0;
+    const vitality = Number(S.vitality) || 0;
+    const illness = Number(S.illness) || 0;
+    const tiles = [
+      bodyStatTile(
+        "Sağlık",
+        health,
+        tone(health) === "iyi" ? "İyi" : tone(health) === "warn" ? "Orta" : "Zayıf",
+        tone(health),
+        bodyStatIcon("health")
+      ),
+      bodyStatTile(
+        "Ruh hali",
+        mood,
+        tone(mood) === "iyi" ? "Dengeli" : tone(mood) === "warn" ? "Düşük" : "Kötü",
+        tone(mood),
+        bodyStatIcon("mood")
+      ),
+      bodyStatTile(
+        "Canlılık",
+        vitality,
+        tone(vitality) === "iyi" ? "Canlı" : tone(vitality) === "warn" ? "Yorgun" : "Bitkin",
+        tone(vitality),
+        bodyStatIcon("vitality")
+      ),
+    ];
+    if (illness >= 20) {
+      tiles.push(
+        bodyStatTile(
+          "Hastalık",
+          illness,
+          illness >= 50 ? "Ağır" : "Hasta",
+          illness >= 50 ? "kotu" : "warn",
+          bodyStatIcon("illness")
+        )
+      );
+    }
+    return `<div class="needs body-stats" aria-label="Beden">${tiles.join("")}</div>`;
+  }
+
   function moodletsHtml() {
     const moodlets = [];
     const dep = Number(S.depression) || 0;
@@ -297,7 +390,8 @@
     }
     (S.alerts || []).forEach((a) => {
       if (a.level === "info") return;
-      moodlets.push({ bad: a.level === "kotu", text: humanAlert(a.text) });
+      if (isBarAlert(a.text)) return;
+      moodlets.push({ bad: a.level === "kotu" || a.level === "bad", text: humanAlert(a.text) });
     });
     if (!moodlets.length) return "";
     return `<div class="moodlets">${moodlets
@@ -405,25 +499,27 @@
         ${punch ? `<p class="status-punch">${esc(punch)}</p>` : ""}
         ${identityChipsHtml(3)}
       </div>
-      ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
-      ${moodletsHtml()}
+      <div class="desk-panel-head needs-head">
+        <h2>İhtiyaçlar</h2>
+      </div>
       <div class="needs" aria-label="Nasıl hissediyor">${needsTilesHtml()}</div>
+      ${bodyStatsHtml()}
+      ${moodletsHtml()}
+      ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
       ${daySummariesHtml()}`;
   }
 
-  /** Masaüstü sağ: kısa kimlik + ihtiyaçlar. */
+  /** Masaüstü sağ: ihtiyaç çubukları önce; kimlik Kimliği'nde. */
   function deskBodyHtml() {
     const thought = S.thoughts && S.thoughts[0] ? S.thoughts[0].label : null;
-    const punch = punchLineOf();
     return `
       <div class="desk-panel-head">
         <h2>İhtiyaçlar</h2>
       </div>
-      ${punch ? `<p class="status-punch">${esc(punch)}</p>` : ""}
-      ${identityChipsHtml(3)}
-      ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
-      ${moodletsHtml()}
       <div class="needs" aria-label="İhtiyaçlar">${needsTilesHtml()}</div>
+      ${bodyStatsHtml()}
+      ${moodletsHtml()}
+      ${thought ? `<div class="thought"><b>Aklından geçen</b>${esc(thought)}</div>` : ""}
       ${daySummariesHtml()}`;
   }
 
@@ -1193,7 +1289,7 @@
     return next.then(
       (data) => {
         if (castId !== wantedId || !data) return;
-        const sig = JSON.stringify([data.id, data.gameClock, data.doing, data.needs, data.journal && data.journal[0], data.money]);
+        const sig = JSON.stringify([data.id, data.gameClock, data.doing, data.needs, data.health, data.mood, data.vitality, data.illness, data.depression, data.journal && data.journal[0], data.money]);
         if (sig === lastSig && !hubNote) return;
         lastSig = sig;
         hubNote = null;

@@ -253,6 +253,7 @@ def summary_for_prompt(career: dict | None) -> dict[str, Any] | None:
         "display_title": title_for_tier(c) if c["status"] == "employed" else c["title"],
         "employer": c["employer"],
         "field": c["field"],
+        "description": c.get("description") or "",
         "shift": c["shift"],
         "tier": c["tier"],
         "skill_name": c["skill_name"],

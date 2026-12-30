@@ -140,6 +140,19 @@ struct State {
 
 State s = {};
 
+constexpr uint16_t kHardCoolMin = 12;
+uint16_t s_bathCoolUntilMin = 0xFFFF;
+uint16_t s_eatCoolUntilMin = 0xFFFF;
+
+bool hardCooling(uint16_t startMin) {
+  if (startMin == 0xFFFF) return false;
+  const uint16_t now = gameClockMinutes();
+  const uint16_t elapsed =
+      (now >= startMin) ? (uint16_t)(now - startMin)
+                        : (uint16_t)(now + 1440 - startMin);
+  return elapsed < kHardCoolMin;
+}
+
 constexpr uint32_t kDwellMs = 32000;
 constexpr uint32_t kBriefDwellMs = 4500;
 constexpr int16_t kBriefWaitMaxMs = 3500;
@@ -340,12 +353,14 @@ bool runInterruptStep() {
     case IxMode::BathLeave:
       s.ix = IxMode::None;
       s.holdUntilMs = 0;
+      s_bathCoolUntilMin = gameClockMinutes();
       Serial.println("DESP AGENDA interrupt bath done → resume");
       return false;
     case IxMode::Eat:
       if (room == DespRoom::Salon) {
         s.ix = IxMode::None;
         s.holdUntilMs = 0;
+        s_eatCoolUntilMin = gameClockMinutes();
         Serial.println("DESP AGENDA interrupt eat done → resume");
         return runAtomId("ye_masa");
       }
@@ -685,15 +700,19 @@ void agendaClearFromHub() {
 
 void agendaRequestBathFromHub() {
   if (s.ix != IxMode::None) return;
+  if (hardCooling(s_bathCoolUntilMin)) return;
   s.ix = IxMode::BathGo;
   Serial.println("DESP AGENDA interrupt → bath (hub bladder_hard)");
 }
 
 void agendaRequestEatFromHub() {
   if (s.ix != IxMode::None) return;
+  if (hardCooling(s_eatCoolUntilMin)) return;
   s.ix = IxMode::Eat;
   Serial.println("DESP AGENDA interrupt → eat (hub hunger_hard)");
 }
+
+bool agendaInterruptActive() { return s.ix != IxMode::None; }
 
 void agendaAckDoorTake(bool food, bool parcel) {
   if (food) eventsClearFood();

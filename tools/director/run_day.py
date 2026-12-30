@@ -31,6 +31,7 @@ import memory_summarizer as ms_sum  # noqa: E402
 import messaging as msg  # noqa: E402
 import pending as pq  # noqa: E402
 import repetition_model as rpm  # noqa: E402
+import life_mind as lm  # noqa: E402
 import retry_pending as rp  # noqa: E402
 import run_director as rd  # noqa: E402
 import session_writer as sw  # noqa: E402
@@ -73,7 +74,7 @@ def _director_snap(social: ss.SocialState, world: ws.WorldState, entry: dict, da
 def plan_agent(idx: int, entry: dict, day: str, digest: str, catalog: dict, client,
                agent_dir: Path, stagger_s: float, force: bool, world_snap: dict | None = None,
                agenda_history: list | None = None) -> dict:
-    """Aşama A: Director. Başarısızsa agenda yazılmaz (pending)."""
+    """Aşama A: yaşam kararı. Başarısızsa agenda yazılmaz (pending)."""
     time.sleep(idx * stagger_s)
     t0 = time.time()
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -81,10 +82,10 @@ def plan_agent(idx: int, entry: dict, day: str, digest: str, catalog: dict, clie
     if not force and rd.already_planned(agenda_path, day):
         return {"agent_id": entry["agent_id"], "name": entry["name"], "archetype": entry["archetype"],
                 "director": {"source": "cached"}, "elapsed_s": 0.0}
-    wire, meta = rd.plan(
-        character_of(entry), day, world_snap or dict(rd.DEFAULT_WORLD), digest, catalog, client,
-        agenda_history=agenda_history,
-    )
+    world = world_snap or dict(rd.DEFAULT_WORLD)
+    char = character_of(entry)
+    brief = lm.make_brief(char, day, 0, world, digest, asleep=False)
+    wire, meta = lm.decide(char, day, 0, brief, catalog, client)
     if wire is not None:
         agenda_path.write_text(json.dumps(wire, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         status_fields = {"status": "done"}

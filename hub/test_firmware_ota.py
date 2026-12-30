@@ -123,7 +123,7 @@ def _write_firmware_dir(base: Path, fw: str, blob: bytes) -> Path:
 
 
 class HubFirmwareOtaTests(unittest.TestCase):
-    TARGET_FW = "2026.12.28-2"
+    TARGET_FW = "2026.12.29-1"
     BLOB = b"desp-ota-image-bytes"
 
     def setUp(self) -> None:

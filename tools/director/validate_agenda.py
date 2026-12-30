@@ -123,6 +123,121 @@ def weather_note_errors(agenda: dict, condition: str) -> list[str]:
     return errs
 
 
+def _fold_note(text: str) -> str:
+    t = str(text or "").lower()
+    return (
+        t.replace("ı", "i")
+        .replace("ş", "s")
+        .replace("ğ", "g")
+        .replace("ü", "u")
+        .replace("ö", "o")
+        .replace("ç", "c")
+    )
+
+
+_FATIGUE_MARKS = (
+    "yorgun",
+    "bitkin",
+    "tuken",
+    "halsiz",
+    "enerjim bitti",
+    "enerjisi bitti",
+    "gozlerim kapaniyor",
+)
+_FATIGUE_NEG = ("yorgun degil", "yorgunluk yok", "yorgun hissetmi")
+_COOK_MARKS = ("pisir", "ocak", "tencere", "mutfakta", "mutfaktan", "mutfak tezgah")
+_LEFTOVER_MARKS = ("stoktaki", "dolaptan", "dolapta", "dunden kalan", "dunden kalma")
+_ORDER_MARKS = ("siparis", "soyled", "disaridan", "kapidan", "kurye", "paket yemek")
+_ROOM_CLAIMS = (
+    ("yatak odas", "Yatak"),
+    ("salonda", "Salon"),
+    ("banyoda", "Banyo"),
+)
+_EARLY_WAKE_MARKS = ("erken kalk", "erken uyan", "erken uyand")
+_EARLY_CLOSE_MARKS = ("erken kapat", "erken kapan", "erken yat", "erkenden yat", "gunu erken", "erken bitir")
+_YESTERDAY_SLEEP_MARKS = ("dunku yatis", "dun gibi", "dun de ayni", "ayni saatte yat")
+
+
+def _claims_fatigue(note: str) -> bool:
+    folded = _fold_note(note)
+    if any(neg in folded for neg in _FATIGUE_NEG):
+        return False
+    return any(mark in folded for mark in _FATIGUE_MARKS)
+
+
+def fact_note_errors(
+    agenda: dict,
+    world: dict | None,
+    catalog: dict[str, dict] | None = None,
+) -> list[str]:
+    """Not, paketteki hale uysun. Yatış/öğün/hobi kotası koymaz."""
+    w = world or {}
+    body = w.get("body_now") if isinstance(w.get("body_now"), dict) else {}
+    energy = body.get("energy")
+    try:
+        energy_n = int(energy) if energy is not None else None
+    except (TypeError, ValueError):
+        energy_n = None
+    sleep_debt = int(w.get("sleep_debt_min") or 0)
+    illness = int(w.get("illness") or 0)
+    health = int(w.get("health") or 100)
+    rest_need = (
+        (energy_n is not None and energy_n <= 35)
+        or sleep_debt >= 120
+        or illness >= 40
+        or health <= 35
+    )
+    stock_items = [
+        str(e.get("item") or "").strip()
+        for e in (w.get("food_stock") or [])
+        if isinstance(e, dict) and int(e.get("portions") or 0) > 0 and str(e.get("item") or "").strip()
+    ]
+    stock_folded = [_fold_note(x) for x in stock_items]
+    cat = catalog or {}
+    errs: list[str] = []
+    for i, block in enumerate(agenda.get("blocks") or []):
+        if not isinstance(block, dict):
+            continue
+        note = str(block.get("note") or "")
+        folded = _fold_note(note)
+        if not folded:
+            continue
+        fatigue_ok = (energy_n is not None and energy_n <= 35) or sleep_debt >= 120
+        if energy_n is not None and not fatigue_ok and _claims_fatigue(note):
+            errs.append(f"hal:{i}:yorgun_uydurma:enerji={energy_n}")
+        atoms = block.get("atoms") if isinstance(block.get("atoms"), list) else []
+        is_sleep = block.get("intent") in ("sleep", "nap") or "uyu" in {str(a) for a in atoms}
+        if is_sleep and energy_n is not None and not rest_need:
+            early_wake = any(mark in folded for mark in _EARLY_WAKE_MARKS)
+            early_close = any(mark in folded for mark in _EARLY_CLOSE_MARKS)
+            yesterday_clock = any(mark in folded for mark in _YESTERDAY_SLEEP_MARKS) or (
+                "dun" in folded and "yat" in folded
+            )
+            if early_wake or early_close or yesterday_clock:
+                errs.append(f"hal:{i}:sebep_hale_uymaz")
+        if any(mark in folded for mark in _COOK_MARKS):
+            errs.append(f"hal:{i}:mutfak_yok")
+        is_meal = block.get("intent") == "meal" or bool({"ye_masa", "atistir"} & {str(a) for a in atoms})
+        if is_meal:
+            leftover = any(mark in folded for mark in _LEFTOVER_MARKS)
+            ordered = any(mark in folded for mark in _ORDER_MARKS)
+            named_stock = any(item and item in folded for item in stock_folded)
+            if leftover and not ordered and not named_stock:
+                errs.append(f"hal:{i}:stok_uyusmaz")
+            elif (not stock_items) and leftover and not ordered:
+                errs.append(f"hal:{i}:stok_bos")
+        if cat and not outp.is_out_block(block):
+            rooms = {atom_room(cat, str(a)) for a in atoms}
+            rooms.discard(None)
+            if len(rooms) == 1:
+                room = next(iter(rooms))
+                for claim, claimed_room in _ROOM_CLAIMS:
+                    if claim in folded and claimed_room != room:
+                        errs.append(f"hal:{i}:oda:{claimed_room}!={room}")
+                        break
+    return errs
+
+
 def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None) -> list[str]:
     errs: list[str] = []
 
@@ -160,7 +275,7 @@ def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None)
         intent = b.get("intent", "")
         if not isinstance(start, int) or not (0 <= start <= 1439):
             errs.append(f"{pref}:start_min")
-        max_dur = 1440 if intent == "sleep" else 480
+        max_dur = 1440 if slm.is_sleep_block(b) else 480
         if not isinstance(dur, int) or not (5 <= dur <= max_dur):
             errs.append(f"{pref}:dur_min")
         if not INTENT_RE.match(str(intent)):
@@ -238,6 +353,12 @@ def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None)
         errs.append("rule:need_sleep_block")
     elif sleep_n > 1:
         errs.append("rule:one_sleep_block")
+    awake_n = sum(
+        1 for b in blocks
+        if isinstance(b, dict) and b.get("intent") != "sleep"
+    )
+    if awake_n < 1:
+        errs.append("rule:need_awake_block")
     if sleep_n == 1 and all(isinstance(b.get("start_min"), int) for b in blocks if "start_min" in b):
         last = max(blocks, key=lambda b: b.get("start_min", -1))
         if last.get("intent") != "sleep":
@@ -252,6 +373,87 @@ def validate(agenda: dict, catalog: dict[str, dict], rhythm: dict | None = None)
                 f"rule:overlap:{covered[j - 1][2]}x{covered[j][2]}"
             )
 
+    return errs
+
+
+def validate_playable(agenda: dict, catalog: dict[str, dict]) -> list[str]:
+    """Cihaz fiziği. Hayat kararı (uyku, öğün, uyanık blok) burada yargılanmaz."""
+    errs: list[str] = []
+    for key in ("day", "agent_id", "blocks"):
+        if key not in agenda:
+            errs.append(f"missing:{key}")
+    if errs:
+        return errs
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(agenda["day"])):
+        errs.append("day:bad_format")
+    blocks = agenda["blocks"]
+    if not isinstance(blocks, list) or not (1 <= len(blocks) <= MAX_BLOCKS):
+        errs.append("blocks:count")
+        return errs
+    covered = []
+    out_n = 0
+    for i, b in enumerate(blocks):
+        pref = f"blocks[{i}]"
+        if not isinstance(b, dict):
+            errs.append(f"{pref}:bad")
+            continue
+        for req in ("start_min", "dur_min", "intent", "atoms"):
+            if req not in b:
+                errs.append(f"{pref}:missing:{req}")
+        start = b.get("start_min")
+        dur = b.get("dur_min")
+        intent = b.get("intent", "")
+        if not isinstance(start, int) or not (0 <= start <= 1439):
+            errs.append(f"{pref}:start_min")
+        max_dur = 1440 if slm.is_sleep_block(b) else 480
+        if not isinstance(dur, int) or not (5 <= dur <= max_dur):
+            errs.append(f"{pref}:dur_min")
+        if not INTENT_RE.match(str(intent)):
+            errs.append(f"{pref}:intent")
+        atoms = b.get("atoms")
+        if not isinstance(atoms, list) or not (1 <= len(atoms) <= 5):
+            errs.append(f"{pref}:atoms_count")
+            continue
+        is_out = outp.is_out_block(b)
+        if is_out:
+            out_n += 1
+            errs.extend(outp.validate_out_block(b, pref))
+            for a in atoms:
+                if a not in catalog:
+                    errs.append(f"{pref}:unknown_atom:{a}")
+        else:
+            rooms: set[str] = set()
+            for a in atoms:
+                if a not in catalog:
+                    errs.append(f"{pref}:unknown_atom:{a}")
+                    continue
+                if a in BANNED_IN_AGENDA:
+                    errs.append(f"{pref}:banned_atom:{a}")
+                if a in outp.OUT_ATOM_IDS:
+                    errs.append(f"{pref}:out_atom_outside_out_intent:{a}")
+                row = catalog.get(a) or {}
+                max_b = agm.atom_max_block_min(row)
+                if max_b is None and a in _BRIEF_FALLBACK:
+                    max_b = BRIEF_MAX_DUR_MIN
+                if isinstance(dur, int) and max_b is not None and dur > max_b:
+                    errs.append(f"{pref}:brief_atom_in_long_block:{a}")
+                r = atom_room(catalog, a)
+                if r is None:
+                    errs.append(f"{pref}:no_room:{a}")
+                else:
+                    rooms.add(r)
+            if len(rooms) > 1:
+                errs.append(f"{pref}:mixed_rooms:{','.join(sorted(rooms))}")
+        if isinstance(start, int) and isinstance(dur, int):
+            covered.append((start, start + dur, i))
+            if start + dur > 1440:
+                errs.append(f"{pref}:past_midnight")
+    if out_n > outp.MAX_OUT_BLOCKS_PER_DAY:
+        errs.append(f"rule:too_many_out:{out_n}")
+    covered.sort()
+    for j in range(1, len(covered)):
+        if covered[j][0] < covered[j - 1][1]:
+            errs.append(f"rule:overlap:{covered[j - 1][2]}x{covered[j][2]}")
     return errs
 
 

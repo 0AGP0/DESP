@@ -134,7 +134,7 @@ def stop(*_args) -> None:
 def supervise() -> None:
     global child, child_started
     cmd = [sys.executable, str(APP / "hub" / "server.py"), "--host", "0.0.0.0", "--port", PORT,
-           "--data-root", str(DATA), "--poll", "30"]
+           "--data-root", str(DATA), "--poll", "5"]
     delay = 5
     while not stopping.is_set():
         child_started = time.time()

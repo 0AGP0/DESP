@@ -14,7 +14,7 @@
 #include "room_view.h"
 
 #ifndef DESP_FW_VERSION
-#define DESP_FW_VERSION "2026.12.28-2"
+#define DESP_FW_VERSION "2026.12.29-1"
 #endif
 
 namespace {

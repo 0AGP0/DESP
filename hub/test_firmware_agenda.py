@@ -44,6 +44,19 @@ class FirmwareAgendaContractTests(unittest.TestCase):
         hub = (ROOT / "hub" / "live_scheduler.py").read_text(encoding="utf-8")
         self.assertIn("DEVICE_AGENDA_WINDOW = 16", hub)
 
+    def test_hard_interrupt_ignores_repeat_after_complete(self) -> None:
+        """Hub eski yazılımda aynı krizi tekrar bassa da duş/yemek yeniden kesilmesin."""
+        src = _src("agenda.cpp")
+        bath = src.split("void agendaRequestBathFromHub()", 1)[1].split("void agendaRequestEatFromHub()", 1)[0]
+        eat = src.split("void agendaRequestEatFromHub()", 1)[1].split("void agendaAckDoorTake", 1)[0]
+        self.assertIn("s_bathCoolUntilMin", bath)
+        self.assertIn("s_eatCoolUntilMin", eat)
+        self.assertIn("agendaInterruptActive", src)
+
+    def test_night_hint_does_not_yank_during_interrupt(self) -> None:
+        hub = _src("hub_device.cpp")
+        self.assertIn("agendaInterruptActive()", hub)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

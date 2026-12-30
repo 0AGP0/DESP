@@ -73,6 +73,19 @@ class ValidatorTests(unittest.TestCase):
         errs = va.validate(self.wire(blocks), CATALOG)
         self.assertTrue(any("sleep_missing_uyu" in e for e in errs), errs)
 
+    def test_sleep_only_day_rejected(self):
+        # Canlı Haldun 29 Aralık: kalan gün tek sleep bloğu, uyanış yok.
+        blocks = [{
+            "start_min": 175,
+            "dur_min": 1265,
+            "intent": "sleep",
+            "ai": "none",
+            "atoms": ["uyu"],
+            "note": "Erken saatte uykusunu alıp huzurla dinlenmeye devam ediyor.",
+        }]
+        errs = va.validate(self.wire(blocks), CATALOG)
+        self.assertTrue(any(e == "rule:need_awake_block" for e in errs), errs)
+
     def test_fixtures_pass_for_all_archetypes(self):
         for arch in fx.TEMPLATES:
             agenda = fx.build(arch, "x", "2026-11-26", "")
@@ -140,12 +153,12 @@ class DirectorTests(unittest.TestCase):
 
     def test_pending_when_llm_fails_no_fallback(self):
         # K10: şablon fallback yok; plan üretilemezse wire None, source pending
-        client = FakeClient(["not json", "still not json"])
+        client = FakeClient(["not json", "still not json", "again not json"])
         wire, meta = rd.plan(CHAR, "2026-11-26", dict(rd.DEFAULT_WORLD), "", CATALOG, client)
         self.assertIsNone(wire)
         self.assertEqual(meta["source"], "pending")
         self.assertEqual(meta["reason"], "llm_failed")
-        self.assertEqual(meta["attempts"], 2)
+        self.assertEqual(meta["attempts"], 3)
 
     def test_agenda_retry_stays_pending_after_six_cycles(self) -> None:
         import pending as pq
@@ -197,6 +210,20 @@ class DirectorTests(unittest.TestCase):
         text = "```json\n" + as_reply(good_blocks()) + "\n```"
         self.assertEqual(len(rd.parse_agenda_json(text)["blocks"]), len(good_blocks()))
 
+    def test_bare_block_list_is_accepted(self):
+        # Canlı Gemini bazen {"blocks":[...]} yerine doğrudan blok dizisi döndürüyor.
+        text = json.dumps(good_blocks(), ensure_ascii=False)
+        parsed = rd.parse_agenda_json(text)
+        self.assertEqual(len(parsed["blocks"]), len(good_blocks()))
+        self.assertEqual(parsed["blocks"][0]["atoms"], good_blocks()[0]["atoms"])
+
+    def test_plan_accepts_bare_block_list(self):
+        client = FakeClient([json.dumps(good_blocks(), ensure_ascii=False)])
+        wire, meta = rd.plan(CHAR, "2026-11-26", dict(rd.DEFAULT_WORLD), "", CATALOG, client)
+        self.assertEqual(meta["source"], "llm")
+        self.assertIsNotNone(wire)
+        self.assertEqual(len(wire["blocks"]), len(good_blocks()))
+
     def test_prompt_contains_digest_and_catalog_without_banned(self):
         prompt = json.loads(rd.build_user_prompt(CHAR, "2026-11-26", dict(rd.DEFAULT_WORLD), "x" * 5000, CATALOG, []))
         self.assertEqual(len(prompt["memory_digest"]), rd.MAX_DIGEST_CHARS)
@@ -204,6 +231,109 @@ class DirectorTests(unittest.TestCase):
         self.assertNotIn("teslimat", ids)
         self.assertIn("pc_surf", ids)
         self.assertNotIn("previous_errors", prompt)
+
+    def test_prompt_asks_for_character_life_story(self):
+        # Plan tablo doldurma değil; bu kişinin o günkü hayatı yazılır.
+        text = rd.SYSTEM_PROMPT.lower()
+        self.assertIn("bu insan bugün nasıl", text)
+        self.assertIn("sebep", text)
+        self.assertIn("erken yat", text)
+        self.assertNotIn("18:00", rd.SYSTEM_PROMPT)
+        self.assertNotIn("erken yatış redd", text)
+
+    def test_prompt_shows_clock_hints_not_only_minutes(self):
+        world = dict(rd.DEFAULT_WORLD)
+        world["guidance"] = {
+            "wake_pref_min": 411,
+            "sleep_pref_min": 1297,
+            "notes": [],
+        }
+        world["last_sleep"] = {"bedtime_min": 1000, "asleep": 808}
+        world["body_now"] = {"energy": 100, "hunger": 55}
+        world["career"] = {"status": "employed", "shift": "gündüz"}
+        prompt = json.loads(rd.build_user_prompt(CHAR, "2026-12-28", world, "dün", CATALOG, []))
+        g = prompt["world"]["guidance"]
+        self.assertEqual(g["wake_clock"], "06:51")
+        self.assertEqual(g["sleep_clock"], "21:37")
+        self.assertNotIn("last_bedtime_clock", prompt["world"])
+        last = prompt["world"].get("last_sleep") or {}
+        self.assertNotIn("bedtime_min", last)
+        self.assertEqual(prompt["world"]["body_now"]["energy"], 100)
+        self.assertIn("dünkü yatış saati", rd.SYSTEM_PROMPT.lower())
+        self.assertEqual(prompt["world"]["career"]["shift"], "gündüz")
+
+    def test_prompt_lets_character_choose_freely_with_reason_and_cost(self):
+        # Gün şablon değil: bütün gün dizi serbest; sebep ve sonuç bilgisi var.
+        text = rd.SYSTEM_PROMPT.lower()
+        self.assertIn("bütün gün dizi", text)
+        self.assertIn("sonuç", text)
+        self.assertNotIn("dizi/scroll/pc_surf'a yapışma", rd.SYSTEM_PROMPT)
+        self.assertNotIn("en az 1–2 farklı blok", rd.SYSTEM_PROMPT)
+        self.assertNotIn("18–26 mikro", rd.SYSTEM_PROMPT)
+        self.assertNotIn("bütün günü sadece salonda geçirme", text)
+        self.assertNotIn("18:00", rd.SYSTEM_PROMPT)
+
+    def test_prompt_carries_now_stock_media_and_remaining_day(self):
+        world = dict(rd.DEFAULT_WORLD)
+        world["now_min"] = 16 * 60 + 50
+        world["now_clock"] = "16:50"
+        world["plan_scope"] = "remaining"
+        world["food_stock"] = [{"item": "patlıcan", "portions": 1}]
+        world["media"] = {"book": {"title": "Kıyı Defteri", "page": 0, "total_pages": 312}}
+        world["career"] = {
+            "status": "employed",
+            "shift": "gece",
+            "description": "Gece gelen kayıtları ayıklar.",
+        }
+        prompt = json.loads(rd.build_user_prompt(CHAR, "2026-12-28", world, "dün", CATALOG, []))
+        self.assertEqual(prompt["world"]["now_clock"], "16:50")
+        self.assertEqual(prompt["world"]["food_stock"][0]["item"], "patlıcan")
+        self.assertEqual(prompt["world"]["media"]["book"]["page"], 0)
+        self.assertEqual(prompt["world"]["career"]["description"], "Gece gelen kayıtları ayıklar.")
+        self.assertIn("kalan", json.dumps(prompt, ensure_ascii=False).lower())
+        remaining = json.dumps(prompt, ensure_ascii=False).lower()
+        self.assertIn("uyan", remaining)
+        self.assertIn("yalnız uyku", remaining)
+
+    def test_invented_fatigue_is_retried_then_accepted(self):
+        tired = good_blocks()
+        for b in tired:
+            b["note"] = "Sakin bir blok."
+        tired[-1]["note"] = "Günün yorgunluğunu atmak için erken yatıyorum."
+        honest = good_blocks()
+        for b in honest:
+            b["note"] = "Sakin bir blok."
+        honest[-1]["note"] = "Günü kapatıp yatıyorum."
+        world = dict(rd.DEFAULT_WORLD)
+        world["body_now"] = {"energy": 100, "hunger": 60}
+        world["sleep_debt_min"] = 0
+        client = FakeClient([as_reply(tired), as_reply(honest)])
+        wire, meta = rd.plan(CHAR, "2026-11-26", world, "", CATALOG, client)
+        self.assertEqual(meta["source"], "llm")
+        self.assertEqual(meta["attempts"], 2)
+        self.assertIn("yorgun", client.users[1].lower())
+        self.assertEqual(wire["blocks"][-1]["note"], "Günü kapatıp yatıyorum.")
+
+    def test_early_wake_sleep_reason_is_retried_when_rested(self):
+        copied = good_blocks()
+        for b in copied:
+            b["note"] = "Sakin bir blok."
+        copied[-1]["note"] = "Erken kalktığım için huzurlu bir uykuyla günü bitiriyorum."
+        honest = good_blocks()
+        for b in honest:
+            b["note"] = "Sakin bir blok."
+        honest[-1]["note"] = "Günü kapatıp yatıyorum."
+        world = dict(rd.DEFAULT_WORLD)
+        world["body_now"] = {"energy": 100, "hunger": 60}
+        world["sleep_debt_min"] = 0
+        world["illness"] = 10
+        world["health"] = 80
+        client = FakeClient([as_reply(copied), as_reply(honest)])
+        wire, meta = rd.plan(CHAR, "2026-11-26", world, "", CATALOG, client)
+        self.assertEqual(meta["source"], "llm")
+        self.assertEqual(meta["attempts"], 2)
+        self.assertIn("sebep", client.users[1].lower())
+        self.assertEqual(wire["blocks"][-1]["note"], "Günü kapatıp yatıyorum.")
 
     def test_cache_skips_same_day_llm_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1428,7 +1558,8 @@ class RetryQueueTests(unittest.TestCase):
         prompt = client.users[0]
         self.assertIn("DUN-ONEMLI-DIGEST-XYZ", prompt)
         self.assertIn("7731", prompt)
-        self.assertIn("memory_retrieval", prompt)
+        self.assertIn("enerji", prompt.lower())
+        self.assertNotIn("memory_retrieval", prompt)
 
     def test_director_retry_without_state_keeps_legacy_context(self):
         a = self.CAST[0]

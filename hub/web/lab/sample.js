@@ -72,8 +72,8 @@ window.DESP_SAMPLE = {
   gambling: { sessions: 2, net: -90 },
   savingsGoal: { label: "Kışlık mont", progress: 40, target: 2800 },
   alerts: [
-    { level: "uyarı", text: "Eğlence düşük" },
-    { level: "uyarı", text: "Açlık düşüyor" },
+    { level: "uyarı", text: "Tokluk düşük (42)" },
+    { level: "uyarı", text: "Mesane düşük (48)" },
     { level: "uyarı", text: "Kira 4 gün içinde" },
   ],
   thoughts: [

@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE))
 
 import budget as bg  # noqa: E402
 import personality as pers  # noqa: E402
+import life_mind as lm  # noqa: E402
 import run_director as rd  # noqa: E402
 import sleep_model as slm  # noqa: E402
 import validate_agenda as va  # noqa: E402
@@ -276,7 +277,8 @@ def main() -> int:
 
         print(f"\n=== [{i+1}/{len(SCENARIOS)}] {sid}  risk={risk}", flush=True)
         t0 = time.time()
-        wire, meta = rd.plan(char, DAY, world, digest, catalog, client)
+        brief = lm.make_brief(char, DAY, 0, world, digest, asleep=True)
+        wire, meta = lm.decide(char, DAY, 0, brief, catalog, client)
         elapsed = round(time.time() - t0, 1)
 
         row: dict = {

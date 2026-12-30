@@ -28,6 +28,7 @@ import time
 import traceback
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTOR_DIR = ROOT / "tools" / "director"
@@ -45,6 +46,7 @@ import messaging as msg  # noqa: E402
 import out_places as outp  # noqa: E402
 import pending as pq  # noqa: E402
 import personality as pers  # noqa: E402
+import life_mind as lm  # noqa: E402
 import retry_pending as rp  # noqa: E402
 import run_director as rd  # noqa: E402
 import session_writer as sw  # noqa: E402
@@ -64,6 +66,12 @@ LOG = logging.getLogger("desp.hub")
 # (src/agenda.cpp applyHubAgendaObject). Sunucu tam günlük planı saklar; cihaza yalnız şu andan itibaren
 # gelecek (veya süren) ilk N blok gider.
 DEVICE_AGENDA_WINDOW = 16
+ISTANBUL = ZoneInfo("Europe/Istanbul")
+
+
+def istanbul_now() -> datetime:
+    """K11 oyun saati: Europe/Istanbul duvar dakikası, tzinfo'suz."""
+    return datetime.now(ISTANBUL).replace(tzinfo=None)
 
 
 def formula_axes(row: dict | None) -> dict:
@@ -229,6 +237,7 @@ class LiveScheduler:
         self._tick_lock = threading.RLock()
         self.current_day: str | None = None
         self.current_minute: int = 0
+        self._game_now = None  # test kancası: canlı saat yerine sabit datetime
         # İhtiyaç entegrasyon imleci (monoton): sticky current_minute / restart
         # aynı aralığı ikinci kez uygulamamak için. current_minute UI/DM saati;
         # needs_integ_* yalnız integrate_needs ilerlemesini tutar.
@@ -238,12 +247,13 @@ class LiveScheduler:
         self.summary_pending_day: str | None = None  # gerçekten yaşanıp özetlemesi yarım kalan gün
         # Yüklemeden ve genesis wipe kaydından önce durmalı; aksi halde restart haritayı siler.
         self._plan_arrived_min: dict[str, int] = {}
+        self._life_ask_min: dict[str, int] = {}
+        self._life_fail_min: dict[str, int] = {}
         self._load_scheduler_state()
         if genesis_boot:
             self._wipe_previous_world()
         self._last_retry_minute: int = -100
         self._world_retry_state: dict[str, dict] = {}  # {slot_key: {day, attempts, next_try_at}}
-        self._tomorrow_evening_done: dict[str, set[str]] = {}
         self.agendas: dict[str, dict] = {}
         self.engine: msg.SessionEngine | None = None
         self.device_heartbeats: dict[str, dict] = {}  # {agent_id: {last_seen_iso, room, pose, needs}}
@@ -500,6 +510,37 @@ class LiveScheduler:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
+    def _maybe_replan_today(self, day: str) -> None:
+        """Tek sefer: DESP_REPLAN_DAY=bugün ise eski planı kenara alır; start_day yeniden yazar."""
+        want = (os.environ.get("DESP_REPLAN_DAY") or "").strip()
+        if want != day:
+            return
+        marker = Path(self.data_root) / f".replan_done_{day}"
+        if marker.exists():
+            return
+        stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+        try:
+            tomorrow = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
+        except ValueError:
+            tomorrow = ""
+        for d in (day, tomorrow):
+            if not d:
+                continue
+            ddir = self.out_root / d
+            if not ddir.exists():
+                continue
+            for adir in ddir.iterdir():
+                if not adir.is_dir():
+                    continue
+                for name in ("agenda.json", "agenda.meta.json"):
+                    p = adir / name
+                    if p.exists():
+                        p.rename(adir / f"{name}.replaced-{stamp}")
+        self.agendas = {}
+        self._plan_arrived_min = {}
+        marker.write_text(stamp + "\n", encoding="utf-8")
+        self._append_log(f"replan_today {day}")
+
     def _load_existing_agendas(self, day: str) -> dict[str, dict]:
         found: dict[str, dict] = {}
         d = self.out_root / day
@@ -608,6 +649,89 @@ class LiveScheduler:
                 out[aid] = agenda
         return out
 
+    def _agent_asleep_now(self, aid: str, minute: int) -> bool:
+        agenda = self.today_agenda(aid)
+        if agenda is not None:
+            return bool(self.world.agent_asleep_at(aid, minute, agenda))
+        return bool(self.continuity_asleep(aid, minute))
+
+    def _write_life_agenda(self, aid: str, day: str, wire: dict, minute: int) -> None:
+        adir = self._day_dir(day) / aid
+        adir.mkdir(parents=True, exist_ok=True)
+        path = adir / "agenda.json"
+        path.write_text(json.dumps(wire, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        path.with_suffix(".meta.json").write_text(
+            json.dumps({"source": "llm", "status": "done", "day": day, "life_mind": True}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        self.agendas[aid] = wire
+        self._plan_arrived_min[aid] = int(minute)
+        self._life_ask_min[aid] = int(minute)
+
+    def _maybe_life_decide(self, day: str, minute: int) -> None:
+        """O anki hale bakıp yakın saatleri yazdır. Bütün gün formu yok."""
+        if self.client is None or self.budget.remaining() <= 0:
+            return
+        due: list[dict] = []
+        with self.lock:
+            for c in self.living_cast():
+                aid = c["agent_id"]
+                if not self.world.get_agent(aid).get("alive"):
+                    continue
+                agenda = self.today_agenda(aid)
+                asleep = self._agent_asleep_now(aid, minute)
+                last = self._life_ask_min.get(aid)
+                failed = self._life_fail_min.get(aid)
+                if failed is not None:
+                    if int(minute) - int(failed) >= lm.FAIL_RETRY_MIN:
+                        due.append(c)
+                    continue
+                if lm.needs_decision(agenda, minute, asleep=asleep, last_ask_min=last):
+                    due.append(c)
+        for c in due:
+            aid = c["agent_id"]
+            char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in c}
+            with self.lock:
+                snap, digest, _hist = rp.director_context(
+                    c, day, self.world, self.social, self.living_cast(),
+                    minute=minute, live_day=day,
+                )
+                asleep = self._agent_asleep_now(aid, minute)
+                intention = ""
+                agenda = self.today_agenda(aid)
+                if isinstance(agenda, dict):
+                    intention = str(agenda.get("intention") or "")
+                plan_from = lm.plan_from_minute(agenda, minute, asleep=asleep)
+                brief = lm.make_brief(
+                    char, day, plan_from, snap, digest, asleep=asleep, intention=intention,
+                )
+                brief["now_min"] = plan_from
+                brief["now_clock"] = slm.clock_hhmm(plan_from) or brief.get("now_clock")
+            stretch, meta = lm.decide(char, day, plan_from, brief, self.catalog, self.client)
+            with self.lock:
+                self._life_ask_min[aid] = int(minute)
+                if stretch is None:
+                    self._life_fail_min[aid] = int(minute)
+                    err = "; ".join(str(x) for x in (meta.get("errors") or [])[:3])
+                    self._append_log(f"life_pending {aid} {meta.get('reason')} {err}".strip())
+                    continue
+                self._life_fail_min.pop(aid, None)
+                merged = lm.merge_day(self.today_agenda(aid), stretch, plan_from)
+                if stretch.get("intention"):
+                    merged["intention"] = stretch.get("intention")
+                self._write_life_agenda(aid, day, merged, minute)
+                traits = c.get("traits")
+                awake = any(not slm.is_sleep_block(b) for b in (merged.get("blocks") or []))
+                if awake:
+                    self.world.apply_sleep_for_day(
+                        aid, day, merged, catalog=self.catalog,
+                        chronotype=float((traits or {}).get("chronotype", 0.5) if isinstance(traits, dict) else 0.5),
+                    )
+            try:
+                self._activate_arrived_plan_llm(aid, day, merged, minute)
+            except Exception as exc:
+                self._append_log(f"life_activate_err {aid} {type(exc).__name__}: {exc}")
+
     def start_day(self, day: str, minute: int | None = None) -> dict:
         """Yeni oyun gününü başlatır (00:00).
 
@@ -639,6 +763,8 @@ class LiveScheduler:
             if not prev_agendas:  # restart: önceki günün planı diskten
                 prev_agendas = self._load_existing_agendas(prev_day)
             self._plan_arrived_min = {}
+            self._life_ask_min = {}
+            self._life_fail_min = {}
             # Kaçan yaşanan eylemler kendi dakikasında kapanır; özet bundan sonra.
             for c in self.living_cast():
                 aid = c["agent_id"]
@@ -859,25 +985,7 @@ class LiveScheduler:
             agenda_path = adir / "agenda.json"
             digest = self.social.get_digest(aid, c.get("digest", ""))
 
-            fresh_plan = aid not in self.agendas and not rd.already_planned(agenda_path, day)
-            if fresh_plan:
-                char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in c}
-                snap, digest, hist = rp.director_context(c, day, self.world, self.social, cast)
-                wire, meta = rd.plan(
-                    char, day, snap, digest, self.catalog, self.client,
-                    agenda_history=hist,
-                )
-                if wire is not None:
-                    agenda_path.write_text(json.dumps(wire, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                    self.agendas[aid] = wire
-                    status_fields = {"status": "done"}
-                else:
-                    status_fields = pq.new_pending(pq.utcnow(), meta.get("errors", []))
-                agenda_path.with_suffix(".meta.json").write_text(
-                    json.dumps({**meta, **status_fields, "day": day}, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-
+            # Yaşam kararı start_day'de bütün gün yazılmaz; tick o anki hale sorar.
             wire = self.agendas.get(aid)
             ag_now = self.world.get_agent(aid)
             # Claim/rebirth ilk günü: iş ücreti / lüks / alışveriş yok (uyurken sahte geçmiş)
@@ -945,7 +1053,7 @@ class LiveScheduler:
                 except Exception as exc:
                     self._append_log(f"media_err {aid} {type(exc).__name__}: {exc}")
                 # Surf paketleri (yoksa üret, dünya/ruh hali bağlı)
-                if fresh_plan and wall_minute > 0:
+                if wall_minute > 0 and aid not in self._plan_arrived_min:
                     self._plan_arrived_min[aid] = wall_minute
                 for block in [b for b in wire["blocks"] if b.get("ai") == "surf"][: sw.MAX_SESSIONS_PER_DAY]:
                     if int(block.get("start_min") or 0) < wall_minute:
@@ -1084,14 +1192,37 @@ class LiveScheduler:
             return False
         return True
 
-    def _world_retry_note(self, key: str, day: str, now: datetime | None, ok: bool) -> None:
+    def _infra_retry(self, payload: object) -> bool:
+        """Kota / bütçe bekleyişi içerik tavanını yakmasın; 11:00 sonrası yeniden denensin."""
+        text = str(payload or "")
+        return any(
+            token in text
+            for token in (
+                "DailyQuotaCooldownError",
+                "daily_quota",
+                "BudgetExhaustedError",
+                "skipped_budget",
+                "daily_budget_exhausted",
+                "PriorityDeferredError",
+            )
+        )
+
+    def _world_retry_note(self, key: str, day: str, now: datetime | None, ok: bool, infra: bool = False) -> None:
         if ok:
             self._world_retry_state.pop(key, None)
             return
         if now is None:
             return
         st = self._world_retry_state.get(key)
-        attempts = (int(st.get("attempts") or 0) + 1) if (st and st.get("day") == day) else 1
+        prev = int(st.get("attempts") or 0) if (st and st.get("day") == day) else 0
+        if infra:
+            self._world_retry_state[key] = {
+                "day": day,
+                "attempts": prev,
+                "next_try_at": now + timedelta(minutes=self.WORLD_RETRY_BASE_MIN),
+            }
+            return
+        attempts = prev + 1
         wait_min = min(self.WORLD_RETRY_MAX_WAIT_MIN, self.WORLD_RETRY_BASE_MIN * (3 ** (attempts - 1)))
         self._world_retry_state[key] = {
             "day": day,
@@ -1127,6 +1258,7 @@ class LiveScheduler:
                 name_map = {x["agent_id"]: x.get("name", x["agent_id"]) for x in self.living_cast()}
                 all_msgs = msg.load_all_messages(self.threads_root)
                 summary_ok = True
+                summary_infra = False
                 for c in self.living_cast():
                     aid = c["agent_id"]
                     if not self.world.get_agent(aid)["alive"]:
@@ -1142,7 +1274,11 @@ class LiveScheduler:
                     st = (sres or {}).get("status")
                     if st not in ("done", "ok", "skipped_empty"):
                         summary_ok = False
-                self._world_retry_note(f"daily_digest:{prev}", day, now_dt, summary_ok)
+                        if self._infra_retry(sres):
+                            summary_infra = True
+                self._world_retry_note(
+                    f"daily_digest:{prev}", day, now_dt, summary_ok, infra=summary_infra and not summary_ok
+                )
                 if summary_ok:
                     self.summary_done_day = prev
                     if self.summary_pending_day == prev:
@@ -1160,13 +1296,27 @@ class LiveScheduler:
             if need_news and self.budget.remaining() > 0 and self._world_retry_due("world_news", day, now_dt):
                 res = self.world.generate_world_news(day, self.client, self.budget)
                 if res.get("status") == "published":
-                    self._world_retry_note("world_news", day, now_dt, True)
                     for row in res.get("all") or [res.get("news")]:
                         if isinstance(row, dict) and row.get("headline"):
                             self._publish_news_walls(day, row)
                             out["news"] += 1
+                    cal = self.world._calendar()
+                    still_pending = False
+                    for key in ("weekly_event", "daily_bulletin"):
+                        slot = cal.get(key)
+                        if isinstance(slot, dict) and slot.get("news_pending") and (
+                            slot.get("day") == day or key == "weekly_event"
+                        ):
+                            still_pending = True
+                            break
+                    self._world_retry_note(
+                        "world_news", day, now_dt, not still_pending,
+                        infra=still_pending and self._infra_retry(res),
+                    )
                 else:
-                    self._world_retry_note("world_news", day, now_dt, False)
+                    self._world_retry_note(
+                        "world_news", day, now_dt, False, infra=self._infra_retry(res)
+                    )
             for c in self.living_cast():
                 aid = c["agent_id"]
                 ag = self.world.get_agent(aid)
@@ -1175,7 +1325,9 @@ class LiveScheduler:
                         continue
                     res = self.world.generate_memorial_note(aid, self.client, self.budget)
                     ok_m = res.get("status") == "published"
-                    self._world_retry_note(f"memorial:{aid}", day, now_dt, ok_m)
+                    self._world_retry_note(
+                        f"memorial:{aid}", day, now_dt, ok_m, infra=self._infra_retry(res)
+                    )
                     if ok_m:
                         out["memorial"] += 1
                 mem = self.social.memory_of(aid)
@@ -1186,7 +1338,9 @@ class LiveScheduler:
                             self.client, self.budget, me=c,
                         )
                         ok_w = wres.get("status") == "published"
-                        self._world_retry_note(f"weekly:{aid}", day, now_dt, ok_w)
+                        self._world_retry_note(
+                            f"weekly:{aid}", day, now_dt, ok_w, infra=self._infra_retry(wres)
+                        )
                         if ok_w:
                             out["weekly"] += 1
                 if ag.get("alive") and mem.get("year_chapter_pending") and mem.get("year_chapter_pending_age") is not None:
@@ -1199,7 +1353,9 @@ class LiveScheduler:
                         world_state=self.world.agent_prompt_state(aid, day=day),
                     )
                     ok_y = res.get("status") == "published"
-                    self._world_retry_note(f"year:{aid}", day, now_dt, ok_y)
+                    self._world_retry_note(
+                        f"year:{aid}", day, now_dt, ok_y, infra=self._infra_retry(res)
+                    )
                     if ok_y:
                         out["year_chapter"] += 1
         except Exception as exc:
@@ -1277,6 +1433,7 @@ class LiveScheduler:
             res = self.world.apply_due_lived_actions(
                 aid, day, minute, agenda=agenda,
                 traits=c.get("traits"), catalog=self.catalog,
+                arrived_min=self._plan_arrived_min.get(aid),
             )
             shop = res.get("shop") if isinstance(res, dict) else None
             if isinstance(shop, dict) and shop.get("status") == "ordered":
@@ -1308,59 +1465,6 @@ class LiveScheduler:
         )
         self.agendas[agent_id] = wire
         self._plan_arrived_min[agent_id] = int(minute)
-
-    def _plan_tomorrow_after_bedtime(self, day: str, minute: int) -> None:
-        """Kabul edilmiş bugünün yatışı başladıktan sonra yarının planını bir kez dener."""
-        try:
-            tomorrow = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
-        except ValueError:
-            return
-        due: list[dict] = []
-        done = self._tomorrow_evening_done.setdefault(day, set())
-        with self.lock:
-            for c in self.living_cast():
-                aid = c["agent_id"]
-                if aid in done:
-                    continue
-                if not self.world.get_agent(aid).get("alive"):
-                    continue
-                agenda = self.today_agenda(aid)
-                if agenda is None:
-                    continue
-                win = slm.sleep_window(agenda)
-                if not win or int(minute) < int(win["bedtime"]):
-                    continue
-                adir = self.out_root / tomorrow / aid
-                if (adir / "agenda.json").exists() or (adir / "agenda.meta.json").exists():
-                    done.add(aid)
-                    continue
-                due.append(c)
-            if not due:
-                return
-        for c in due:
-            aid = c["agent_id"]
-            adir = self.out_root / tomorrow / aid
-            adir.mkdir(parents=True, exist_ok=True)
-            agenda_path = adir / "agenda.json"
-            char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in c}
-            with self.lock:
-                snap, digest, hist = rp.director_context(
-                    c, tomorrow, self.world, self.social, self.living_cast(),
-                )
-            wire, meta = rd.plan(
-                char, tomorrow, snap, digest, self.catalog, self.client,
-                agenda_history=hist,
-            )
-            if wire is not None:
-                agenda_path.write_text(json.dumps(wire, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                status_fields = {"status": "done"}
-            else:
-                status_fields = pq.new_pending(pq.utcnow(), meta.get("errors", []))
-            agenda_path.with_suffix(".meta.json").write_text(
-                json.dumps({**meta, **status_fields, "day": tomorrow}, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            self._tomorrow_evening_done.setdefault(day, set()).add(aid)
 
     def _activate_arrived_plan_llm(self, agent_id: str, day: str, wire: dict, minute: int) -> None:
         cast_row = self.by_id.get(agent_id) or {"agent_id": agent_id, "traits": {}}
@@ -1458,6 +1562,7 @@ class LiveScheduler:
                 self.world.apply_due_lived_actions(
                     agent_id, day, int(minute), agenda=wire,
                     traits=cast_row.get("traits"), catalog=self.catalog,
+                    arrived_min=self._plan_arrived_min.get(agent_id),
                 )
         self._save_scheduler_state()
 
@@ -1483,7 +1588,7 @@ class LiveScheduler:
         """Tek bir dakika adımı (canlı 1× veya test). Gün değişmişse yeni günü başlatır.
         HTTP API kilitlenmesin diye hızlı state adımları `self.lock`, uzun LLM adımları
         `self._tick_lock` altında (self.lock serbestken) yürütülür."""
-        dt = now or datetime.now()
+        dt = now or istanbul_now()
         day = dt.date().isoformat()
         minute = dt.hour * 60 + dt.minute
         with self._tick_lock:
@@ -1520,7 +1625,10 @@ class LiveScheduler:
                     self.world.save()
                     self._save_scheduler_state()
             if need_start_day:
+                self._maybe_replan_today(day)
                 self.start_day(day, minute=minute)
+            if self.client is not None:
+                self._maybe_life_decide(day, minute)
 
             if self.client is not None:
                 with self.lock:
@@ -1587,7 +1695,7 @@ class LiveScheduler:
                     do_feed = True
 
             # Uzun ağ/LLM adımları: HTTP GET/POST uçları `self.lock` bekleyip timeout yemesin
-            self._plan_tomorrow_after_bedtime(day, minute)
+            # Yarın planı yatışta yazılmaz; sabah o anki hale bakılır.
             ran = engine.step_to(minute) if engine is not None else []
             retried = 0
             retried_world = 0
@@ -1620,6 +1728,7 @@ class LiveScheduler:
                     day, day_dir, living_snap, self.catalog, self.client,
                     pq.utcnow(), pq.DEFAULT_MAX_CYCLES,
                     world=self.world, social=self.social,
+                    minute=int(self.current_minute or 0),
                 )
                 retried = sum(1 for r in rep.get("director", []) + rep.get("surf", []) if r.get("result") == "resolved")
                 if retried:
@@ -1789,15 +1898,39 @@ class LiveScheduler:
                 continue
             q = self.pending_body_events.setdefault(aid, [])
             if "bladder_night_toilet" in applied or "bladder_hard_relief" in applied:
-                q.append({"kind": "bladder_hard", "day": day, "minute": minute})
+                if not self.world.oled_hard_already_sent(aid, "bladder_hard"):
+                    q.append({"kind": "bladder_hard", "day": day, "minute": minute})
             if "hunger_hard_relief" in applied:
-                q.append({"kind": "hunger_hard", "day": day, "minute": minute})
+                if not self.world.oled_hard_already_sent(aid, "hunger_hard"):
+                    q.append({"kind": "hunger_hard", "day": day, "minute": minute})
             if len(q) > 8:
                 self.pending_body_events[aid] = q[-8:]
 
+    def play_clock(self, now: datetime | None = None) -> datetime:
+        """Cihaz + web + sağlık için tek oyun saati (K11).
+
+        Canlıda İstanbul duvar dakikası. Çevrimdışı testte yaşanan imleç
+        (`current_minute`) kalır; testler dakikayı elle kurabilsin.
+        """
+        if now is not None:
+            return now
+        if callable(self._game_now):
+            return self._game_now()
+        if self.offline:
+            day = self.current_day or istanbul_now().date().isoformat()
+            minute = int(self.current_minute or 0)
+            hh, mm = divmod(max(0, min(1439, minute)), 60)
+            y, mo, d = (int(x) for x in str(day).split("-"))
+            return datetime(y, mo, d, hh, mm)
+        return istanbul_now()
+
+    def play_minute(self, now: datetime | None = None) -> int:
+        dt = self.play_clock(now)
+        return dt.hour * 60 + dt.minute
+
     def device_sync_payload(self, agent_id: str, now: datetime | None = None) -> dict:
         """§11.1 + M5: plan/timeline + body_events (metin yok)."""
-        dt = now or datetime.now()
+        dt = self.play_clock(now)
         with self.lock:
             ag = self.world.get_agent(agent_id)
             minute = dt.hour * 60 + dt.minute
@@ -1871,9 +2004,17 @@ class LiveScheduler:
                 seen = {(e.get("kind"), e.get("day"), e.get("minute")) for e in body_events}
                 for e in pending:
                     key = (e.get("kind"), e.get("day"), e.get("minute"))
-                    if key not in seen:
-                        body_events.append(e)
-                        seen.add(key)
+                    kind = str(e.get("kind") or "")
+                    if key in seen:
+                        continue
+                    if kind in ("bladder_hard", "hunger_hard") and self.world.oled_hard_already_sent(
+                        agent_id, kind
+                    ):
+                        continue
+                    body_events.append(e)
+                    seen.add(key)
+                    if kind in ("bladder_hard", "hunger_hard"):
+                        self.world.mark_oled_hard_sent(agent_id, kind)
             if world_dirty:
                 self.world.save()
             if social_dirty:
@@ -2414,7 +2555,7 @@ class LiveScheduler:
         LOG.error("%s", line) if line.startswith("TICK_ERR") else LOG.info("%s", line)
         print(msg_line, flush=True)
 
-    def start_background(self, poll_seconds: float = 30.0) -> None:
+    def start_background(self, poll_seconds: float = 5.0) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
@@ -2463,8 +2604,8 @@ class LiveScheduler:
                 llm = {"error": "unavailable"}
         return {
             "ok": True,
-            "game_day": self.current_day or datetime.now().date().isoformat(),
-            "game_minute": self.current_minute,
+            "game_day": self.current_day or self.play_clock().date().isoformat(),
+            "game_minute": self.play_minute(),
             "agents": len(self.cast),
             "life_started_count": len(living),
             "alive_count": alive,
@@ -2485,7 +2626,7 @@ class LiveScheduler:
         ag = self.world.get_agent(aid)
         if not ag.get("alive"):
             return None
-        use_min = int(self.current_minute or 0) if minute is None else int(minute)
+        use_min = self.play_minute() if minute is None else int(minute)
         agenda = self.today_agenda(aid)
         if agenda is None:
             win = self.continuity_night(aid)
@@ -2549,7 +2690,7 @@ class LiveScheduler:
         if win is not None and slm.in_night_window(use_min, win):
             bedtime = int(win.get("bedtime") or 0)
             wake = int(win.get("wake") or 480)
-            sb = next((b for b in reversed(blocks) if b.get("intent") == "sleep"), None)
+            sb = next((b for b in reversed(blocks) if slm.is_sleep_block(b)), None)
             if use_min >= bedtime:
                 s_min, e_min = bedtime, 1440
             else:

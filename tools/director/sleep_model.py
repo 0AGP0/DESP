@@ -68,17 +68,68 @@ def sleep_need_for(agent_id: str) -> int:
     return clamp_sleep_need(None)
 
 
+def clock_hhmm(minute: int | float | None) -> str | None:
+    """Dakikayı 06:51 gibi saate çevirir. Plan ipucu içindir."""
+    if minute is None:
+        return None
+    try:
+        m = int(minute) % DAY_MIN
+    except (TypeError, ValueError):
+        return None
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def is_sleep_block(block: dict | None) -> bool:
+    """Uyku: kanonik intent=sleep veya katalog atomu uyu. Intent'i host yeniden yazmaz."""
+    if not isinstance(block, dict):
+        return False
+    if str(block.get("intent") or "") == "sleep":
+        return True
+    atoms = block.get("atoms") or []
+    return "uyu" in {str(a) for a in atoms}
+
+
+def _block_start_min(block: dict) -> int | None:
+    try:
+        return int(block["start_min"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def first_awake_min(agenda: dict | None) -> int | None:
+    """Bugünün uyanışı: ilk uyanık bloğun başlangıcı. Sabah uyku artığı sayılmaz."""
+    if not agenda:
+        return None
+    starts = []
+    for b in agenda.get("blocks") or []:
+        if not isinstance(b, dict) or is_sleep_block(b):
+            continue
+        start = _block_start_min(b)
+        if start is not None:
+            starts.append(start)
+    return min(starts) if starts else None
+
+
 def sleep_window(agenda: dict | None) -> dict | None:
-    """Ajandadan yatış/uyanış saatlerini çıkarır. Uyku bloğu yoksa None."""
+    """Ajandadan yatış/uyanış saatlerini çıkarır. Bu gece yatışı yoksa None."""
     if not agenda:
         return None
     blocks = agenda.get("blocks") or []
-    sleep_starts = [int(b["start_min"]) for b in blocks if b.get("intent") == "sleep"]
-    if not blocks or not sleep_starts:
+    sleep_starts = []
+    for b in blocks:
+        if not isinstance(b, dict) or not is_sleep_block(b):
+            continue
+        start = _block_start_min(b)
+        if start is not None:
+            sleep_starts.append(start)
+    wake = first_awake_min(agenda)
+    if not blocks or wake is None:
         return None
-    bedtime = max(sleep_starts)
-    wake = min(int(b["start_min"]) for b in blocks)
-    return {"bedtime": bedtime, "wake": wake, "awake_min": max(0, bedtime - wake)}
+    night_sleeps = [s for s in sleep_starts if s >= int(wake)]
+    if not night_sleeps:
+        return None
+    bedtime = max(night_sleeps)
+    return {"bedtime": bedtime, "wake": int(wake), "awake_min": max(0, bedtime - int(wake))}
 
 
 def in_night_window(minute: int, win: dict) -> bool:

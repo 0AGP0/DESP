@@ -316,6 +316,10 @@ class CareerWorldTests(unittest.TestCase):
         g = pers.daily_plan_guidance(pers.normalize_traits({"chronotype": 0.2}), snap, day="2026-12-01")
         self.assertTrue(any("Meslek" in n or "vardiya" in n for n in g["notes"]))
 
+    def test_career_prompt_includes_job_description(self) -> None:
+        summary = crm.summary_for_prompt(sample_career())
+        self.assertEqual(summary["description"], SAMPLE_LLM["description"])
+
 
 if __name__ == "__main__":
     unittest.main()

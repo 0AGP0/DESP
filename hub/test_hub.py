@@ -248,6 +248,59 @@ class HubIntegrationTests(unittest.TestCase):
         self.assertIn("hint_pose", sync)
         self.assertIn("hint_room", sync)
 
+    def test_live_clock_ssot_matches_device_and_home_when_tick_lags(self):
+        """Canlıda cihaz, sağlık saati ve şimdi yazısı aynı İstanbul dakikasını kullanır."""
+        aid = "desp-cast-01"
+        self.sched.offline = False
+        self.sched.current_day = "2026-11-29"
+        self.sched.current_minute = 600  # yaşanan imleç geride
+        frozen = datetime(2026, 11, 29, 10, 7)
+        self.sched._game_now = lambda: frozen
+        self.sched.agendas[aid] = {
+            "day": "2026-11-29",
+            "agent_id": aid,
+            "blocks": [
+                {"start_min": 600, "dur_min": 5, "intent": "meal", "ai": "none", "atoms": ["ye_masa"]},
+                {"start_min": 605, "dur_min": 40, "intent": "hobi", "ai": "none", "atoms": ["kitap"]},
+            ],
+        }
+        sync = self.sched.device_sync_payload(aid)
+        health = self.sched.health_snapshot()
+        home_st, home_raw = self._get(f"/api/home?agent={aid}")
+        self.assertEqual(home_st, 200)
+        home = json.loads(home_raw)
+        self.assertEqual(sync["game_minute"], 10 * 60 + 7)
+        self.assertEqual(health["game_minute"], 10 * 60 + 7)
+        self.assertEqual((home.get("now_doing") or {}).get("intent"), "hobi")
+        self.assertEqual((home.get("now_doing") or {}).get("start_min"), 605)
+
+    def test_web_poll_tracks_device_sync_cadence(self):
+        app = (ROOT / "hub" / "web" / "app.html").read_text(encoding="utf-8")
+        admin = (ROOT / "hub" / "web" / "admin.js").read_text(encoding="utf-8")
+        start = (ROOT / "deploy" / "railway" / "start.py").read_text(encoding="utf-8")
+        self.assertIn("const POLL_MS = 5000;", app)
+        self.assertIn("const POLL_MS = 5000;", admin)
+        self.assertIn('"--poll", "5"', start)
+
+    def test_device_sync_bladder_hard_once_per_crisis(self):
+        """Aynı mesane krizinde ikinci sync banyo kesicisini tekrar basmasın."""
+        aid = "desp-cast-01"
+        ag = self.sched.world.get_agent(aid)
+        ag["needs"]["bladder"] = 20
+        ag["presence"] = "home"
+        ag["_needs_asleep"] = False
+        self.sched.agendas[aid] = {
+            "day": self.sched.current_day,
+            "agent_id": aid,
+            "blocks": [
+                {"start_min": 540, "dur_min": 40, "intent": "hijyen", "ai": "none", "atoms": ["dus"]},
+            ],
+        }
+        first = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 9, 15))
+        second = self.sched.device_sync_payload(aid, now=datetime(2026, 11, 29, 9, 16))
+        self.assertTrue(any(e.get("kind") == "bladder_hard" for e in first.get("body_events") or []), first.get("body_events"))
+        self.assertFalse(any(e.get("kind") == "bladder_hard" for e in second.get("body_events") or []), second.get("body_events"))
+
     def test_device_sync_sleep_hint_from_agenda(self):
         import sleep_model as slm
         aid = "desp-cast-01"

@@ -542,6 +542,13 @@
     line-height: 1.4;
     color: var(--mute);
   }
+  .desk-id {
+    margin: 0 0 1rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .desk-id .status-punch { margin-top: 0; }
+  .needs-head { margin-top: 0.15rem; }
   .id-name {
     font: 700 1.25rem/1.25 "Plus Jakarta Sans", system-ui, sans-serif;
     letter-spacing: -0.02em;
@@ -766,6 +773,13 @@
     gap: 0.75rem;
     margin-top: 0.25rem;
   }
+  .body-stats { margin-top: 0.75rem; }
+  .desk-status .thought,
+  .sheet-body .thought { margin-top: 0.85rem; }
+  .desk-status .moodlets,
+  .sheet-body .moodlets { margin: 0.75rem 0 0; }
+  .desk-status .status-sum,
+  .sheet-body .status-sum { margin-top: 0.85rem; }
   .need-tile {
     min-width: 0;
     padding: 0.95rem 0.9rem 0.85rem;
@@ -864,9 +878,9 @@
       box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
     }
     .desk-panel-head {
-      margin: 0 0 1rem;
-      padding-bottom: 0.85rem;
-      border-bottom: 1px solid var(--line);
+      margin: 0 0 0.75rem;
+      padding-bottom: 0;
+      border-bottom: 0;
     }
     .desk-panel-head h2 {
       margin: 0;

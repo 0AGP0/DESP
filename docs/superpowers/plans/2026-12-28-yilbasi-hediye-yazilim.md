@@ -213,10 +213,10 @@ Sıra, her takılı Espressif kart için:
 6. Hub admin’de o slotun `Yazılım` alanı dolu
 
 - [x] En az bir kartta: USB ile OTA’lı imaj → hub yeni sürüm görür.
-- [ ] Aynı kart USB’sizken hub hedef sürümü artırılınca kart kendi iner, yeniden açılır, yeni `fw` bildirir.
+- [x] Aynı kart USB’sizken hub hedef sürümü artırılınca kart kendi iner, yeniden açılır, yeni `fw` bildirir.
 - [x] Bozuk hash denemesinde kart eski sürümde kalır (yerel/hub test yeter; canlıda bozuk imaj yayınlama).
 
-**Faz 2 bitti:** Çift yuva + istemci + hub sunumu + en az bir kartta USB’siz ikinci güncelleme kanıtı. Kalan kartlar Faz 6’da aynı son USB imajını alır.
+**Faz 2 bitti:** 29 Aralık 2026 03:31, hub `2026.12.29-1` yayınladı. Haldun ve Refik USB’siz `2026.12.28-2` → `2026.12.29-1` bildirdi. Kalan kartlar Faz 6’da aynı son USB imajını alır.
 
 ---
 
@@ -405,7 +405,7 @@ Her hediye kartı için:
 
 Kullanıcı 4 kart hazır dedi. Kalan kartlar geldikçe aynı imaj.
 
-- [ ] Hediye imajının `DESP_FW_VERSION` değeri kayıtlı.
+- [x] Hediye imajının `DESP_FW_VERSION` değeri kayıtlı: `2026.12.29-1`.
 - [ ] Bu sürümden sonraki cihaz düzeltmesi OTA ile çıkar; USB istenmez.
 
 ### Task 6.5: Yılbaşı canlı sıfırlama (ayrı açık onay)

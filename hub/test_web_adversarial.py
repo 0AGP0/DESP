@@ -773,7 +773,7 @@ console.log("ok");
 
     def test_app_html_live_poll_and_hub_down_not_pending(self) -> None:
         app = (HUB_DIR / "web" / "app.html").read_text(encoding="utf-8")
-        self.assertIn("30000", app)
+        self.assertIn("const POLL_MS = 5000;", app)
         self.assertIn("visibilitychange", app)
         self.assertIn("document.hidden", app)
         self.assertIn("setHubError", app)
@@ -831,6 +831,45 @@ if (!canli.includes("lines.slice(0, isGez ? 3 : 3)")) throw new Error("gezinme a
 console.log("ok");
 """)
         self.assertIn("ok", out)
+
+    def test_ev_shows_health_and_contextual_illness(self) -> None:
+        """Ev/Durum sağlık ve ruh halini gösterir; hastalık yalnız yükselince."""
+        canli = (HUB_DIR / "web" / "lab" / "canli.js").read_text(encoding="utf-8")
+        desk = canli.split("function deskBodyHtml()", 1)[1].split("function renderStatusBody", 1)[0]
+        sheet = canli.split("function statusBodyHtml()", 1)[1].split("function deskBodyHtml()", 1)[0]
+        for block, name in ((desk, "desk"), (sheet, "sheet")):
+            self.assertIn("bodyStatsHtml()", block, name)
+        stats = canli.split("function bodyStatsHtml()", 1)
+        self.assertEqual(len(stats), 2, "bodyStatsHtml yok")
+        body = stats[1].split("function ", 1)[0]
+        self.assertIn("Sağlık", body)
+        self.assertIn("Ruh hali", body)
+        self.assertIn("Canlılık", body)
+        self.assertIn("Hastalık", body)
+        self.assertRegex(body, r"illness[^\n]{0,40}>=\s*20|>=\s*20[^\n]{0,40}illness")
+        self.assertIn('illness >= 50 ? "kotu" : "warn"', body)
+        self.assertNotIn("Health", body)
+        self.assertNotIn("Illness", body)
+        self.assertNotIn("Mood", body)
+        sig = canli.split("const sig = JSON.stringify(", 1)[1].split(");", 1)[0]
+        self.assertIn("data.health", sig)
+        self.assertIn("data.illness", sig)
+
+    def test_needs_panel_keeps_identity_out_of_need_tiles(self) -> None:
+        """İhtiyaçlar başlığının altında kimlik yığını ve sayılı uyarı durmasın."""
+        canli = (HUB_DIR / "web" / "lab" / "canli.js").read_text(encoding="utf-8")
+        desk = canli.split("function deskBodyHtml()", 1)[1].split("function renderStatusBody", 1)[0]
+        sheet = canli.split("function statusBodyHtml()", 1)[1].split("function deskBodyHtml()", 1)[0]
+        self.assertNotIn("desk-id", desk)
+        self.assertNotIn("identityChipsHtml", desk)
+        self.assertLess(desk.find("İhtiyaçlar"), desk.find("needsTilesHtml()"))
+        self.assertLess(desk.find("needsTilesHtml()"), desk.find("bodyStatsHtml()"))
+        self.assertLess(desk.find("bodyStatsHtml()"), desk.find('class="thought"'))
+        self.assertLess(sheet.find("İhtiyaçlar"), sheet.find("needsTilesHtml()"))
+        self.assertLess(sheet.find("status-who"), sheet.find("İhtiyaçlar"))
+        self.assertIn("isBarAlert", canli)
+        self.assertIn('return kritik ? "Aç"', canli)
+        self.assertNotIn("kritik (", canli)
 
     def test_world_archive_skips_current_slots(self) -> None:
         """Bugünün gazetesi ve bu haftanın olayı Son günler'de ikinci kez durmasın."""

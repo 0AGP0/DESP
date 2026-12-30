@@ -8,7 +8,7 @@ import tempfile
 import threading
 import unittest
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HUB_DIR = Path(__file__).resolve().parent
@@ -729,7 +729,7 @@ class DayPlanLockTests(unittest.TestCase):
             msg=eps,
         )
 
-    def test_tomorrow_plan_starts_after_bedtime(self) -> None:
+    def test_tomorrow_plan_waits_for_morning_life(self) -> None:
         today = {
             "day": "2026-11-29",
             "agent_id": self.AID,
@@ -753,8 +753,64 @@ class DayPlanLockTests(unittest.TestCase):
         self.assertFalse(tomorrow_meta.exists())
         self.assertFalse(tomorrow_agenda.exists())
         self.s.tick_now(datetime(2026, 11, 29, 19, 0))
-        self.assertTrue(tomorrow_meta.exists() or tomorrow_agenda.exists())
+        self.assertFalse(tomorrow_meta.exists())
+        self.assertFalse(tomorrow_agenda.exists())
         self.assertEqual(self.s.today_agenda(self.AID).get("day"), "2026-11-29")
+
+    def test_quota_cooldown_does_not_exhaust_news_retry_cap(self) -> None:
+        """Kota kapalıyken 6 deneme tavanı dolmamalı; kota açılınca haber yazılmalı."""
+        import llm_resilience as lr
+
+        class QuotaThenNews:
+            model = "fake"
+
+            def __init__(self) -> None:
+                self.quota = True
+                self.news_calls = 0
+
+            def complete(self, system: str, user: str, category: str = "general") -> str:
+                if self.quota:
+                    raise lr.DailyQuotaCooldownError("daily quota")
+                if system == calm.NEWS_SYSTEM:
+                    self.news_calls += 1
+                    headlines = (
+                        ("Karaköy iskelesinde martı sürüsü bekledi", "Sabah vapuru yanaşırken yolcular güvertede bekledi."),
+                        ("Çay ocağında yeni demlik kaynadı", "Esnaf öğleden sonra sırayla çay molası verdi."),
+                        ("Belediye otobüsü durakta biraz bekledi", "Yolcular kartlarını basıp sessizce bindi."),
+                    )
+                    headline, body = headlines[min(self.news_calls - 1, len(headlines) - 1)]
+                    return json.dumps({
+                        "headline": headline,
+                        "body": body,
+                        "axes": {"mood": 1},
+                    }, ensure_ascii=False)
+                raise RuntimeError("unrouted")
+
+        client = QuotaThenNews()
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ls.LiveScheduler(cast_path=FIXTURE, data_root=Path(tmp), client=client, budget_limit=1000)
+            seed_pendings(s)
+            start = datetime(2026, 11, 29, 0, 5)
+            for i in range(0, 11 * 60 - 5, 5):
+                now = start + timedelta(minutes=i)
+                s.retry_world_pendings(DAY, now=now)
+            self.assertTrue(self._pending_daily_or_weekly(s))
+            self.assertTrue(
+                s._world_retry_due("world_news", DAY, datetime(2026, 11, 29, 11, 0)),
+                "kota 11:00'de açılınca haber yeniden denenmeli",
+            )
+            client.quota = False
+            out = s.retry_world_pendings(DAY, now=datetime(2026, 11, 29, 11, 0))
+            self.assertGreaterEqual(out["news"], 1)
+            self.assertGreaterEqual(client.news_calls, 1)
+
+    def _pending_daily_or_weekly(self, sched: ls.LiveScheduler) -> bool:
+        cal = sched.world._calendar()
+        for key in ("weekly_event", "daily_bulletin", "active_event"):
+            slot = cal.get(key)
+            if isinstance(slot, dict) and slot.get("news_pending"):
+                return True
+        return False
 
     def test_world_pending_retry_applies_backoff_and_daily_cap(self) -> None:
         """Sürekli fail olan world_news her tick'te LLM spam'lemez; backoff + günlük tavan uygular."""

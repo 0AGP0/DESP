@@ -734,6 +734,7 @@ void stepRoomTransit() {
     return;
   }
   if (!actionQueueEmpty()) return;
+  if (agendaInterruptActive()) return;
   agendaWalkTowardRoom((uint8_t)s_wantRoom);
 }
 
@@ -972,7 +973,7 @@ void applySync(JsonDocument &doc) {
     notePendingPose(nullptr, DespRoom::Hol, false);
   }
 
-  if (haveRoom) requestRoom(chosen);
+  if (haveRoom && !agendaInterruptActive()) requestRoom(chosen);
   if (!away) {
     strncpy(s_status, "sync ok", sizeof(s_status) - 1);
   }

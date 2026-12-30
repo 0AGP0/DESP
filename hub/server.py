@@ -699,14 +699,12 @@ def make_handler(
                     # Günlük sekmesi yaşam boyu olayları gösterir; son 300 görünür olay (yeni→eski)
                     visible_eps = self._visible_episodes(aid)
                     episodes = visible_eps[-300:]
-                    minute = scheduler.current_minute or 0
                     live_day, live_min = self._live_now()
+                    play_min = scheduler.play_minute()
                     agenda = scheduler.today_agenda(aid) if ag.get("alive") else None
-                    use_min = (
-                        int(live_min if live_day == (scheduler.current_day or live_day) else minute)
-                        if agenda is None
-                        else int(minute)
-                    )
+                    # Şimdi yazısı cihazla aynı oyun dakikasını kullanır (K11).
+                    # K11 günlük süzgeci yaşanan imleçte kalır: live_min.
+                    use_min = int(play_min)
                     now_doing = scheduler.resolve_now_doing(aid, use_min)
                     alerts = ws.agent_alerts(ag)
                     # Kişisel portal: takip edilebilir tüm mekanikler (layout slotları)
@@ -1136,7 +1134,7 @@ def main() -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--offline", action="store_true")
-    ap.add_argument("--poll", type=float, default=30.0, help="canlı zamanlayıcı yoklama aralığı (sn)")
+    ap.add_argument("--poll", type=float, default=5.0, help="canlı zamanlayıcı yoklama aralığı (sn)")
     ap.add_argument(
         "--data-root",
         type=Path,

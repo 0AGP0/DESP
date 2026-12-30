@@ -318,6 +318,41 @@ class WorldNewsPublishTests(unittest.TestCase):
             self.assertNotIn("simit", blob)
         self.assertEqual(published, 0)
 
+    def test_weekly_publish_survives_failed_daily(self) -> None:
+        """Haftalık olay yazıldıysa günlük gazete takılsa da durum published kalmalı."""
+        day = "2026-12-28"
+        self.w.ensure_world_day(day)
+        cal = self.w._calendar()
+        cal["weekly_event"] = {
+            "day": day, "tier": "weekly", "headline": "", "body": "",
+            "effects": {}, "axes": {}, "news_pending": True,
+        }
+        cal["active_event"] = cal["weekly_event"]
+        cal["daily_bulletin"] = {
+            "day": day, "tier": "daily", "headline": "", "body": "",
+            "effects": {}, "axes": {}, "news_pending": True,
+        }
+        self.w.data["calendar"] = cal
+        client = ScriptedClient([
+            {
+                "headline": "Karaköy rıhtımında buzlanma kazalara yol açtı",
+                "body": "Sabah ayazında rıhtım kayganlaştı, birkaç yaya düşerek yaralandı.",
+                "axes": {"mood": -1},
+            },
+            {"headline": "", "body": "", "axes": {}},
+            {"headline": "", "body": "", "axes": {}},
+            {"headline": "", "body": "", "axes": {}},
+        ])
+        res = self.w.generate_world_news(day, client)
+        weekly = self.w._calendar()["weekly_event"]
+        daily = self.w._calendar()["daily_bulletin"]
+        self.assertFalse(weekly.get("news_pending"))
+        self.assertTrue(weekly.get("headline"))
+        self.assertTrue(daily.get("news_pending"))
+        self.assertEqual(res["status"], "published")
+        headlines = [row.get("headline") for row in (res.get("all") or [])]
+        self.assertIn(weekly["headline"], headlines)
+
 
 if __name__ == "__main__":
     unittest.main()

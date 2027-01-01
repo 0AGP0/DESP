@@ -20,7 +20,7 @@ def to_wire(pack: dict) -> str:
     with_ = pack.get("chat_with") or "-"
     if " " in str(with_):
         raise ValueError("chat_with must be single token")
-    hud = pack["hud_line"].replace("\n", " ").strip()
+    hud = " ".join(pack["hud_line"].replace("|", " ").split())[:40] or kind
     return f"#SES SET {kind} {with_} {hud}"
 
 

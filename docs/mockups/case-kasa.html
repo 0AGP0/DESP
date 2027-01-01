@@ -248,11 +248,11 @@
     }
 
     Promise.all([
-      loadStl("./cad/output/onkapak/OnKapak.stl?v=51", matCover),
-      loadStl("./cad/output/onkapak/ArkaKasa.stl?v=51", matMain),
-      loadStl("./models/esp32-c3-supermini.stl?v=51", matC3),
-      fetch("./cad/output/onkapak/onkapak_meta.json?v=51").then((r) => r.json()),
-      fetch("./cad/output/onkapak/kasa_meta.json?v=51").then((r) => r.json()),
+      loadStl("./cad/output/onkapak/OnKapak.stl?v=52", matCover),
+      loadStl("./cad/output/onkapak/ArkaKasa.stl?v=52", matMain),
+      loadStl("./models/esp32-c3-supermini.stl?v=52", matC3),
+      fetch("./cad/output/onkapak/onkapak_meta.json?v=52").then((r) => r.json()),
+      fetch("./cad/output/onkapak/kasa_meta.json?v=52").then((r) => r.json()),
     ]).then(([cover, main, c3, coverMeta, kasa]) => {
       paintChanged(cover, true);
       G.cover.add(cover);

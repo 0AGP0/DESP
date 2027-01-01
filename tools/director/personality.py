@@ -6,6 +6,8 @@ Eski kayıtlar 30 facet torbasından blend edilir.
 """
 from __future__ import annotations
 
+from econ_model import WEEKLY_RENT
+
 import hashlib
 import json
 import random
@@ -275,6 +277,88 @@ def _lean(v: float) -> str:
     return "mid"
 
 
+_AXIS_UI: dict[str, dict[str, str]] = {
+    "orderliness": {
+        "label": "Düzen",
+        "low": "Dağınık",
+        "high": "Düzenli",
+        "phrase_low": "Plansız yaşar, sıkı kurallar onu bunaltır.",
+        "phrase_high": "Her şeyin yerli yerinde ve planlı olmasını ister.",
+    },
+    "sociability": {
+        "label": "Sosyal hayat",
+        "low": "İçe dönük",
+        "high": "Dışa dönük",
+        "phrase_low": "Yalnız kalmayı sever, kalabalık onu yorar.",
+        "phrase_high": "İnsanlarla vakit geçirdikçe enerjisi artar.",
+    },
+    "impulsivity": {
+        "label": "Karar verirken",
+        "low": "Düşünerek karar verir",
+        "high": "Anlık karar verir",
+        "phrase_low": "Harekete geçmeden önce düşünür.",
+        "phrase_high": "Aklına eseni hemen yapar.",
+    },
+    "risk_tolerance": {
+        "label": "Risk",
+        "low": "Garantici",
+        "high": "Risk sever",
+        "phrase_low": "Bildiği, güvenli yolu seçer.",
+        "phrase_high": "Kaybetmeyi göze alıp şansını dener.",
+    },
+    "spending_drive": {
+        "label": "Para",
+        "low": "Tutumlu",
+        "high": "Eli açık",
+        "phrase_low": "Parasını harcamadan önce iki kez düşünür.",
+        "phrase_high": "Kendine para harcamayı sever.",
+    },
+    "work_drive": {
+        "label": "Çalışma",
+        "low": "Dinlenmeyi sever",
+        "high": "Çalışkan",
+        "phrase_low": "Çalışmaktan çok dinlenmeye önem verir.",
+        "phrase_high": "Çalışmayı sever, işine çok vakit ayırır.",
+    },
+    "resilience": {
+        "label": "Stres altında",
+        "low": "Hassas",
+        "high": "Dayanıklı",
+        "phrase_low": "Stres onu hemen etkiler, toparlanması uzun sürer.",
+        "phrase_high": "Zor bir şey yaşayınca çabuk toparlanır.",
+    },
+    "chronotype": {
+        "label": "Gün düzeni",
+        "low": "Erkenci",
+        "high": "Gececi",
+        "phrase_low": "Sabah erken kalkar, en verimli saatleri sabahlarıdır.",
+        "phrase_high": "Geç yatar, en verimli saatleri akşam ve gecedir.",
+    },
+}
+
+
+def axis_spectrum(raw_traits: dict | None) -> list[dict]:
+    """Kimlik sayfası: yalnız gerçek 8 hayat ekseni."""
+    axes = life_axes(raw_traits)
+    rows: list[dict] = []
+    for key in LIFE_AXIS_KEYS:
+        v = axes[key]
+        lean = _lean(v)
+        ui = _AXIS_UI[key]
+        hi = v >= 0.5
+        rows.append({
+            "key": key,
+            "label": ui["label"],
+            "low": ui["low"],
+            "high": ui["high"],
+            "v": v,
+            "lean": lean,
+            "phrase": ui["phrase_high"] if hi else ui["phrase_low"],
+            "strong": lean in ("low", "high"),
+        })
+    return rows
+
+
 def identity_spectrum(raw_traits: dict | None) -> list[dict]:
     """Yalnız belirgin sapmalı facet (+ chronotype); max MAX_SPECTRUM_ROWS — 30 şerit yok."""
     t = normalize_traits(raw_traits)
@@ -367,22 +451,43 @@ def identity_for_api(
         "descriptors": chips[:6],
         "punch_line": paras[0] if paras else "Dengeli ve orta halli biri.",
         "identity_paragraphs": paras,
-        "identity_spectrum": [] if text else list(port.get("spectrum") or []),
+        "identity_spectrum": axis_spectrum(raw_traits) if text else list(port.get("spectrum") or []),
         "passions": passion_labels,
         "portrait": text,
     }
 
 
+def decision_traits(character: dict) -> dict:
+    """Kişisel karar bağlamı. Ölçülmemiş eksenleri tamamlamaz."""
+    axes = character.get("axes")
+    if not isinstance(axes, dict):
+        return {}
+    out = {}
+    for key in LIFE_AXIS_KEYS:
+        if key not in axes:
+            continue
+        lean = _lean(_clamp01(axes[key]))
+        if lean not in ("low", "high", "soft_low", "soft_high"):
+            continue
+        ui = _AXIS_UI[key]
+        out[ui["label"]] = ("Biraz " if lean.startswith("soft") else "") + ui[lean.split("_")[-1]]
+    return out
+
+
 def llm_personality_of(character: dict | None) -> dict:
     """Cast/karakter kaydından LLM kişilik paketi."""
     c = character if isinstance(character, dict) else {}
-    return llm_personality(
+    out = llm_personality(
         c.get("axes") or c.get("traits"),
         c.get("values"),
         portrait=c.get("portrait"),
         values_text=c.get("values_text"),
         passions=c.get("passions"),
     )
+    manner = str(c.get("manner") or "").strip()
+    if manner:
+        out["manner"] = manner
+    return out
 
 
 def llm_personality(
@@ -597,9 +702,18 @@ ATOM_BOOST_SPAN = 0.4
 PASSION_STARVED_BELOW = 30.0
 _PASSION_HINTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("müzik", "muzik", "plak", "şarkı", "sarki", "radyo"), ("muzik", "yatakta_muzik")),
+    (("gitar", "enstrüman", "enstruman", "piyano", "keman"), ("enstruman",)),
+    (("dans", "salsa", "tango"), ("dans",)),
+    (("harita", "kartografya"), ("cizim", "kitap")),
+    (("mekanik", "tamir"), ("sehpa", "urun_incele")),
+    (("analog", "akustik"), ("muzik",)),
+    (("botanik", "bahçe"), ("disari", "kitap")),
+    (("siber", "yazılım"), ("ders",)),
+    (("fermente", "gastronomi", "lezzet"), ("urun_incele",)),
     (("kitap", "roman", "öykü", "oyku", "oku"), ("kitap", "yatakta_oku")),
     (("dizi", "film", "sinema"), ("dizi",)),
-    (("spor", "egzersiz", "koşu", "kosu", "yoga"), ("egzersiz",)),
+    (("spor", "egzersiz", "koşu", "kosu"), ("egzersiz",)),
+    (("yoga",), ("yoga", "egzersiz")),
     (("sohbet", "konuş", "konus"), ("tel_chat", "yatakta_tel")),
     (("çizim", "cizim", "resim"), ("cizim",)),
     (("hikaye", "hikâye", "yazı", "yazi", "günlük", "gunluk"), ("hikaye_yaz", "gunluk")),
@@ -704,7 +818,7 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
     money = int(w.get("money", 12000))
     debt = int(w.get("debt", 0))
     rent_due = int(w.get("rent_due_in_days", 7))
-    rent_amt = int(w.get("rent_amount", 5000))
+    rent_amt = int(w.get("rent_amount", WEEKLY_RENT))
     rent_overdue = int(w.get("rent_overdue_days", 0))
     mood = int(w.get("mood", 70))
     depression = int(w.get("depression", 0))
@@ -773,7 +887,7 @@ def daily_plan_guidance(raw_traits: dict | None, world: dict | None, day: str = 
     ):
         notes.append(
             "Hayat şu an rahat; dünkü konfor kopyasını çekme — traits ve o günkü "
-            "küçük değişimleri (uyku, tutku, sosyal) izle. Sakin gün de geçerli."
+            "küçük değişimleri (uyku, günlük uğraşlar, sosyal hayat) izle. Sakin gün de geçerli."
         )
 
     passions = [str(p).strip() for p in (w.get("passions") or []) if str(p).strip()]

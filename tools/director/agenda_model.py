@@ -232,3 +232,94 @@ def activity_of(block: dict | None, catalog: dict[str, dict] | None = None) -> s
     if act in ACTIVITIES:
         return str(act)
     return infer_activity(block, catalog)
+
+
+# ---- Yaşam planı: iş ve bilgisayar kararı yapılan işe bakar ----
+
+COMPUTER_ATOMS = frozenset({"pc_surf", "mail", "ders", "pc_is", "urun_incele"})
+_WORK_WORDS = (
+    "mesai", "calis", "work", "job", "gorev", "proje", "toplanti",
+    "vardiya", "ofis", "office", "meslek", "rapor", "odak", "focus", "study",
+)
+_WORK_TOKENS = frozenset({"is", "isi", "isim", "isler", "ise", "isleri", "islerim"})
+_NOT_WORK_WORDS = (
+    "hobi", "hobby", "eglence", "gezin", "surf", "leisure", "dinlen", "mola",
+    "oyun", "ev_is", "temizlik", "is_ara", "is_sonra", "is_cikis", "isten",
+    "spor", "egzersiz", "bos_zaman", "keyif",
+)
+_NOT_WORK_TOKENS = frozenset({"fun", "rest", "bos", "ara"})
+_WORK_NOTE_WORDS = (
+    "mesai", "işe başl", "işe otur", "işe koyul", "işimi", "işlerimi", "işinin", "işine",
+    "işime", "işe dön", "işe devam", "iş baş", "iş dosya", "iş rapor", "iş proje",
+    "çalışmaya", "çalışıyor", "çalışacağ", "müşteri", "patron",
+    "rapor hazırl", "raporu", "toplantı", "vardiya", "görevlerimi", "görevlerini",
+)
+
+
+def is_computer_block(block: dict | None) -> bool:
+    if not isinstance(block, dict) or outp.is_out_block(block):
+        return False
+    return bool(COMPUTER_ATOMS & {str(a).lower() for a in (block.get("atoms") or [])})
+
+
+PHONE_ATOMS = frozenset({"scroll", "yatakta_tel", "tel_chat"})
+# İşaret konmasa da gezinme içeriği yazılan işler.
+BROWSE_ATOMS = frozenset({"pc_surf", "urun_incele", "scroll", "yatakta_tel"})
+
+
+def _atoms(block: dict) -> set[str]:
+    return {str(a).lower() for a in (block.get("atoms") or [])}
+
+
+def surf_allowed(block: dict | None) -> bool:
+    """Gezinme içeriği bilgisayarda veya telefonda yapılan işe bağlanır."""
+    if not isinstance(block, dict) or block.get("ai") != "surf" or outp.is_out_block(block):
+        return False
+    return bool((COMPUTER_ATOMS | PHONE_ATOMS) & _atoms(block))
+
+
+def is_browse_block(block: dict) -> bool:
+    """Karakterin internette gezindiği blok."""
+    if outp.is_out_block(block) or activity_of(block) in ("sleep", "nap", "meal", "bath", "out"):
+        return False
+    return bool(BROWSE_ATOMS & _atoms(block))
+
+
+def surf_channel(block: dict) -> str:
+    return "pc" if is_computer_block(block) else "phone"
+
+
+def life_activity(block: dict, catalog: dict[str, dict] | None = None) -> str:
+    """Yaşam planı bloğunun etkinliği. İş kararı niyet, atom ve nota birlikte bakar."""
+    base = infer_activity(block, catalog)
+    if base in ("sleep", "nap", "meal", "bath", "out"):
+        return base
+    intent = str(block.get("intent") or "").strip().lower()
+    atoms = {str(a).lower() for a in (block.get("atoms") or [])}
+    tokens = set(intent.split("_"))
+    if is_work_intent(intent):
+        return "work"
+    at_desk = bool((WORK_ATOMS | {"pc_is"}) & atoms)
+    not_work = any(w in intent for w in _NOT_WORK_WORDS) or bool(tokens & _NOT_WORK_TOKENS)
+    if not_work:
+        if base == "work":
+            return "social" if (SOCIAL_ATOMS & atoms) else "leisure"
+        return base
+    named = bool(tokens & _WORK_TOKENS) or any(w in intent for w in _WORK_WORDS)
+    if named and (at_desk or "mesai" in intent or "vardiya" in intent):
+        return "work"
+    if base == "work":
+        note = str(block.get("note") or "").casefold()
+        if "mail" in atoms or "pc_is" in atoms or any(w in note for w in _WORK_NOTE_WORDS):
+            return "work"
+        return "leisure"
+    return base
+
+
+def is_work_block(block: dict | None, agenda: dict | None = None) -> bool:
+    """Ücret ve enerji için iş bloğu. Yaşam planında etkinlik, eski planda niyet."""
+    if not isinstance(block, dict):
+        return False
+    if isinstance(agenda, dict) and agenda.get("life"):
+        return activity_of(block) == "work"
+    return is_work_intent(block.get("intent"))

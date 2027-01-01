@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from econ_model import WEEKLY_RENT
+
 from typing import Any
 
 GOAL_MEASURES = frozenset({
@@ -45,6 +47,15 @@ PURCHASE_PRICE_FLOOR = 800
 PURCHASE_PRICE_CEIL = 80000
 
 DEFAULT_CATALOG_ATOMS = ("ders", "pc_surf", "mail", "egzersiz")
+GOAL_ATOMS = {
+    "kitap": "kitap okuma", "ders": "ders çalışma", "egzersiz": "egzersiz", "yoga": "yoga",
+    "dans": "dans", "enstruman": "enstrüman çalma", "cizim": "çizim", "hikaye_yaz": "hikâye yazma",
+    "gunluk": "günlük tutma", "nefes": "nefes egzersizi", "sudoku": "sudoku", "bilmece": "bilmece",
+    "disari": "dışarı çıkma", "foto_arsiv": "fotoğraf arşivi", "turnuva": "turnuva",
+    "pc_surf": "bilgisayarda çalışma", "mail": "yazışma", "muzik": "müzik dinleme",
+    "dinlen": "dinlenme", "ortak_oyku": "ortak öykü yazma", "cilt_bakim": "cilt bakımı",
+    "gardrop_ayikla": "dolap düzenleme", "tel_chat": "arkadaşlarla yazışma", "dizi": "dizi izleme",
+}
 DEFAULT_BOND_MIN = 70
 DEFAULT_HEALTH = 70
 DEFAULT_TIER = 4
@@ -52,24 +63,51 @@ DEFAULT_TIER = 4
 GOAL_SYSTEM = """Evde yaşayan bir karakter için özgün bir yaşam amacı oluştur.
 
 Kurallar:
+- Önce kişinin hayatındaki eksikliği düşün. Ürün almak yerine beceri, eser, arkadaşlık veya mesleki gelişim hedeflerine de yer ver.
+- Bir uğraş ya da eser için catalog_minutes ile gerçek çalışma süresini, arkadaşlık için bond kullan. Bugünkü kademeden ileri bir terfi isteyebilirsin.
+- active_goals alışveriş ağırlıklıysa kişiye uyan farklı bir yönü önceliklendir. Satın alma ancak kişinin asıl isteği o eşyanın kendisiyse anlamlı.
 - measure yalnızca: tier | money | bond | catalog_minutes | health | debt
 - title ve why Türkçe; gerçek marka/ürün kopyalama. why alanında bu amacın tam ne anlama geldiğini ve karakterin bunu neden istediğini sade, anlaşılır 1–2 cümleyle açıkla.
 - Yazdığın metinlerin içinde ASLA "kurgusal", "hayali", "simülasyon", "oyun", "yapay" gibi dışarıdan bakan ifadeler kullanma; bu dünyanın gerçek bir parçasıymış gibi doğal anlat.
-- milestones 3–5 kısa metin basamağı.
+- milestones 3–5 kısa metin basamağı; her basamak seçtiğin ölçütte ilerlemeyi anlatsın.
+- title somut olsun: neye ulaşılacağı ilk bakışta anlaşılsın. "Denge", "sükunet", "huzur" gibi soyut başlıklardan kaçın.
+- Amaç, target.value değerine ulaşıldığı gün biter. Metinde ölçütün saymadığı şartlar (örneğin "yirmi gün boyunca") uydurma.
+- completed_goals doluysa son tamamlanan amaçtan farklı bir measure ve farklı bir konu seç.
 - target.measure değerine göre:
   tier: {"value":3..5}
   money: {"value":int} veya {"value":int,"item":str,"price":int}  (fiyat host sıkıştırır)
   bond: {"value":50..95,"peer_id":str}  (yalnız peers listesinden)
-  catalog_minutes: {"value":600..12000,"atoms":[katalog id,..]}
+  catalog_minutes: {"value":600..12000,"atoms":[yalnız catalog_atoms içindeki anahtarlar]}
   health: {"value":60..95}
   debt: {"value":0..}  (borç bu değere insin)
 - peers boşsa bond seçme.
-- avoid_items içindeki ürün adlarını tekrarlama.
+- bond, karşı tarafın bu karaktere ne kadar yakın hissettiğini ölçer: 0 hiç tanımamak, 25 birkaç gündür konuşulan tanıdık, 50 haftalar içinde güven oluşmuş arkadaş, 75 uzun süredir her şeyi paylaşılan yakın arkadaş. peers içindeki bilgiler gerçek geçmişi gösterir; orada olmayan bir geçmiş ya da ortak ilgi uydurma. Bu insanlar birbiriyle yalnız internetten yazışır.
+- avoid_items ve active_goals içindeki ürünlerin benzerlerini, aynı hobiye yönelik başka ekipmanları veya aynı amacı farklı sözcüklerle seçme. Kendi başka bir ilginden yola çık.
 - Yalnızca JSON döndür.
 
 Çıktı:
 {"title":str,"why":str,"milestones":[str,...],"measure":str,"target":{...}}
 """
+
+
+CHOICE_NOTE = """
+- instruction alanına uy. memory karakterin anıları ve çıkardığı derslerdir. dropped_goals içindeki amaçları aynı biçimde yeniden önerme.
+"""
+
+
+def similar_purchase(item: str, previous: str) -> bool:
+    """Ürün adları değişse bile aynı ekipman ailesini tanı."""
+    def terms(text):
+        text = text.casefold().replace("ı", "i").replace("\u0307", "")
+        return {word for word in text.split() if len(word) >= 4 and word not in
+                {"yeni", "için", "seti", "almak", "profesyonel", "bakim", "taşinabilir"}}
+    left, right = terms(item), terms(previous)
+    if not left or not right:
+        return False
+    for stems in (("fotoğraf", "objektif", "lens", "kamera"), ("plak", "pikap"), ("bisiklet", "pedal")):
+        if all(any(w.startswith(stems) for w in side) for side in (left, right)):
+            return True
+    return len(left & right) >= max(1, min(len(left), len(right)) * 0.65)
 
 
 def empty_goal() -> dict[str, Any]:
@@ -138,7 +176,7 @@ def normalize_goal(raw: dict | None) -> dict[str, Any]:
     return g
 
 
-def estimate_daily_surplus(money: int, work_drive: float, rent_amount: int = 5000) -> float:
+def estimate_daily_surplus(money: int, work_drive: float, rent_amount: int = WEEKLY_RENT) -> float:
     work = max(0.2, min(1.0, work_drive)) * 520.0 * 5.0
     burn = (rent_amount / 7.0) + 400.0
     surplus = max(40.0, work - burn + max(0, money) * 0.002)
@@ -188,6 +226,7 @@ def parse_llm_goal(
     health: int | float | None = None,
     debt: int | float | None = None,
     catalog: dict | None = None,
+    market_price: bool = False,
 ) -> dict[str, Any] | None:
     """LLM çıktısını doğrular; geçersizse None (K10)."""
     del life_stage
@@ -218,7 +257,16 @@ def parse_llm_goal(
     elif measure == "money":
         item = str(raw_target.get("item", "")).strip()[:80]
         raw_price = raw_target.get("price", raw_target.get("value", 5000))
-        price = clamp_purchase_price(raw_price, daily_surplus)
+        if item and market_price:
+            try:
+                quoted = int(raw_price)
+            except (TypeError, OverflowError, ValueError):
+                return None
+            if quoted <= 0:
+                return None
+            price = max(PURCHASE_PRICE_FLOOR, min(PURCHASE_PRICE_CEIL, quoted))
+        else:
+            price = clamp_purchase_price(raw_price, daily_surplus)
         target = {"value": price, "price": price}
         if item:
             for a in avoid_items or []:
@@ -465,6 +513,28 @@ def summary_for_prompt(goal: dict | None) -> dict[str, Any] | None:
         "milestones_total": len(g.get("milestones") or []),
         "target": g.get("target") or {},
     }
+
+
+def target_text(goal: dict | None) -> str:
+    """Amacın ne zaman biteceğini söyleyen kısa ifade."""
+    g = normalize_goal(goal)
+    t = g.get("target") or {}
+    v = int(_num(t.get("value"), 0))
+    m = g.get("measure")
+    if m == "tier":
+        return f"işinde {v}. kademeye yükselmek"
+    if m == "money":
+        return f"{v} ₺ biriktirip {t['item']} almak" if t.get("item") else f"{v} ₺ biriktirmek"
+    if m == "bond":
+        return f"bir arkadaşıyla yakınlığı {v}/100 yapmak"
+    if m == "catalog_minutes":
+        names = ", ".join(GOAL_ATOMS.get(a, a) for a in (t.get("atoms") or []))
+        return f"toplam {round(v / 60)} saat ayırmak: {names}"
+    if m == "health":
+        return f"sağlığını {v}/100 yapmak"
+    if m == "debt":
+        return "borcunu kapatmak" if v <= 0 else f"borcunu {v} ₺ altına indirmek"
+    return ""
 
 
 def depression_gain_mult(goal: dict | None) -> float:

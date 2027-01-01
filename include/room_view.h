@@ -15,6 +15,8 @@ void roomViewNext();  // Yatak→Salon→Banyo→Hol→…
 
 void roomViewSetDeadFloor(bool on);
 bool roomViewDeadFloor();
+void roomViewSetEndLife(bool on);
+bool roomViewEndLife();
 void roomViewSetPendingName(bool on);
 bool roomViewPendingName();
 /** Dışarıda: agent çizilmez; boş oda + yer etiketi. */

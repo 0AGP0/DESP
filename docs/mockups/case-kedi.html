@@ -27,19 +27,46 @@
     #status { margin-top: 8px; color: #d7c09a; font: 12px system-ui, sans-serif; }
     #pick { margin-top: 6px; color: #f0d36a; font: 12px system-ui, sans-serif; line-height: 1.35; }
     #canvas { position: absolute; inset: 0; }
+    #tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+    .tag { position: absolute; left: 0; top: 0; display: none; white-space: nowrap;
+      background: rgba(22,20,17,.88); border: 1px solid #6a5f4e; border-radius: 6px;
+      padding: 3px 8px; font: 600 13px system-ui, sans-serif; color: #f3eadc; }
+    .tag.hot { border-color: #ffc23d; color: #ffd36e; }
+    .tag.ok { border-color: #6fe0a8; color: #8ff0c0; }
+    #anim { display: none; position: absolute; z-index: 2; left: 50%; bottom: 14px; transform: translateX(-50%);
+      width: min(640px, calc(100vw - 28px)); box-sizing: border-box;
+      background: rgba(22,20,17,.94); border: 1px solid #4a4338; border-radius: 12px; padding: 12px 14px; }
+    body.animating #anim { display: block; }
+    body.animating #ui label, body.animating #ui .row.views, body.animating #status, body.animating #pick, body.animating #lead { display: none; }
+    body.animating #ui { width: auto; }
+    body.animating #ui h1 { margin-bottom: 8px; }
+    body.animating #ui .row { margin: 0; }
+    #steps { display: flex; gap: 4px; margin-bottom: 10px; }
+    #steps button { flex: 1 1 auto; padding: 6px 4px; white-space: nowrap; }
+    #steps button.done { border-color: #d7c09a; color: #d7c09a; }
+    #caption { min-height: 2.9em; margin: 0 0 10px; font: 15px/1.45 system-ui, sans-serif; }
+    .bar { display: flex; gap: 10px; align-items: center; }
+    #play { min-width: 84px; }
+    #scrub { flex: 1; min-width: 0; accent-color: #d7c09a; }
+    @media (max-width: 560px) {
+      #steps { flex-wrap: wrap; }
+      #steps button { flex: 1 1 28%; }
+      #caption { font-size: 14px; min-height: 4.3em; }
+      .tag { font-size: 12px; }
+    }
   </style>
 </head>
 <body>
   <div id="ui">
     <h1>Kedi</h1>
-    <p class="sub" id="lead">Kedi başı. Pencere yanan alanı tam açar. Alt yüz düz. Kapak eteği gövdeye girer.</p>
+    <p class="sub" id="lead">Kedi başı. Pencere yanan alanı tam açar. Alt yüz düz. Kapak eteği gövdeye girer, tık diye oturur.</p>
     <div class="row">
       <button type="button" data-pose="birlesik" class="on">Birleşik</button>
       <button type="button" data-pose="patlak">Patlak</button>
       <button type="button" data-pose="takma">Takma</button>
       <button type="button" data-pose="kilit">Kilit</button>
     </div>
-    <div class="row">
+    <div class="row views">
       <button type="button" data-view="on">Ön</button>
       <button type="button" data-view="yan">Yan</button>
       <button type="button" data-view="arka">Arka</button>
@@ -56,6 +83,15 @@
     <div id="pick">Yeri modelin üstüne tıkla.</div>
   </div>
   <div id="canvas"></div>
+  <div id="tags"></div>
+  <div id="anim">
+    <div id="steps"></div>
+    <p id="caption" aria-live="polite"></p>
+    <div class="bar">
+      <button type="button" id="play">Durdur</button>
+      <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Animasyon konumu" />
+    </div>
+  </div>
 
   <script type="importmap">
   {
@@ -69,6 +105,7 @@
     import * as THREE from "three";
     import { OrbitControls } from "three/addons/controls/OrbitControls.js";
     import { STLLoader } from "three/addons/loaders/STLLoader.js";
+    import { createAssembly, STEPS, TOTAL, stepStart } from "./case-kedi-takma.js?v=19";
 
     const statusEl = document.getElementById("status");
     const leadEl = document.getElementById("lead");
@@ -130,6 +167,7 @@
     const matAa = new THREE.MeshStandardMaterial({
       color: 0x8fd0ff, emissive: 0x1a4d73, roughness: 0.35,
     });
+    const matPin = new THREE.MeshStandardMaterial({ color: 0xc9a54a, roughness: 0.35, metalness: 0.6 });
     const matEsp = new THREE.MeshStandardMaterial({ color: 0x1f6b45, roughness: 0.48 });
 
     const G = {
@@ -156,14 +194,65 @@
       glass.position.set(0, 1.35, -27.8 / 2 + 2.5 + 19.26 / 2);
       const aa = new THREE.Mesh(new THREE.BoxGeometry(21.74, 0.2, 10.86), matAa);
       aa.position.set(0, 2.15, -27.8 / 2 + 12.13);
-      const rear = new THREE.Mesh(new THREE.BoxGeometry(22.4, 1.4, 16.4), matPcb);
-      rear.position.set(0, -1.3, 1.1);
+      const rear = new THREE.Mesh(new THREE.BoxGeometry(21.6, 1.4, 15.2), matPcb);
+      rear.position.set(0, -1.3, -27.8 / 2 + 14.4);
       g.add(pcb, glass, aa, rear);
+      const header = new THREE.Mesh(new THREE.BoxGeometry(17.8, 2.5, 2.5), matGlass);
+      header.position.set(0, -1.85, -27.8 / 2 + 1.4);
+      g.add(header);
+      for (let i = 0; i < 7; i++) {
+        const pin = new THREE.Mesh(new THREE.BoxGeometry(0.64, 6, 0.64), matPin);
+        pin.position.set((i - 3) * 2.54, -6.1, -27.8 / 2 + 1.4);
+        g.add(pin);
+      }
       g.position.set(0, pcbY, seatZ + 13.9);
       return g;
     }
 
     let pose = "birlesik";
+    let anim = null;
+    let shownStep = -1;
+    const playBtn = document.getElementById("play");
+    const scrub = document.getElementById("scrub");
+    const caption = document.getElementById("caption");
+    const stepBtns = STEPS.map((s, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = `${i + 1}. ${s.name}`;
+      b.onclick = () => {
+        anim.state.free = false;
+        // Duraklatılmışken adımın sonundaki yerleşmiş hali göster.
+        syncAnim(anim.seek(stepStart(i) + (anim.state.playing ? 0 : s.dur * 0.9)));
+      };
+      document.getElementById("steps").appendChild(b);
+      return b;
+    });
+    playBtn.onclick = () => { anim.state.playing = !anim.state.playing; if (anim.state.playing) anim.state.free = false; syncAnim(anim.state.step); };
+    scrub.oninput = () => { anim.state.playing = false; syncAnim(anim.seek(scrub.value / 1000 * TOTAL)); };
+    function syncAnim(i) {
+      scrub.value = Math.min(1000, anim.state.t / TOTAL * 1000);
+      playBtn.textContent = anim.state.playing ? "Durdur" : "Oynat";
+      if (i === shownStep) return;
+      shownStep = i;
+      caption.textContent = STEPS[i].text;
+      stepBtns.forEach((b, k) => { b.classList.toggle("on", k === i); b.classList.toggle("done", k < i); });
+    }
+    // Animasyonda modeli alttaki panelin üstünde ortala.
+    function frame() {
+      const on = pose === "takma" && anim;
+      const lift = on ? document.getElementById("anim").offsetHeight + 14 : 0;
+      const top = on && innerWidth < 700 ? document.getElementById("ui").offsetHeight + 14 : 0;
+      if (on) {
+        const free = Math.max(160, innerHeight - lift - top);
+        camera.setViewOffset(innerWidth, innerHeight, 0, (lift - top) / 2, innerWidth, innerHeight);
+        anim.state.fit = Math.max(1, innerHeight / free * 0.82, (innerHeight / innerWidth) * 0.95);
+        scene.fog.near = 400; scene.fog.far = 900; camera.far = 1200;
+      } else {
+        camera.clearViewOffset();
+        scene.fog.near = 140; scene.fog.far = 280; camera.far = 480;
+      }
+      camera.updateProjectionMatrix();
+    }
 
     function paintGhost(on) {
       G.cover.traverse((o) => { if (o.isMesh) o.material = on ? matGhost : matCover; });
@@ -171,37 +260,49 @@
     }
 
     function setPose(name) {
+      if (anim && anim.state.active) anim.stop();
       pose = name;
-      const explode = name === "patlak" ? 20 : name === "kilit" ? 9 : 0;
-      const insertBack = name === "takma" ? -4.6 : 0;
+      document.body.classList.toggle("animating", name === "takma" && !!anim);
+      frame();
+      if (name === "takma" && anim) {
+        paintGhost(false);
+        marker.visible = false;
+        document.querySelectorAll("[data-pose]").forEach((b) => b.classList.toggle("on", b.dataset.pose === name));
+        shownStep = -1;
+        syncAnim(anim.start());
+        return;
+      }
+      const explode = name === "patlak" ? 20 : name === "kilit" ? 9 : name === "takma" ? 14 : 0;
+      const insertBack = name === "takma" ? -16.0 : 0;
       G.cover.position.set(0, explode, 0);
       G.oled.position.set(0, explode + insertBack, 0);
       G.main.position.set(0, name === "patlak" ? -8 : 0, 0);
       G.esp.position.set(0, name === "patlak" ? -8 : 0, 0);
-      const hideBody = name === "takma";
+      const hideBody = name === "takma" || name === "kilit";
+      const showOled = name !== "kilit";
       document.getElementById("showMain").checked = !hideBody;
       document.getElementById("showEsp").checked = !hideBody;
-      document.getElementById("showOled").checked = true;
+      document.getElementById("showOled").checked = showOled;
       document.getElementById("showCover").checked = true;
       G.main.visible = !hideBody;
       G.esp.visible = !hideBody;
-      G.oled.visible = true;
+      G.oled.visible = showOled;
       G.cover.visible = true;
-      document.getElementById("ghost").checked = name === "kilit";
-      paintGhost(name === "kilit");
+      document.getElementById("ghost").checked = name === "takma";
+      paintGhost(name === "takma");
       document.querySelectorAll("[data-pose]").forEach((b) => b.classList.toggle("on", b.dataset.pose === name));
       if (name === "birlesik") {
-        leadEl.textContent = "Kedi başı. Pencere yanan alanı tam açar. Alt yüz düz. Kapak eteği gövdeye girer.";
+        leadEl.textContent = "Kedi başı. Pencere yanan alanı tam açar. Alt yüz düz. Kapak eteği gövdeye girer, tık diye oturur.";
         setView("izo");
       } else if (name === "patlak") {
         leadEl.textContent = "Kapak ve gövde ayrı. Ekran kapakta, işlemci gövde tabanında.";
         setView("izo");
       } else if (name === "takma") {
-        leadEl.textContent = "Kapak ayrıyken ekran arkadan raya kayar, pin kenarı rafa oturur. Sonra kapak gövdeye kilitlenir.";
+        leadEl.textContent = "Kapak ayrıyken ekran, pinleri altta, arkadan kanala kayar ve rafa oturur. Gövde kapanınca yan dayanaklar kartı tutar.";
         setView("yan");
       } else {
-        leadEl.textContent = "Kasa saydam. Etek birleşimi ve iç yerleşim görünür.";
-        setView("yan");
+        leadEl.textContent = "Ön kapak arkadan. Kilit eteği kapakla tek parça, arada boşluk yok.";
+        setView("kilit");
       }
     }
 
@@ -220,6 +321,7 @@
       }
       if (name === "alt") camera.position.set(32, cy + 12, -110);
       if (name === "izo") camera.position.set(78, cy + 112, 72);
+      if (name === "kilit") camera.position.set(80, cy - 90, 62);
       controls.target.set(0, cy, cz);
       controls.update();
       controls.enableDamping = damp;
@@ -227,11 +329,13 @@
     }
 
     Promise.all([
-      loadStl("./cad/output/kedi/Kedi_Cover.stl?v=11", matCover),
-      loadStl("./cad/output/kedi/Kedi_Main.stl?v=11", matMain),
-      loadStl("./models/esp32-c3-supermini.stl?v=11", matEsp),
-      fetch("./cad/output/kedi/kedi_meta.json?v=11").then((r) => r.json()),
-    ]).then(([cover, main, esp, meta]) => {
+      loadStl("./cad/output/kedi/Kedi_Cover.stl?v=17", matCover),
+      loadStl("./cad/output/kedi/Kedi_Main.stl?v=17", matMain),
+      loadStl("./models/esp32-c3-supermini.stl?v=17", matEsp),
+      fetch("./cad/output/kedi/kedi_meta.json?v=17").then((r) => r.json()),
+      ...["Cover_kesitX", "Main_kesitX", "Cover_kesitZ", "Main_kesitZ"].map((n) =>
+        loader.loadAsync(`./cad/output/kedi/Kedi_${n}.stl?v=17`)),
+    ]).then(([cover, main, esp, meta, coverX, mainX, coverZ, mainZ]) => {
       G.cover.add(cover);
       G.main.add(main);
       const seat = (meta.measured.seat_z && meta.measured.seat_z > 6)
@@ -253,7 +357,10 @@
       );
       G.esp.add(esp);
 
-      setPose("birlesik");
+      anim = createAssembly({ scene, camera, controls, G, meta,
+        parts: { cover, main, pinMat: matPin, coverX, mainX, coverZ, mainZ }, labelRoot: document.getElementById("tags") });
+      window.__kedi.anim = anim;
+      setPose(location.hash === "#takma" ? "takma" : "birlesik");
       const a = meta.measured.assembled;
       const w = meta.measured.window;
       statusEl.textContent =
@@ -275,6 +382,7 @@
       camera.aspect = innerWidth / innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(innerWidth, innerHeight);
+      frame();
     });
 
     const pickEl = document.getElementById("pick");
@@ -308,6 +416,7 @@
     });
     renderer.domElement.addEventListener("pointerup", (e) => {
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+      if (anim && anim.state.active) return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -329,9 +438,14 @@
     });
 
     window.__kedi = { camera, controls, scene, G, getPick: () => lastPick };
-    (function tick() {
+    let last = performance.now();
+    (function tick(now = last) {
       requestAnimationFrame(tick);
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      if (anim && anim.state.active) syncAnim(anim.tick(dt));
       controls.update();
+      if (anim && anim.state.active) anim.placeLabels(innerWidth, innerHeight);
       renderer.render(scene, camera);
     })();
   </script>

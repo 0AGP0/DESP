@@ -31,7 +31,7 @@ Kurallar:
 - Unvan, kurum, alan ve vardiya serbesttir; kişilik ton kapısı yoktur.
 - shift: gündüz, gece veya esnek.
 - Gerçek şirket/marka kopyalama; distopya/gözetim cehennemi varsayılanı yok.
-- avoid listesindeki title/employer/field değerlerini tekrarlama.
+- Diğer kişilerin meslekleri bağlamdır. Aynı işi paylaşabilirsin. Görevin ve işe yaklaşımın kişinin hayatından doğsun.
 - tier_names tam 5 basamak (junior → zirve), Türkçe, kısa.
 - description: mesleğin ne olduğu ve gün içinde ne yaptığı, 1–2 sade cümle (max 190 karakter).
 - fit_reason: kişi → bu iş, max 120 karakter, Türkçe.
@@ -41,6 +41,10 @@ Kurallar:
 Çıktı:
 {"title":str,"employer":str,"field":str,"description":str,"shift":"gündüz|gece|esnek",
  "tier_names":[str,str,str,str,str],"skill_name":str,"fit_reason":str}
+"""
+
+CHOICE_NOTE = """
+- instruction alanı varsa karakterin kendi isteğidir; yeni mesleği ona göre kur. memory karakterin anıları ve çıkardığı derslerdir.
 """
 
 CAREER_REVIEW_SYSTEM = """Sen DESP karakterisin. Doğum gününde işini gözden geçiriyorsun.
@@ -113,12 +117,6 @@ def parse_llm_career(
         return None
     if not isinstance(names, list) or len(names) < 5:
         return None
-    # avoid: tam aynı title veya employer tekrarı
-    for a in avoid or []:
-        if title.lower() == str(a.get("title", "")).lower():
-            return None
-        if employer.lower() == str(a.get("employer", "")).lower() and field.lower() == str(a.get("field", "")).lower():
-            return None
     c = empty_career()
     c.update({
         "status": "employed",
@@ -167,7 +165,7 @@ def performance(illness: float, depression: float, mood: float, sleep_work_mult:
     return perf * max(0.3, min(1.0, sleep_work_mult))
 
 
-def apply_work_day(career: dict, hours: float, perf: float) -> dict[str, Any]:
+def apply_work_day(career: dict, hours: float, perf: float, count_day: bool = True) -> dict[str, Any]:
     """Çalışma günü: ücret, XP, olası terfi, düşük verim sayacı. career'ı yerinde günceller."""
     out: dict[str, Any] = {"earned": 0, "promoted": False, "fired": False, "new_title": "", "xp_gain": 0.0}
     if career.get("status") != "employed" or hours <= 0:
@@ -185,6 +183,8 @@ def apply_work_day(career: dict, hours: float, perf: float) -> dict[str, Any]:
         career["tier"] = new_tier
         out["promoted"] = True
         out["new_title"] = title_for_tier(career)
+    if not count_day:
+        return out
     if perf < PERF_FIRE_THRESHOLD:
         career["low_perf_days"] = int(career.get("low_perf_days", 0)) + 1
     else:

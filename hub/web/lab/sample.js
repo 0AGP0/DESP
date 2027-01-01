@@ -35,7 +35,7 @@ window.DESP_SAMPLE = {
   debt: 0,
   invested: 1200,
   rentDue: 4,
-  rentAmount: 5000,
+  rentAmount: 2000,
   rentOverdue: 0,
   room: "Salon",
   doing: "Arkadaşlarla yazışıyor",

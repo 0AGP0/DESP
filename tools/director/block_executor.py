@@ -14,6 +14,7 @@ from typing import Any
 import agenda_model as agm
 import media_model as medm
 import out_places as outp
+import sleep_model as slm
 import world_sim as ws
 
 _EAT_CLAIM_RE = re.compile(r"yiyor|yedi|içiyor|içti|afiyet", re.IGNORECASE)
@@ -69,6 +70,7 @@ ATOM_TR = {
     "dis_fircala": "diş fırçalama", "cilt_bakim": "cilt bakımı",
     "tirnak_kes": "tırnak", "lavabo_temizle": "lavabo silme",
     "disari": "dışarı",
+    "dans": "dans", "egzersiz": "egzersiz", "yoga": "yoga", "enstruman": "enstrüman",
 }
 
 ACTIVITY_KIND = {
@@ -104,7 +106,7 @@ def surf_step_lines(pack: dict | None) -> list[str]:
     out: list[str] = []
     if not isinstance(pack, dict):
         return out
-    for line in (pack.get("surf_lines") or [])[:6]:
+    for line in (pack.get("surf_lines") or []):
         t = str(line or "").strip()
         if t:
             out.append(t)
@@ -128,6 +130,76 @@ def _episode_ref(block_id: str) -> str:
     if len(parts) == 2 and parts[1].isdigit():
         return f"blk_{parts[1]}"
     return f"blk_{block_id}"
+
+
+def meal_choice(ag_w: dict, day: str, b: dict) -> tuple[str, str, str]:
+    """(öğün, yemek adı, lokanta). Intent SSOT; saat yalnız serbest "meal"/yemek için."""
+    intent = str(b.get("intent") or "").lower()
+    s = int(b.get("start_min") or 0)
+    if intent in ("kahvalti",):
+        slot = "kahvalti"
+    elif intent in ("oglen_yemegi", "oglen"):
+        slot = "oglen_yemegi"
+    elif intent in ("aksam_yemegi", "aksam"):
+        slot = "aksam_yemegi"
+    elif s < 660:
+        slot = "kahvalti"
+    elif s < 960:
+        slot = "oglen_yemegi"
+    else:
+        slot = "aksam_yemegi"
+    daily = (ag_w.get("media") or {}).get("daily_details") or {}
+    m_name = ""
+    rest_name = ""
+    if daily.get("day") == day:
+        m_name = daily.get(
+            "breakfast" if slot == "kahvalti"
+            else ("lunch" if slot == "oglen_yemegi" else "dinner")
+        ) or ""
+        rest_name = daily.get("restaurant") or ""
+    return slot, m_name, rest_name
+
+
+def life_surf_lines(out_root: Path, day: str, aid: str, start_min: int) -> list[str]:
+    """Gezinme içeriği tek kartta: başlık + adımlar."""
+    sp = Path(out_root) / day / aid / f"session_{int(start_min):04d}.json"
+    try:
+        pack = json.loads(sp.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(pack, dict):
+        return []
+    hud = str(pack.get("hud_line") or "").strip()
+    steps = surf_step_lines(pack)
+    return ([hud] if hud and hud not in steps else []) + steps
+
+
+def _log_wake(social: Any, aid: str, day: str, agenda: dict, run: dict, seen: set) -> bool:
+    ref = f"wake_{int(run['end'])}"
+    if ref in seen:
+        return False
+    slept = int(run["end"]) - slm.run_start(agenda, run)
+    social.add_episode(
+        aid, day, min(1439, int(run["end"])), "sleep", "Uyandı",
+        room="Yatak", ref=ref, lines=[f"{slm.duration_text(slept)} uyudu"],
+    )
+    seen.add(ref)
+    return True
+
+
+def log_due_wakes(social: Any, aid: str, day: str, agenda: dict | None, minute: int) -> bool:
+    """Uyanış, aynı dakikadaki diğer olaylardan önce yazılır."""
+    if not slm.is_life_agenda(agenda):
+        return False
+    due = [r for r in slm.sleep_runs(agenda) if r["closed"] and r["end"] <= minute
+           and (agenda.get("adopted_min") is None or r["end"] >= int(agenda["adopted_min"]))]
+    if not due:
+        return False
+    seen = {e.get("ref") for e in (social.get_agent(aid).get("episodes") or []) if e.get("day") == day}
+    changed = False
+    for r in due:
+        changed = _log_wake(social, aid, day, agenda, r, seen) or changed
+    return changed
 
 
 def execute_due_blocks(
@@ -166,7 +238,12 @@ def execute_due_blocks(
             if agm.activity_of(b, catalog) == "work"
         ]
         first_work_bid = work_bids[0] if work_bids else None
-        last_work_bid = work_bids[-1] if work_bids else None
+        life = slm.is_life_agenda(agenda)
+        floor = (arrived_min or {}).get(aid)
+        runs: list[dict] = []
+        if life:
+            floor = agenda.get("adopted_min")
+            runs = slm.sleep_runs(agenda)
 
         for b in blocks:
             try:
@@ -175,12 +252,34 @@ def execute_due_blocks(
                 continue
             if s < 0 or s > minute:
                 continue
-            if arrived_min and aid in arrived_min:
+            if life:
+                for r in runs:
+                    if r["closed"] and r["end"] <= s and (floor is None or r["end"] >= int(floor)):
+                        if _log_wake(social, aid, day, agenda, r, seen):
+                            changed = True
+            if floor is not None:
                 dur = int(b.get("dur_min", 30) or 30)
-                if s + dur <= int(arrived_min[aid]):
+                if s + dur <= int(floor):
                     continue
             bid = _bid(day, aid, b)
             ref = _episode_ref(bid)
+            if life and slm.is_sleep_block(b):
+                run = next((r for r in runs if r["start"] <= s < max(r["end"], r["start"] + 1)), None)
+                # Günlükte yalnız uykuya dalış ve uyanış.
+                if run is not None and (run["start"] != s or slm.run_start(agenda, run) < 0):
+                    continue
+            if life and (ref in seen or bid in seen_bids):
+                if agm.surf_allowed(b) and f"surf:{bid}" not in seen:
+                    steps = life_surf_lines(out_root, day, aid, s)
+                    for ep in ag_soc.get("episodes") or []:
+                        if steps and ep.get("day") == day and ep.get("ref") == ref:
+                            have = list(ep.get("lines") or [])
+                            if not ep.get("channel") and steps[0] not in have:
+                                ep["lines"] = have + steps
+                                ep["channel"] = agm.surf_channel(b)
+                                changed = True
+                            break
+                continue
             if ref in seen or bid in seen_bids:
                 # Sabah yazılmış gezinme satırı adımları boş kalmış olabilir.
                 if b.get("ai") == "surf":
@@ -207,39 +306,25 @@ def execute_due_blocks(
             meal_mode = ""
             meal_res: dict[str, Any] = {}
             if activity == "meal":
-                # Intent SSOT; saat yalnız serbest "meal"/yemek için
-                if intent in ("kahvalti",):
-                    slot = "kahvalti"
-                elif intent in ("oglen_yemegi", "oglen"):
-                    slot = "oglen_yemegi"
-                elif intent in ("aksam_yemegi", "aksam"):
-                    slot = "aksam_yemegi"
-                elif s < 660:
-                    slot = "kahvalti"
-                elif s < 960:
-                    slot = "oglen_yemegi"
-                else:
-                    slot = "aksam_yemegi"
-                m_name = ""
-                rest_name = ""
-                if daily.get("day") == day:
-                    m_name = daily.get(
-                        "breakfast" if slot == "kahvalti"
-                        else ("lunch" if slot == "oglen_yemegi" else "dinner")
-                    ) or ""
-                    rest_name = daily.get("restaurant") or ""
+                slot, m_name, rest_name = meal_choice(ag_w, day, b)
                 # Sipariş damgası: blok hâlâ sürüyorsa plan saati; kaçırılmışsa şimdi
                 try:
                     dur = int(b.get("dur_min") or 0)
                 except (TypeError, ValueError):
                     dur = 0
                 order_min = int(s) if int(s) <= int(minute) else int(minute)
-                ag_w["_meal_order_minute"] = order_min
-                meal_res = world.consume_or_order_meal(
-                    aid, day, slot, meal_name=m_name, restaurant=rest_name,
-                    traits=by_id[aid].get("traits"),
-                )
-                ag_w.pop("_meal_order_minute", None)
+                if life:
+                    meal_res = world.start_life_meal(
+                        aid, day, int(minute), s, s + dur, slot, m_name, rest_name,
+                        traits=by_id[aid].get("traits"),
+                    )
+                else:
+                    ag_w["_meal_order_minute"] = order_min
+                    meal_res = world.consume_or_order_meal(
+                        aid, day, slot, meal_name=m_name, restaurant=rest_name,
+                        traits=by_id[aid].get("traits"),
+                    )
+                    ag_w.pop("_meal_order_minute", None)
                 ep_lines.extend(meal_res.get("lines") or [])
                 meal_changed = True
                 meal_mode = str(meal_res.get("mode") or "")
@@ -251,13 +336,21 @@ def execute_due_blocks(
 
             # Surf child: work+surf → satırlar iş episode'una; ayrı surf episode yok
             surf_child = False
-            if b.get("ai") == "surf" and activity == "work":
+            channel = None
+            steps: list[str] = []
+            if life:
+                if agm.surf_allowed(b):
+                    steps = life_surf_lines(out_root, day, aid, s)
+                    if steps:
+                        ep_lines.extend(steps)
+                        channel = agm.surf_channel(b)
+            elif b.get("ai") == "surf" and activity == "work":
                 surf_child = True
                 sp = out_root / day / aid / f"session_{s:04d}.json"
                 if sp.is_file():
                     try:
                         pack = json.loads(sp.read_text(encoding="utf-8"))
-                        for line in (pack.get("surf_lines") or [])[:6]:
+                        for line in (pack.get("surf_lines") or []):
                             t = str(line or "").strip()
                             if t:
                                 ep_lines.append(t)
@@ -266,22 +359,6 @@ def execute_due_blocks(
             elif b.get("ai") == "surf" and activity == "leisure":
                 # Ayrı gezinme episode içeriği
                 ep_lines.extend(load_surf_step_lines(out_root, day, aid, s))
-
-            # Günlük performans: day_summary ayrı episode (son work bloğunda bir kez tetik)
-            if activity == "work" and last_work_bid == bid:
-                ws_sum = ag_w.get("last_work_summary") or {}
-                if ws_sum.get("day") == day:
-                    day_ref = f"day_work:{day}"
-                    if day_ref not in seen:
-                        social.add_episode(
-                            aid, day, int(s) if int(s) <= int(minute) else int(minute), "is",
-                            f"Günlük performans: %{ws_sum.get('perf_pct', 100)} · "
-                            f"{ws_sum.get('hours', 0)} sa · +{ws_sum.get('earned_net', 0)} ₺",
-                            room=ws.room_for_block(b, catalog),
-                            ref=day_ref,
-                            block_id=day_ref,
-                        )
-                        seen.add(day_ref)
 
             if activity == "out":
                 place = str(b.get("place") or "").strip()
@@ -318,10 +395,20 @@ def execute_due_blocks(
             else:
                 text = "Etkinlik"
 
+            if life and activity == "sleep":
+                text = "Uykuya daldı"
+                if blk_note:
+                    ep_lines.append(blk_note)
             if meal_mode == "order_delivery":
                 said = next((ln for ln in ep_lines if str(ln).startswith("Dışardan söyledi")), "")
-                if not blk_note or _meal_note_claims_eating(blk_note):
+                if life or not blk_note or _meal_note_claims_eating(blk_note):
                     text = said or "Dışarıdan yemek söyledi"
+            elif meal_mode == "waiting":
+                text = "Yemeğini bekliyor"
+            elif meal_mode == "eaten":
+                text = "Yemek molası"
+            elif meal_mode == "delivered":
+                text = "Yemeğini yedi"
             elif meal_mode == "stock":
                 ate = next((ln for ln in ep_lines if str(ln).startswith("Stoktan yedi")), "")
                 eaten = str(meal_res.get("item") or "")
@@ -334,6 +421,9 @@ def execute_due_blocks(
             for ln in ep_lines:
                 s_ln = str(ln or "").strip()
                 if not s_ln:
+                    continue
+                if s_ln in steps:
+                    cleaned.append(s_ln)  # gezinme metni yazıldığı gibi kalır
                     continue
                 if s_ln.casefold() == title_l:
                     continue
@@ -352,6 +442,7 @@ def execute_due_blocks(
                 aid, day, stamp, kind, text, room=room, ref=ref, lines=ep_lines or None,
                 block_id=bid,
                 parent_block_id=bid if surf_child else None,
+                **({"channel": channel, "whole_lines": True} if channel else {}),
             )
             for fin in m_res.get("finished") or []:
                 if fin.get("kind") == "book":

@@ -2,7 +2,7 @@
 """L1 — Uyku muhasebesi (§13.3). AI yatış ve uyanış saatini seçer; host sonucu hesaplar.
 
 Kurallar:
-- Yatış saati: ajandadaki en geç `intent="sleep"` bloğunun başlangıcı.
+- Yatış saati: gece uykusunun ilk parçasının başlangıcı.
   Mutlak güvenlik 18:00–23:59; asıl kapı kişilik `sleep_pref_min` ± 90 dk.
 - Uyanış: ajandadaki en erken bloğun başlangıcı; `wake_pref_min` ± 90 dk.
 - Yatakta geçen süre: (1440 − dünkü_yatış) + bugünkü_uyanış, [0, 960] ile sınırlı.
@@ -110,10 +110,206 @@ def first_awake_min(agenda: dict | None) -> int | None:
     return min(starts) if starts else None
 
 
+SLEEP_JOIN_GAP = 30           # arada uyanık blok yoksa bu kadar boşluk aynı uykudur
+MAIN_SLEEP_MIN = 150          # gece yarısından sonra başlayan uyku en az bu kadar sürerse ana uykudur
+NIGHT_BREAK_MAX = 60          # gece kısa kalkıp yeniden yatmak aynı gecedir
+MAIN_SLEEP_DEADLINE = 1200    # 20:00'ye kadar ana uyku yoksa gece yine de kapanır
+
+
+def is_life_agenda(agenda: dict | None) -> bool:
+    """Gün içinde parça parça yazılan yaşam planı."""
+    return isinstance(agenda, dict) and bool(agenda.get("life"))
+
+
+def _spans(agenda: dict | None) -> list[tuple[int, int, dict]]:
+    out = []
+    for b in (agenda or {}).get("blocks") or []:
+        if not isinstance(b, dict):
+            continue
+        start = _block_start_min(b)
+        if start is None:
+            continue
+        try:
+            dur = int(b.get("dur_min") or 0)
+        except (TypeError, ValueError):
+            dur = 0
+        out.append((start, start + max(0, dur), b))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def sleep_runs(agenda: dict | None) -> list[dict]:
+    """Arka arkaya uyku parçalarını tek uykuda toplar: [{start, end, first, last, closed}].
+
+    closed: uykudan sonra uyanık bir blok var.
+    """
+    runs: list[dict] = []
+    cur: dict | None = None
+    for start, end, b in _spans(agenda):
+        if is_sleep_block(b):
+            if cur is not None and start - cur["end"] <= SLEEP_JOIN_GAP:
+                cur["end"] = max(cur["end"], end)
+                cur["last"] = b
+                continue
+            cur = {"start": start, "end": end, "first": b, "last": b, "closed": False}
+            runs.append(cur)
+        elif cur is not None:
+            cur["closed"] = True
+            cur = None
+    return runs
+
+
+def trailing_sleep(agenda: dict | None) -> dict | None:
+    """Gün uykuyla bitiyorsa o uyku."""
+    runs = sleep_runs(agenda)
+    if runs and not runs[-1]["closed"]:
+        return runs[-1]
+    return None
+
+
+def sleep_carry(agenda: dict | None) -> int:
+    """Dünden süren uykunun gece yarısından önceki dakikası."""
+    carry = (agenda or {}).get("sleep_carry")
+    if not isinstance(carry, dict):
+        return 0
+    try:
+        return max(0, int(carry.get("min") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def life_asleep(agenda: dict | None, minute: int) -> bool:
+    """Yaşam planında uyku. Blok dışı dakika yalnız süren uykunun devamıysa uykudur."""
+    prev = None
+    for start, end, b in _spans(agenda):
+        if start <= minute < end:
+            return is_sleep_block(b)
+        if end <= minute:
+            prev = (end, b)
+        elif start > minute:
+            if prev is None:
+                return bool(sleep_carry(agenda)) and is_sleep_block(b)
+            return is_sleep_block(prev[1]) and is_sleep_block(b) and start - prev[0] <= SLEEP_JOIN_GAP
+    return bool(prev and is_sleep_block(prev[1]))
+
+
+def life_run_at(agenda: dict | None, minute: int) -> dict | None:
+    """O dakikada süren uyku."""
+    if not life_asleep(agenda, minute):
+        return None
+    runs = sleep_runs(agenda)
+    cur = None
+    for r in runs:
+        if r["start"] <= minute:
+            cur = r
+    return cur or (runs[0] if runs else None)
+
+
+def run_start(agenda: dict | None, run: dict) -> int:
+    """Uykunun gerçek başı; dünden sürüyorsa eksi dakika."""
+    carry = sleep_carry(agenda)
+    if carry and run["start"] <= SLEEP_JOIN_GAP:
+        return -carry
+    return int(run["start"])
+
+
+def main_sleep(agenda: dict | None, carry: int, minute: int | None = None) -> dict | None:
+    """Bugün biten ana uyku: {bedtime, wake, tib}. Henüz bitmediyse None.
+
+    carry: dünden gece yarısına kadar uyunan dakika. minute None ise gün kapanmıştır.
+    """
+    spans = _spans(agenda)
+    if not spans:
+        return None
+    runs = sleep_runs(agenda)
+    groups: list[dict] = []
+    if carry > 0:
+        groups.append({"start": -carry, "end": 0, "tib": carry, "closed": True})
+    for r in runs:
+        length = r["end"] - r["start"]
+        if groups and r["start"] - groups[-1]["end"] <= NIGHT_BREAK_MAX:
+            g = groups[-1]
+            if g["start"] < 0 and g["end"] == 0 and r["start"] <= SLEEP_JOIN_GAP:
+                length += r["start"]
+            g["end"] = r["end"]
+            g["tib"] += length
+            g["closed"] = r["closed"]
+            continue
+        groups.append({"start": r["start"], "end": r["end"], "tib": length, "closed": r["closed"]})
+
+    now = DAY_MIN if minute is None else int(minute)
+
+    def settled(g: dict) -> bool:
+        if not g["closed"] or g["end"] > now:
+            return False
+        # Kısa kalkış olabilir: yeterince uyunmadıysa yeniden yatmasını bekle.
+        if g["tib"] < MAIN_SLEEP_MIN and minute is not None and now - g["end"] <= NIGHT_BREAK_MAX:
+            return False
+        return True
+
+    def out(g: dict) -> dict:
+        wake = int(g["end"])
+        if g["start"] < 0 and wake == 0:
+            wake = int(spans[0][0])
+        return {"bedtime": int(g["start"]) % DAY_MIN, "wake": wake, "tib": int(_clamp(g["tib"], 0, TIB_CAP)),
+                "start": int(g["start"]), "end": int(g["end"])}
+
+    if groups and groups[0]["start"] < 0:
+        g = groups[0]
+        if settled(g):
+            return out(g)
+        if minute is not None:
+            return None
+        return out(g)
+    if minute is None:
+        groups = [g for g in groups if g["closed"] or g["start"] < BEDTIME_MIN]
+    for g in groups:
+        if g["tib"] >= MAIN_SLEEP_MIN:
+            if settled(g) or minute is None:
+                return out(g)
+            return None
+    if minute is not None and now < MAIN_SLEEP_DEADLINE:
+        return None
+    if any(not g["closed"] for g in groups) and minute is not None:
+        return None
+    done = [g for g in groups if g["closed"]]
+    if done:
+        return out(max(done, key=lambda g: g["tib"]))
+    return {"bedtime": None, "wake": int(spans[0][0]), "tib": 0, "start": 0, "end": 0}
+
+
+def life_naps(agenda: dict | None, main: dict | None = None) -> int:
+    """Ana uyku ve bu geceki uyku dışındaki kısa uykular."""
+    total = naps_minutes(agenda)
+    extra = 0
+    for r in sleep_runs(agenda):
+        if not r["closed"] or extra >= NAP_MAX_COUNT or r["start"] in (main or {}).get("credited_runs", []):
+            continue
+        if main and main.get("tib") and r["start"] < main["end"] and r["end"] > main["start"]:
+            continue
+        total += min(NAP_CAP_PER_BLOCK * 2, r["end"] - r["start"])
+        extra += 1
+    return total
+
+
+def duration_text(minutes: int | float) -> str:
+    h, m = divmod(max(0, int(round(float(minutes or 0)))), 60)
+    if h and m:
+        return f"{h} saat {m} dakika"
+    return f"{h} saat" if h else f"{m} dakika"
+
+
 def sleep_window(agenda: dict | None) -> dict | None:
     """Ajandadan yatış/uyanış saatlerini çıkarır. Bu gece yatışı yoksa None."""
     if not agenda:
         return None
+    if is_life_agenda(agenda):
+        wake = first_awake_min(agenda)
+        run = trailing_sleep(agenda)
+        if wake is None or run is None or run["start"] < int(wake):
+            return None
+        bedtime = int(run["start"])
+        return {"bedtime": bedtime, "wake": int(wake), "awake_min": max(0, bedtime - int(wake))}
     blocks = agenda.get("blocks") or []
     sleep_starts = []
     for b in blocks:
@@ -129,6 +325,11 @@ def sleep_window(agenda: dict | None) -> dict | None:
     if not night_sleeps:
         return None
     bedtime = max(night_sleeps)
+    # Arka arkaya parçalar tek uykudur: yatış ilk parçanın başı.
+    for run in sleep_runs(agenda):
+        if run["start"] <= bedtime <= run["end"] and run["start"] >= int(wake):
+            bedtime = int(run["start"])
+            break
     return {"bedtime": bedtime, "wake": int(wake), "awake_min": max(0, bedtime - int(wake))}
 
 

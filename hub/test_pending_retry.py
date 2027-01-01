@@ -553,7 +553,7 @@ class DayPlanLockTests(unittest.TestCase):
         """Geç planda birikim hedefi günlüğe yazılır."""
         self.s.tick_now(datetime(2026, 11, 29, 14, 0))
         ag = self.s.world.get_agent(self.AID)
-        ag["money"] = 20000
+        ag["money"] = 19000  # Kira sonrası 17.000 kalır, 18.000 için birikim gerekir.
         ag["debt"] = 0
         ag["rent_overdue_days"] = 0
         ag["rent_due_in_days"] = 3

@@ -417,7 +417,7 @@ def validate_playable(agenda: dict, catalog: dict[str, dict]) -> list[str]:
         is_out = outp.is_out_block(b)
         if is_out:
             out_n += 1
-            errs.extend(outp.validate_out_block(b, pref))
+            errs.extend(outp.validate_out_block(b, pref, outp.LIFE_DUR_LO, outp.LIFE_DUR_HI))
             for a in atoms:
                 if a not in catalog:
                     errs.append(f"{pref}:unknown_atom:{a}")
@@ -448,8 +448,6 @@ def validate_playable(agenda: dict, catalog: dict[str, dict]) -> list[str]:
             covered.append((start, start + dur, i))
             if start + dur > 1440:
                 errs.append(f"{pref}:past_midnight")
-    if out_n > outp.MAX_OUT_BLOCKS_PER_DAY:
-        errs.append(f"rule:too_many_out:{out_n}")
     covered.sort()
     for j in range(1, len(covered)):
         if covered[j][0] < covered[j - 1][1]:

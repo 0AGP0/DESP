@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "atoms": [
     {
       "id": "uyu",
@@ -444,6 +444,64 @@
       "relief": {
         "energy": 8,
         "fun": 25
+      },
+      "role": "primary"
+    },
+    {
+      "id": "dans",
+      "label": "dans",
+      "verb": "StandUse",
+      "spot": "Table",
+      "prop": "None",
+      "wait_ms": 8000,
+      "family": 5,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "impulsivity",
+        "resilience"
+      ],
+      "relief": {
+        "fun": 40,
+        "energy": 6
+      },
+      "role": "primary"
+    },
+    {
+      "id": "yoga",
+      "label": "yoga",
+      "verb": "StandUse",
+      "spot": "Table",
+      "prop": "None",
+      "wait_ms": 10000,
+      "family": 5,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "resilience"
+      ],
+      "relief": {
+        "fun": 28,
+        "energy": 10
+      },
+      "role": "primary"
+    },
+    {
+      "id": "enstruman",
+      "label": "enstruman",
+      "verb": "SitUse",
+      "spot": "Sofa",
+      "prop": "None",
+      "wait_ms": 14000,
+      "family": 3,
+      "tod": "Fun",
+      "ai": "none",
+      "traits_boost": [
+        "resilience"
+      ],
+      "relief": {
+        "fun": 42,
+        "social": 6
       },
       "role": "primary"
     },

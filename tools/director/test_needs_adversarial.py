@@ -360,9 +360,8 @@ class HardReliefAdversarial(Base):
         a = self.w.apply_body_interrupt_relief(self.aid, d2, 8, agenda=ag_day)
         self.assertEqual(a, ["hunger_hard_relief"])
 
-    @unittest.expectedFailure
     def test_stale_since_after_unobserved_recovery_does_not_skip_wait(self) -> None:
-        """P2 (bilinen): relief sonrası veto-dışı gözlem yoksa since bayat kalır.
+        """Açlık giderildiğinde eski bekleme süresi hemen sıfırlanır.
 
         Relief → hunger 41 → (uzun catch-up, relief çağrısı yok) → hunger 20.
         Yeni veto epizodu 12 dk beklemeli; bayat since anında relief tetikler.
@@ -472,13 +471,12 @@ class DmCreditAdversarial(Base):
             )
         self.assertEqual(roles, {"sender", "recipient"})
 
-    def test_messaging_hook_runs_after_tone_adjust_and_guarded_by_world(self) -> None:
+    def test_messaging_hook_guarded_by_world(self) -> None:
         src = (HERE / "messaging.py").read_text(encoding="utf-8")
-        i_hook = src.index("apply_dm_need_credit")
-        i_adj = src.index("pers.adjust_dm_tone")
-        self.assertGreater(i_hook, i_adj, "kanca ton ayarından sonra olmalı")
-        window = src[i_hook - 400:i_hook]
-        self.assertIn("self.world is not None", window)
+        self.assertNotIn("adjust_dm_tone", src)
+        for part in src.split("apply_dm_need_credit")[:-1]:
+            window = part[-900:]
+            self.assertTrue("self.world is not None" in window or "self.world is None" in window)
 
 
 # ---------------------------------------------------------------------------

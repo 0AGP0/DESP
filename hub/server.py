@@ -301,6 +301,8 @@ def make_handler(
             last_sleep = ag.get("last_sleep")
             win = slm.sleep_window(agenda) if agenda else None
             asleep_now = bool(win is not None and slm.in_night_window(int(live_min), win))
+            if slm.is_life_agenda(agenda):
+                asleep_now = slm.life_asleep(agenda, int(live_min))
             if not asleep_now and agenda is None:
                 asleep_now = scheduler.continuity_asleep(ag.get("agent_id") or "", int(live_min))
             if asleep_now:
@@ -337,6 +339,16 @@ def make_handler(
                 adir = scheduler.out_root / day / agent_id
                 if not adir.exists():
                     continue
+                day_agenda = scheduler.today_agenda(agent_id) if day == live_day else None
+                if day_agenda is None:
+                    day_agenda = scheduler._load_agenda_file(agent_id, day)
+                live_surf = None
+                if slm.is_life_agenda(day_agenda):
+                    import agenda_model as agm
+                    live_surf = {
+                        int(b.get("start_min") or 0) for b in day_agenda.get("blocks") or []
+                        if agm.surf_allowed(b)
+                    }
                 for p in sorted(adir.glob("session_*.json")):
                     try:
                         obj = json.loads(p.read_text(encoding="utf-8"))
@@ -344,6 +356,8 @@ def make_handler(
                         continue
                     start = lv.surf_start_minute(p.name, obj if isinstance(obj, dict) else None)
                     if day == live_day and start is not None and start > now_min:
+                        continue
+                    if live_surf is not None and start not in live_surf:
                         continue
                     if p.name.endswith(".pending.json"):
                         done = p.with_name(p.name[: -len(".pending.json")] + ".json")
@@ -361,7 +375,10 @@ def make_handler(
                         })
                         continue
                     # Başlangıç dakikası: arayüzde oturumun saati (gelecekteki oturumlar zaten süzüldü)
-                    packs.append({**obj, "day": obj.get("day") or day, "start_min": start})
+                    row = {**obj, "day": obj.get("day") or day, "start_min": start}
+                    if live_surf is not None:
+                        row["in_block"] = True
+                    packs.append(row)
             return packs
 
         def do_HEAD(self):
@@ -476,7 +493,11 @@ def make_handler(
                 if access != "admin":
                     self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
                     return
-                self._send_json(scheduler.admin_overview(public_host=resolved_public_host))
+                overview = scheduler.admin_overview(public_host=resolved_public_host)
+                manifest = fwota.load_manifest()
+                if manifest and fwota.ota_base_url().startswith("https://"):
+                    overview["firmware"] = {k: manifest[k] for k in ("fw", "sha256", "size")}
+                self._send_json(overview)
                 return
 
             if path == "/api/admin/claims":
@@ -526,8 +547,14 @@ def make_handler(
                         today_ctx["weather"] = calm.weather_for_day(
                             day, today_ctx.get("season")
                         )
-                    weekly = calm.public_world_slot(cal.get("weekly_event"), cal)
-                    daily = calm.public_world_slot(cal.get("daily_bulletin"), cal)
+                    free = bool(scheduler.world.data.get("self_directed"))
+                    slot = calm.public_world_slot_open if free else calm.public_world_slot
+                    weekly = slot(cal.get("weekly_event"), cal)
+                    daily = slot(cal.get("daily_bulletin"), cal)
+                    news = list(cal.get("news") or [])[-20:]
+                    if free:
+                        news = [{**n, "chips": calm.real_chips(n.get("chips"))} if isinstance(n, dict) else n
+                                for n in news]
                     self._send_json({
                         "day": day,
                         "calendar": today_ctx,
@@ -535,7 +562,7 @@ def make_handler(
                         "weekly_event": weekly,
                         "daily_bulletin": daily,
                         "active_event": weekly,  # alias
-                        "news": list(cal.get("news") or [])[-20:],
+                        "news": news,
                         "market": eco.get("market"),
                         "inflation_shock": cal.get("inflation_shock", 0),
                         "outage": bool(cal.get("outage")),
@@ -599,16 +626,10 @@ def make_handler(
                         oid = other["agent_id"]
                         if oid == aid:
                             continue
-                        p = scheduler.social.get_pair(aid, oid)
                         bonds.append({
                             "peer": oid,
                             "peer_name": other.get("name", ""),
-                            "bond": int(p["bond"]),
-                            "stage": ss.bond_stage(int(p["bond"])),
-                            "note": scheduler.social.get_bond_note(aid, oid, include_meta=False),
-                            "open_loops": scheduler.social.open_loop_topics(aid, oid),
-                            "relationship_title": p.get("relationship_title"),
-                            "conflict": bool(p.get("conflict") and not (p.get("conflict") or {}).get("resolved_day")),
+                            **scheduler.social.relation_view(aid, oid),
                         })
                     norm_t = pers.normalize_traits(c.get("traits"))
                     ident = pers.identity_for_api(
@@ -713,16 +734,10 @@ def make_handler(
                         oid = other["agent_id"]
                         if oid == aid:
                             continue
-                        p = scheduler.social.get_pair(aid, oid)
                         bonds.append({
                             "peer": oid,
                             "peer_name": other.get("name", ""),
-                            "bond": int(p["bond"]),
-                            "stage": ss.bond_stage(int(p["bond"])),
-                            "note": scheduler.social.get_bond_note(aid, oid, include_meta=False),
-                            "open_loops": scheduler.social.open_loop_topics(aid, oid),
-                            "relationship_title": p.get("relationship_title"),
-                            "conflict": bool(p.get("conflict") and not (p.get("conflict") or {}).get("resolved_day")),
+                            **scheduler.social.relation_view(aid, oid),
                         })
                     bonds.sort(key=lambda x: -abs(int(x.get("bond") or 0)))
                     norm_t = pers.normalize_traits(c.get("traits"))
@@ -780,6 +795,8 @@ def make_handler(
                         "identity_paragraphs": ident["identity_paragraphs"],
                         "identity_spectrum": ident["identity_spectrum"],
                         "passions": ident["passions"],
+                        "values_text": list(c.get("values_text") or []),
+                        "axes": pers.life_axes(c.get("axes") or norm_t),
                         "needs": ag["needs"],
                         "need_watch": dict(ws.NEED_BANDS),
                         "now_doing": now_doing,
@@ -809,19 +826,22 @@ def make_handler(
                             for oc in scheduler.cast
                             if oc.get("agent_id") != aid and oc.get("life_started")
                         ],
-                        "economy_log": list(ag.get("economy_log") or [])[-12:],
+                        "economy_log": list(ag.get("economy_log") or [])[-40:],
                         "gambling_stats": ag.get("gambling_stats") or {},
                         "thoughts": list(ag.get("thoughts") or [])[-8:][::-1],  # en yeniler önce
                         "discovery": ag.get("discovery"),
                         "career": ag.get("career"),
+                        **({"employment": ls.cv.public(ag)} if ag.get("career_v2") else {}),
                         "last_work": ag.get("last_work_summary"),
                         "life_goal": ag.get("life_goal"),
+                        "goal_rest": ls.lch.goal_rest(ag, live_day or str(ag.get("last_sim_day") or "")),
                         "completed_goals": list(ag.get("completed_goals") or [])[-5:],
                         "digest": scheduler.social.get_digest(aid, c.get("digest", "")),
                         "digest_day": scheduler.social.get_agent(aid).get("digest_day"),
                         "sleep": sleep_payload,
+                        # Aynı dakikada son yaşanan üstte (ters çevrilmiş oluş sırası).
                         "life_log": sorted(
-                            episodes,
+                            reversed(episodes),
                             key=lambda e: (str(e.get("day") or ""), int(e.get("minute") or 0)),
                             reverse=True,
                         ),
@@ -868,7 +888,8 @@ def make_handler(
                             if filter_agent and filter_agent not in pair:
                                 continue
                             if len(pair) == 2:
-                                b = scheduler.social.bond_of(pair[0], pair[1])
+                                me_id, peer_id = (pair[1], pair[0]) if filter_agent == pair[1] else (pair[0], pair[1])
+                                b = scheduler.social.bond_of(me_id, peer_id)
                                 st = ss.bond_stage(b)
                             else:
                                 b, st = 0, "stranger"
@@ -886,6 +907,29 @@ def make_handler(
         def do_POST(self):
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/")
+
+            if path in ("/api/admin/invites", "/api/invite"):
+                admin = path == "/api/admin/invites"
+                if admin and not self._is_admin():
+                    self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
+                    return
+                if not admin and not rlim.CLAIM_BIND.allow(f"invite:{self._client_key()}"):
+                    self._send_json({"message": "Biraz bekleyip tekrar dene."}, HTTPStatus.TOO_MANY_REQUESTS)
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    self._reject_bad_body()
+                    return
+                if admin:
+                    err, out = scheduler.manage_invite(body.get("action"), str(body.get("label") or ""),
+                                                       str(body.get("id") or ""))
+                else:
+                    err, out = scheduler.redeem_invite(str(body.get("token") or ""), str(body.get("name") or ""),
+                                                       str(body.get("pin") or ""), check_only=body.get("check") is True)
+                status = {None: HTTPStatus.OK, "unavailable": HTTPStatus.GONE,
+                          "name_taken": HTTPStatus.CONFLICT, "identity_pending": HTTPStatus.SERVICE_UNAVAILABLE}
+                self._send_json(out, status.get(err, HTTPStatus.BAD_REQUEST))
+                return
 
             if path == "/api/portal/login":
                 if not rlim.CLAIM_BIND.allow(f"portal:{self._client_key()}"):
@@ -1152,10 +1196,13 @@ def main() -> int:
     )
     hub_token = (args.token if args.token is not None else os.environ.get("DESP_HUB_TOKEN", "")).strip() or None
 
+    ls.career_transition.backup(data_root, ls.resolve_data_paths(data_root)["world_path"])
     scheduler = ls.LiveScheduler(
         offline=args.offline,
         data_root=data_root,
         budget_limit=budget_limit,
+        self_directed=True,
+        career_v2=True,
     )
     scheduler.tick_now()
     scheduler.last_tick_iso = datetime.now().isoformat(timespec="seconds")

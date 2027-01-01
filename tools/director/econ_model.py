@@ -17,6 +17,7 @@ import random
 from datetime import date
 from typing import Any
 
+WEEKLY_RENT = 2000
 INFLATION_YEARLY = 0.03
 TAX_FREE_DAILY = 2500
 TAX_RATE = 0.12

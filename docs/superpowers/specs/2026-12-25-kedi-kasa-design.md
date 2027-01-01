@@ -19,15 +19,17 @@ Yumurta kasa durur. Referans resimdeki kedi başı, DESP için ayrı bir ek kasa
 
 ## Elektronik
 
-- OLED kapakta rafa oturur.
+- OLED kapakta rafa oturur. Kapak ayrıyken kart arkadan kanala kayar; gövde kapanınca tabandan yükselen yan dayanak kartı geriden tutar.
 - ESP32-C3 SuperMini arkada, USB arka ağızdan çıkar.
-- Ön kapak eteği gövdeye girer.
+- Ek yeri kulakların önündedir; kulak ve halka tek parça gövdede kalır.
+- Ön kapak eteği gövde yuvasına düz girer, uzun sırt oluğa oturur. Etek, kanal duvarı ve dış kabuk tek dolu gövdedir; arada yarık yoktur.
 
 ## Dosyalar
 
 - `docs/mockups/cad/build_kedi_case.py`
 - `docs/mockups/cad/test_kedi.py`
 - `docs/mockups/cad/output/kedi/`
+- `docs/mockups/cad/print/KEDI_KASA/`
 - `docs/mockups/case-kedi.html`
 
 Yumurta STL, izleyici ve testi değişmez.

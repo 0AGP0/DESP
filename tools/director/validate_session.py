@@ -30,6 +30,27 @@ def _texts(pack: dict) -> list[str]:
     return out
 
 
+def _validate_surf(pack: dict) -> list[str]:
+    """Gezinme: konu, başlık ve uzunluk serbest. Okunur metin ve sert güvenlik sınırı aranır."""
+    import content_tone
+
+    errs: list[str] = []
+    hud = pack["hud_line"]
+    if not isinstance(hud, str):
+        errs.append("hud_line")
+    day = pack.get("day")
+    if day is not None and not re.match(r"^\d{4}-\d{2}-\d{2}$", str(day)):
+        errs.append("day")
+    sl = pack.get("surf_lines", [])
+    if not isinstance(sl, list):
+        return errs + ["surf_lines"]
+    if not any(str(x or "").strip() for x in sl) and not str(hud or "").strip():
+        errs.append("surf_lines:empty")
+    if any(content_tone.refuses_surf_content(t) for t in _texts(pack)):
+        errs.append("unsafe_content")
+    return errs
+
+
 def validate(pack: dict) -> list[str]:
     errs: list[str] = []
     for k in ("kind", "hud_line", "agent_id"):
@@ -37,6 +58,8 @@ def validate(pack: dict) -> list[str]:
             errs.append(f"missing:{k}")
     if errs:
         return errs
+    if pack["kind"] == "surf":
+        return _validate_surf(pack)
 
     if pack["kind"] not in ("surf", "chat"):
         errs.append("kind")

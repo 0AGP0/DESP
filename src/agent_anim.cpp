@@ -1,5 +1,7 @@
 #include "agent_anim.h"
 
+#include <string.h>
+
 #include "action_queue.h"
 #include "room_view.h"
 #include "spots.h"
@@ -223,6 +225,7 @@ void agentAnimBegin() {
   s.prop = HandProp::None;
   s.seated = false;
   s.seatSpot = 0;
+  s.clip = AnimClip::Idle;
   s_interactFacing = 0;
   s_lastMoveMs = millis();
   s_nextRetargetMs = millis() + 2000UL;
@@ -274,9 +277,75 @@ const AgentState &agentGet() { return s; }
 void agentSetFacing(int8_t facing) { s_interactFacing = facing; }
 
 void agentSetHandProp(HandProp prop) {
+  if (s.pose == AgentPose::Lie || s.clip == AnimClip::Uyu) {
+    s_pendingProp = HandProp::None;
+    s.prop = HandProp::None;
+    return;
+  }
   s_pendingProp = prop;
   // zaten oturuyorsa hemen göster
   if (isBusyPose(s.pose) || s.seated) s.prop = prop;
+}
+
+AnimClip agentClipForAtom(const char *atomId) {
+  if (!atomId || !atomId[0]) return AnimClip::Idle;
+  if (!strcmp(atomId, "uyu") || !strcmp(atomId, "kestir")) return AnimClip::Uyu;
+  if (!strcmp(atomId, "dinlen") || !strcmp(atomId, "dizi") ||
+      !strcmp(atomId, "muzik") || !strcmp(atomId, "yatakta_muzik") ||
+      !strcmp(atomId, "nefes"))
+    return AnimClip::Dinlen;
+  if (!strcmp(atomId, "tel_chat") || !strcmp(atomId, "scroll") ||
+      !strcmp(atomId, "yatakta_tel") || !strcmp(atomId, "turnuva") ||
+      !strcmp(atomId, "bilmece") || !strcmp(atomId, "sudoku") ||
+      !strcmp(atomId, "gunluk") || !strcmp(atomId, "foto_arsiv") ||
+      !strcmp(atomId, "ortak_oyku"))
+    return AnimClip::Telefon;
+  if (!strcmp(atomId, "kitap") || !strcmp(atomId, "yatakta_oku") ||
+      !strcmp(atomId, "ders"))
+    return AnimClip::Kitap;
+  if (!strcmp(atomId, "pc_surf") || !strcmp(atomId, "mail") ||
+      !strcmp(atomId, "hikaye_yaz") || !strcmp(atomId, "urun_incele") ||
+      !strcmp(atomId, "goz_molasi"))
+    return AnimClip::Goz;
+  if (!strcmp(atomId, "cizim")) return AnimClip::Cizim;
+  if (!strcmp(atomId, "ye_masa")) return AnimClip::YeMasa;
+  if (!strcmp(atomId, "atistir")) return AnimClip::Atistir;
+  if (!strcmp(atomId, "tuvalet")) return AnimClip::Tuvalet;
+  if (!strcmp(atomId, "yika")) return AnimClip::Yika;
+  if (!strcmp(atomId, "dis_fircala")) return AnimClip::Dis;
+  if (!strcmp(atomId, "cilt_bakim")) return AnimClip::Cilt;
+  if (!strcmp(atomId, "tirnak_kes")) return AnimClip::Tirnak;
+  if (!strcmp(atomId, "lavabo_temizle")) return AnimClip::LavaboSil;
+  if (!strcmp(atomId, "pencere") || !strcmp(atomId, "cam")) return AnimClip::Look;
+  if (!strcmp(atomId, "egzersiz")) return AnimClip::Exercise;
+  if (!strcmp(atomId, "giyin")) return AnimClip::Giyin;
+  if (!strcmp(atomId, "dolap") || !strcmp(atomId, "gardrop_ayikla"))
+    return AnimClip::Dolap;
+  if (!strcmp(atomId, "kahve")) return AnimClip::Kahve;
+  if (!strcmp(atomId, "sehpa_sil") || !strcmp(atomId, "yatak_topla") ||
+      !strcmp(atomId, "masa_topla"))
+    return AnimClip::Silme;
+  if (!strcmp(atomId, "sehpa") || !strcmp(atomId, "komodin") ||
+      !strcmp(atomId, "lamba"))
+    return AnimClip::Lamba;
+  if (!strcmp(atomId, "salona") || !strcmp(atomId, "banyoya") ||
+      !strcmp(atomId, "yataga") || !strcmp(atomId, "hol_s") ||
+      !strcmp(atomId, "hol_y") || !strcmp(atomId, "hol_b"))
+    return AnimClip::Kapi;
+  if (!strcmp(atomId, "teslimat")) return AnimClip::Teslimat;
+  if (!strcmp(atomId, "disari")) return AnimClip::Disari;
+  if (!strcmp(atomId, "dans")) return AnimClip::Dans;
+  if (!strcmp(atomId, "yoga")) return AnimClip::Yoga;
+  if (!strcmp(atomId, "enstruman")) return AnimClip::Enstruman;
+  return AnimClip::Idle;
+}
+
+void agentSetClipAtom(const char *atomId) {
+  s.clip = agentClipForAtom(atomId);
+  if (s.clip == AnimClip::Uyu) {
+    s.prop = HandProp::None;
+    s_pendingProp = HandProp::None;
+  }
 }
 
 void agentMarkSeated(uint8_t spotId) {
@@ -309,6 +378,7 @@ void agentApplyHubPoseHint(const char *pose) {
     s.seatSpot = static_cast<uint8_t>(sp);
     s.prop = HandProp::None;
     s_pendingProp = HandProp::None;
+    s.clip = AnimClip::Uyu;
     s.atTarget = true;
     return;
   }
@@ -316,6 +386,7 @@ void agentApplyHubPoseHint(const char *pose) {
     s.pose = AgentPose::Idle;
     s.seated = false;
     s.yBias = 0;
+    s.clip = AnimClip::Idle;
     return;
   }
   if (!strcmp(pose, "pc_surf")) {
@@ -328,6 +399,7 @@ void agentApplyHubPoseHint(const char *pose) {
     s.seated = true;
     s.seatSpot = static_cast<uint8_t>(SpotId::Desk);
     s.prop = HandProp::None;
+    s.clip = AnimClip::Goz;
     s.atTarget = true;
     return;
   }
@@ -341,6 +413,7 @@ void agentApplyHubPoseHint(const char *pose) {
     s.seated = true;
     s.seatSpot = static_cast<uint8_t>(SpotId::Sofa);
     s.prop = HandProp::Phone;
+    s.clip = AnimClip::Telefon;
     s.atTarget = true;
     return;
   }
@@ -354,6 +427,7 @@ void agentApplyHubPoseHint(const char *pose) {
     s.pose = AgentPose::SitFront;
     s.seated = true;
     s.seatSpot = static_cast<uint8_t>(sp);
+    s.clip = AnimClip::Dinlen;
     s.atTarget = true;
     return;
   }
@@ -361,6 +435,7 @@ void agentApplyHubPoseHint(const char *pose) {
     s.pose = AgentPose::Idle;
     s.seated = false;
     s.yBias = 0;
+    s.clip = AnimClip::Idle;
   }
 }
 

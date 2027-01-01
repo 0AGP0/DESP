@@ -23,6 +23,8 @@ uint32_t s_lastMs = 0;
 uint32_t s_frames = 0;  // teşhis: toplam çizilen kare
 DespRoom s_roomId = DespRoom::Hol;
 bool s_deadFloor = false;
+bool s_endLife = false;
+uint8_t s_deadTick = 0;
 bool s_pendingName = false;
 bool s_away = false;
 char s_awayPlace[24] = "";
@@ -113,6 +115,30 @@ void blob(Adafruit_SSD1306 &d, int x0, int y0, int w, int h) {
     for (int x = x0; x < x0 + w; x++) pxW(d, x, y);
 }
 
+void drawMaskProp(Adafruit_SSD1306 &d, int left, int top, bool flip, int ox,
+                  int oy, const char *const *rows, int h, int w) {
+  auto bx = [&](int lx) {
+    return flip ? (left + (kAgentW - 1 - lx)) : (left + lx);
+  };
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      if (rows[y][x] != '#') continue;
+      const int dx = bx(ox + x);
+      const int dy = top + oy + y;
+      for (int hy = -1; hy <= 1; hy++)
+        for (int hx = -1; hx <= 1; hx++) pxK(d, dx + hx, dy + hy);
+    }
+  }
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      const int dx = bx(ox + x);
+      const int dy = top + oy + y;
+      if (rows[y][x] == '#') pxW(d, dx, dy);
+      else pxK(d, dx, dy);
+    }
+  }
+}
+
 // El cisimleri — gövdenin DIŞINDA + kontur (yoksa OLED’de kaybolur)
 void drawHandProp(Adafruit_SSD1306 &d, const AgentState &a, int left, int top,
                   bool flip) {
@@ -123,7 +149,7 @@ void drawHandProp(Adafruit_SSD1306 &d, const AgentState &a, int left, int top,
   if (a.holding) blob(d, sx(16), top + 11, 5, 6);
 
   HandProp prop = a.prop;
-  if (a.pose == AgentPose::Lie) {
+  if (a.pose == AgentPose::Lie || a.clip == AnimClip::Uyu) {
     // Uzanırken telefon/kitap çizilmez; uyku sahnesi boş el ister
     prop = HandProp::None;
   }
@@ -131,6 +157,35 @@ void drawHandProp(Adafruit_SSD1306 &d, const AgentState &a, int left, int top,
     if (a.pose == AgentPose::SitEatFront || a.pose == AgentPose::SitEatSide)
       prop = HandProp::Food;
   }
+  const bool acting =
+      a.pose != AgentPose::Walk && a.pose != AgentPose::Idle &&
+      a.pose != AgentPose::Lie;
+  if (acting && a.clip == AnimClip::Kahve) {
+    blob(d, sx(15), top + 6, 3, 3);
+  }
+  if (acting && a.clip == AnimClip::Enstruman) {
+    static const char *kG[10] = {
+        "..................", "..###.............", ".#####.###........",
+        "###.#######.......", "###.####.##.......", "###.##.#.#########",
+        "###.####.#########", "###.#######.....##", ".#####.###........",
+        "..###.............",
+    };
+    const int gx = left + 4;
+    const int gy = top + 13;
+    for (int y = 0; y < 10; y++) {
+      for (int x = 0; x < 18; x++) {
+        if (kG[y][x] != '#') continue;
+        for (int oy = -1; oy <= 1; oy++)
+          for (int ox = -1; ox <= 1; ox++) pxK(d, gx + x + ox, gy + y + oy);
+      }
+    }
+    for (int y = 0; y < 10; y++) {
+      for (int x = 0; x < 18; x++) {
+        if (kG[y][x] == '#') pxW(d, gx + x, gy + y);
+      }
+    }
+  }
+
   if (prop == HandProp::None) return;
 
   if (prop == HandProp::Food) {
@@ -141,11 +196,27 @@ void drawHandProp(Adafruit_SSD1306 &d, const AgentState &a, int left, int top,
     const int fy = top + 5 + ((s_walkBob / 14) & 1);
     blob(d, fx, fy, 4, 3);
   } else if (prop == HandProp::Book) {
-    // kucak önü — gövde altına taşan kitap
-    blob(d, sx(3), top + 14, 8, 5);
+    static const char *kBookProp[8] = {
+        ".##......##.",
+        "#.########.#",
+        "#.########.#",
+        "#.########.#",
+        "#.##.##.##.#",
+        "####.##.####",
+        "..##....##..",
+        "....####....",
+    };
+    drawMaskProp(d, left, top, flip, 4, 13, kBookProp, 8, 12);
   } else if (prop == HandProp::Phone) {
-    // sağ elde
-    blob(d, sx(15), top + 11, 4, 6);
+    static const char *kPhoneProp[6] = {
+        "####",
+        "#..#",
+        "#..#",
+        "#..#",
+        "#..#",
+        "####",
+    };
+    drawMaskProp(d, left, top, flip, 8, 12, kPhoneProp, 6, 4);
   }
 }
 
@@ -165,31 +236,15 @@ void drawAgentSide(Adafruit_SSD1306 &d, const AgentState &a, int ox, int oy) {
   int top = feet - kAgentH + 1 - a.yBias;
   if (top < 0) top = 0;
 
-  // Oturma: idle gövde + kısa bacak; yavaş nefes (idle bob)
-  const uint8_t sitBreath = (s_walkBob / 12) % 2;
-  const uint8_t *src = kAgentIdle[0];
+  const uint8_t *src = animClipFrame(AnimClip::Idle, s_walkBob);
   if (a.pose == AgentPose::Walk) {
-    src = kAgentWalk[(s_walkBob / 2) % kAgentWalkN];
-  } else if (a.pose == AgentPose::SitFront) {
-    src = kAgentSit[sitBreath];
-  } else if (a.pose == AgentPose::SitCompact) {
-    src = kAgentSitToilet[sitBreath];
-  } else if (a.pose == AgentPose::SitSide) {
-    src = kAgentSitType[sitBreath];
-  } else if (a.pose == AgentPose::SitEatFront) {
-    src = kAgentSitEat[sitBreath];
-  } else if (a.pose == AgentPose::SitEatSide) {
-    src = kAgentEatDesk[sitBreath];
+    src = animClipFrame(AnimClip::Walk, s_walkBob);
+  } else if (a.pose == AgentPose::Idle) {
+    src = animClipFrame(AnimClip::Idle, s_walkBob);
   } else if (a.pose == AgentPose::Lie) {
-    src = kAgentLie[(s_walkBob / 10) % kAgentLieN];
-  } else if (a.pose == AgentPose::Use) {
-    src = kAgentUse[(s_walkBob / 4) % kAgentUseN];
-  } else if (a.pose == AgentPose::Wash) {
-    src = kAgentWash[(s_walkBob / 4) % kAgentWashN];
-  } else if (a.pose == AgentPose::Look) {
-    src = kAgentIdle[(s_walkBob / 6) % kAgentIdleN];
+    src = animClipFrame(AnimClip::Uyu, s_walkBob);
   } else {
-    src = kAgentIdle[(s_walkBob / 4) % kAgentIdleN];
+    src = animClipFrame(a.clip, s_walkBob);
   }
 
   int left = a.x - kAgentW / 2 + ox;
@@ -281,18 +336,38 @@ void drawFrame() {
       s_room.print("Isim bekleniyor");
     }
   } else if (s_deadFloor) {
-    // K6: oda bitmap üzerine koyu örtü + yerde siluet (agent yok)
-    for (int y = 0; y < kH; y++) {
-      for (int x = (y & 1); x < kW; x += 2) {
-        s_room.drawPixel(x + ox, y + oy, SSD1306_BLACK);
+    // K6: ölüm odasında sahne. crisis_decision = asılı EndLife; diğerleri düşüş.
+    if (s_endLife) {
+      int left = 40;
+      if (s_roomId == DespRoom::Hol || s_roomId == DespRoom::Banyo) left = 54;
+      const int top = 6;
+      const int cordX = left + 10 + ox;
+      for (int y = 0; y <= top; y++) {
+        s_room.drawPixel(cordX, y + oy, SSD1306_WHITE);
       }
+      s_room.drawPixel(cordX - 1, oy, SSD1306_WHITE);
+      s_room.drawPixel(cordX + 1, oy, SSD1306_WHITE);
+      blitAgentFrame(s_room, left + ox, top + oy,
+                     animClipFrame(AnimClip::Endl, 0), false);
+    } else {
+      const AnimClipDef &d = animClipDef(AnimClip::Olum);
+      const uint8_t intro = 4;
+      uint8_t fi = 0;
+      if (d.n) {
+        if (s_deadTick < intro * d.ticks) {
+          fi = (uint8_t)(s_deadTick / d.ticks);
+          if (fi >= intro) fi = intro - 1;
+        } else {
+          fi = (uint8_t)(intro + ((s_deadTick / d.ticks) % (d.n - intro)));
+        }
+      }
+      int left = 36;
+      if (s_roomId == DespRoom::Yatak) left = 28;
+      else if (s_roomId == DespRoom::Hol) left = 48;
+      else if (s_roomId == DespRoom::Banyo) left = 42;
+      const int top = RoomSpot::kFloorY - kAgentH + 1;
+      blitAgentFrame(s_room, left + ox, top + oy, d.frames + fi * 72, false);
     }
-    // Yer silueti (ayak çizgisi)
-    const int fy = 58 + oy;
-    s_room.drawLine(40 + ox, fy, 88 + ox, fy, SSD1306_WHITE);
-    s_room.fillCircle(64 + ox, fy - 10, 6, SSD1306_WHITE);
-    s_room.fillRect(58 + ox, fy - 4, 12, 4, SSD1306_WHITE);
-    // K6: görsel ölüm anı — kod adı/etiket yok (doğal sahne)
   } else if (s_away) {
     // Dışarıda: ev boş — agent yok; Hol kapı kolu + kısa yer etiketi
     if (s_roomId == DespRoom::Hol) {
@@ -341,6 +416,8 @@ bool roomViewBegin() {
   s_lastMs = 0;
   s_roomId = DespRoom::Hol;
   s_deadFloor = false;
+  s_endLife = false;
+  s_deadTick = 0;
   s_pendingName = false;
   s_away = false;
   s_awayPlace[0] = 0;
@@ -363,10 +440,11 @@ void roomViewUpdate() {
   const uint32_t now = millis();
   // Portal / statik ekranlar nadir çiz; Presence ~20 FPS (akıcı yürüme/idle)
   const uint32_t minFrameMs =
-      (s_updating || s_portal || s_pendingName || s_deadFloor || s_away) ? 2000UL : 50UL;
+      (s_updating || s_portal || s_pendingName || s_away) ? 2000UL : 50UL;
   if (now - s_lastMs < minFrameMs) return;
   s_lastMs = now;
   s_walkBob++;
+  if (s_deadFloor) s_deadTick++;
   drawFrame();
 }
 
@@ -389,9 +467,21 @@ void roomViewNext() {
   Serial.printf("DESP room: %s\n", kNames[n]);
 }
 
-void roomViewSetDeadFloor(bool on) { s_deadFloor = on; }
+void roomViewSetDeadFloor(bool on) {
+  if (on && !s_deadFloor) s_deadTick = 0;
+  s_deadFloor = on;
+  if (!on) {
+    s_endLife = false;
+    s_deadTick = 0;
+  }
+  s_lastMs = 0;
+}
 
 bool roomViewDeadFloor() { return s_deadFloor; }
+
+void roomViewSetEndLife(bool on) { s_endLife = on; }
+
+bool roomViewEndLife() { return s_endLife; }
 
 void roomViewSetPendingName(bool on) { s_pendingName = on; }
 

@@ -43,7 +43,7 @@ def base_world(overrides: dict | None = None) -> dict:
         "savings_goal": None,
         "pet": None,
         "rent_due_in_days": 4,
-        "rent_amount": 5000,
+        "rent_amount": 2000,
         "rent_overdue_days": 0,
         "health": 100,
         "illness": 0,

@@ -162,7 +162,8 @@ class StepMinuteChannelTests(unittest.TestCase):
             )
             needs = self.w.get_agent(aid)["needs"]
             self.assertGreater(needs["fun"], 50, f"{intent} {atoms} fun={needs['fun']}")
-            self.assertGreaterEqual(
+            # Uyanık her etkinlik biraz enerji götürür.
+            self.assertLess(
                 needs["energy"], 50, f"{intent} {atoms} energy={needs['energy']}",
             )
 

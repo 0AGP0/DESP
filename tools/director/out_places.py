@@ -13,6 +13,9 @@ MAX_OUT_BLOCKS_PER_DAY = 2
 PLACE_LABEL_MAX = 23  # s_awayLabel[24] includes NUL
 DUR_LO = 15
 DUR_HI = 90
+# Yaşam kararında süre karakterindir; üst sınır tek kararın ufkudur.
+LIFE_DUR_LO = 5
+LIFE_DUR_HI = 240
 OUT_COST = 40
 OUT_RATES = {"fun": 0.18, "social": 0.06, "energy": -0.08, "hunger": -0.04}
 OUT_TRAITS_BOOST = ["resilience"]
@@ -71,7 +74,7 @@ def places_brief() -> list[dict]:
     ]
 
 
-def validate_out_block(block: dict, pref: str) -> list[str]:
+def validate_out_block(block: dict, pref: str, lo: int = DUR_LO, hi: int = DUR_HI) -> list[str]:
     errs: list[str] = []
     intent = str(block.get("intent") or "").lower()
     if intent != "out":
@@ -91,7 +94,7 @@ def validate_out_block(block: dict, pref: str) -> list[str]:
             errs.append(f"{pref}:out_missing_place_atom:{OUT_ATOM}")
     dur = block.get("dur_min")
     if isinstance(dur, int):
-        if dur < DUR_LO or dur > DUR_HI:
+        if dur < lo or dur > hi:
             errs.append(f"{pref}:out_dur:{dur}")
     ai = block.get("ai", "none")
     if ai not in ("none",):

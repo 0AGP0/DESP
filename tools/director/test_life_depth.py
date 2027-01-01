@@ -484,7 +484,7 @@ class WeeklySummarizerHookTests(unittest.TestCase):
 
 class HurtDmLifeTests(unittest.TestCase):
     def test_hurt_dm_lowers_recipient_mood_without_social_gain(self) -> None:
-        """Kırıcı DM alıcının ruh halini düşürür; sosyal çubuğu doldurmaz."""
+        """Alıcı okuyunca kırıldığını söylerse ruh hali düşer; sosyal çubuğu dolmaz."""
         import budget as bg
         import messaging as msg
 
@@ -511,17 +511,21 @@ class HurtDmLifeTests(unittest.TestCase):
             "channel": "phone", "text": "bugun konusabilir miyiz biraz", "read": False,
         }, root / "threads")
         reply = json.dumps({
-            "channel": "phone",
-            "actions": [{"type": "reply", "to": "a1", "text": "simdi ugrasma benimle lutfen", "tone": "hurt"}],
+            "actions": [{"to": "a1", "text": "simdi ugrasma benimle lutfen", "mood": 0}],
+        }, ensure_ascii=False)
+        hurt = json.dumps({
+            "actions": [{"to": "b1", "text": [], "mood": -8, "feeling": "Bu cevap çok kırıcıydı."}],
         }, ensure_ascii=False)
         eng = msg.SessionEngine(
             "2026-12-02", [a, b], {"a1": agenda, "b1": agenda},
-            FakeClient([reply]), root / "threads", social, budget, world=world,
+            FakeClient([reply, hurt]), root / "threads", social, budget, world=world,
         )
         eng._queue.clear()
         eng.schedule_session(700, "b1", "reply")
         ran = eng.step_to(700)
         self.assertEqual(ran[0]["status"], "sent")
+        self.assertEqual(int(world.get_agent("a1")["mood"]), 70)  # henüz okumadı
+        eng.step_to(710)
         recipient = world.get_agent("a1")
         self.assertLess(int(recipient["mood"]), 70)
         self.assertLessEqual(int(recipient["needs"]["social"]), 50)

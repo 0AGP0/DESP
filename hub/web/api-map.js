@@ -147,6 +147,7 @@
     exercise: "Egzersiz yapıyor",
     shower: "Duş alıyor",
     rest: "Dinleniyor",
+    dinlen: "Dinleniyor",
     idle: "Boşta",
     out: "Dışarıda",
     hobi: "Hobisiyle uğraşıyor",
@@ -182,6 +183,9 @@
     pencere: "pencereden bakıyor",
     cam: "camdan dışarı bakıyor",
     egzersiz: "egzersiz yapıyor",
+    dans: "dans ediyor",
+    yoga: "yoga yapıyor",
+    enstruman: "enstrüman çalıyor",
     sehpa: "sehpayı toparlıyor",
     kahve: "kahve içiyor",
     dolap: "dolabı düzenliyor",
@@ -381,6 +385,22 @@
     return { title: t || "Olay", lines: ls };
   }
 
+  /** Gezinme kartı: modelin yazdığı satırlar olduğu gibi kalır, yalnız host satırları düzeltilir. */
+  function surfJournalPayload(title, lines, written) {
+    const t = polishEpisodeText(title);
+    const ls = [];
+    (Array.isArray(lines) ? lines : []).forEach((x) => {
+      const raw = String(x == null ? "" : x).trim();
+      if (!raw) return;
+      if (!written || written.has(raw)) ls.push(censorIntimate(raw));
+      else ls.push(...polishJournalPayload(t, [raw]).lines);
+    });
+    return { title: t || "Olay", lines: ls };
+  }
+
+  const COMPUTER_ATOMS = ["pc_surf", "mail", "ders", "pc_is", "urun_incele"];
+  const PHONE_ATOMS = ["scroll", "yatakta_tel", "tel_chat"];
+
   function archetypeTr(a) {
     const raw = String(a == null ? "" : a).trim();
     if (!raw) return null;
@@ -421,6 +441,11 @@
       if (fromAtoms.length) return `Dışarıda · ${humanize(fromAtoms[0])}`;
       return "Dışarıda";
     }
+    /* hobi/leisure kaba kova; asıl hareket atomda. İş/uyku gibi belirli niyetler atomu ezmesin. */
+    if (k === "hobi" || k === "hobby" || k === "leisure" || k === "fun" || k === "eglence") {
+      const fromAtoms = atomsTr(atoms);
+      if (fromAtoms.length) return humanize(fromAtoms[0]);
+    }
     if (k && INTENT_TR[k]) return INTENT_TR[k];
     /* Serbest Türkçe metin (LLM) → olduğu gibi */
     if (raw && !looksMachine(k)) return raw;
@@ -430,7 +455,23 @@
     return "Bir şeyler yapıyor";
   }
 
+  // Planlayıcının gerekçelerini eski günlüklerde de kullanıcıya gösterme.
+  const plannerPhrases = [
+    /ritim (?:rutin|plan|veri|kural|parametre)|ritm(?:ime|ine) göre/,
+    /(?:ritmim|ritmi|rutinim|rutini) (?:gereği|uyarınca)|rutin(?:ime|ine) göre/,
+    /(?:uyku|uyanma|yemek) (?:bloğu|penceresi)/,
+    /(?:tokluk|enerji|sosyallik|uyku|ihtiyaç) (?:puanım|değerim|eşiği|barım)/,
+    /(?:planlayıcı|simülasyon|sistem) (?:gereği|kural|ayarı|tarafından)/,
+    /start_min|dur_min|block_id|rhythm\./,
+  ];
+
+  function plannerExplanation(value) {
+    const t = String(value || "").toLocaleLowerCase("tr-TR").replace(/\s+/g, " ");
+    return plannerPhrases.some((pattern) => pattern.test(t));
+  }
+
   function thoughtTr(id, label) {
+    if (plannerExplanation(label)) return "";
     const lab = String(label == null ? "" : label).trim();
     const tid = String(id == null ? "" : id).trim();
     let out = "";
@@ -456,7 +497,10 @@
     career_hired: "Yeni işe başladı",
     career_promotion: "Terfi etti",
     career_change: "Alan değiştirmeye karar verdi",
+    career_quit: "İşinden ayrıldı",
     career_stay: "Mesleğinde devam etmeye karar verdi",
+    life_goal_dropped: "Yaşam amacından vazgeçti",
+    life_goal_rest: "Bir süre amaçsız kalmaya karar verdi",
     life_goal_new: "Yeni yaşam amacı",
     life_goal_done: "Yaşam amacını tamamladı",
     life_goal_lost: "Yaşam amacı kayboldu",
@@ -857,8 +901,11 @@
   }
 
   /* Hero satırı: ai none / bilinmeyen → null (tire değil, gizle) */
-  function nowChannelLabel(ai) {
-    const ch = mapAiChannel(ai);
+  function nowChannelLabel(ai, atoms) {
+    let ch = mapAiChannel(ai);
+    const list = Array.isArray(atoms) ? atoms : [];
+    if (ai === "surf" && !list.some((a) => COMPUTER_ATOMS.includes(a)) && list.some((a) => PHONE_ATOMS.includes(a)))
+      ch = "telefon";
     if (ch === "telefon") return "telefonda";
     if (ch === "bilgisayar") return "bilgisayarda";
     return null;
@@ -1053,7 +1100,7 @@
 
   function mapPassions(raw) {
     if (!Array.isArray(raw)) return [];
-    return raw.map((p) => String(p || "").trim()).filter(Boolean).slice(0, 4);
+    return raw.map((p) => String(p || "").trim()).filter(Boolean);
   }
 
   function mapSleep(raw) {
@@ -1067,6 +1114,213 @@
       asleep: raw.asleep != null ? Number(raw.asleep) : null,
       day: raw.day || null,
     };
+  }
+
+  /* ---- "Daha fazla" sayfaları için ek görünüm alanları ---- */
+  function capTr(s) {
+    const t = String(s == null ? "" : s).trim();
+    return t ? t.charAt(0).toLocaleUpperCase("tr-TR") + t.slice(1) : "";
+  }
+  function tl(n) {
+    return Math.round(Number(n) || 0).toLocaleString("tr-TR") + " ₺";
+  }
+  function hoursText(h) {
+    const mins = Math.round((Number(h) || 0) * 60);
+    const hh = Math.floor(mins / 60);
+    const mm = mins % 60;
+    if (!hh) return mm + " dakika";
+    return mm ? `${hh} saat ${mm} dakika` : `${hh} saat`;
+  }
+  function shortDay(day, todayIso) {
+    if (!day) return "";
+    if (todayIso && day === todayIso) return "Bugün";
+    const d = new Date(day + "T12:00:00");
+    if (Number.isNaN(d.getTime())) return String(day);
+    if (todayIso) {
+      const t = new Date(todayIso + "T12:00:00");
+      if (Math.round((t - d) / 86400000) === 1) return "Dün";
+    }
+    return d.toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" });
+  }
+
+  const PASSION_TR = {
+    muzik: "Müzik", spor: "Spor", kitap: "Kitap", dizi: "Dizi", cizim: "Çizim",
+    yuruyus: "Yürüyüş", kosu: "Koşu", fotograf: "Fotoğraf", gunluk: "Günlük yazmak",
+    hikaye: "Hikâye", hikaye_yaz: "Hikâye yazmak", enstruman: "Enstrüman çalmak",
+    yazi: "Yazı", sohbet: "Sohbet", oyun: "Oyun", disari: "Dışarı çıkmak",
+  };
+
+  const GOAL_ACT_TR = {
+    kitap: "kitap okuma", yatakta_oku: "kitap okuma", ders: "ders çalışma", egzersiz: "egzersiz",
+    yoga: "yoga", dans: "dans", enstruman: "enstrüman çalma", cizim: "çizim",
+    hikaye_yaz: "hikâye yazma", gunluk: "günlük tutma", nefes: "nefes egzersizi", sudoku: "sudoku",
+    bilmece: "bilmece", disari: "dışarı çıkma", foto_arsiv: "fotoğraf arşivi", turnuva: "turnuva",
+    pc_surf: "bilgisayarda çalışma", mail: "yazışma", muzik: "müzik dinleme",
+    yatakta_muzik: "müzik dinleme", dinlen: "dinlenme", ortak_oyku: "ortak öykü yazma",
+    cilt_bakim: "cilt bakımı", gardrop_ayikla: "dolap düzenleme", tel_chat: "arkadaşlarla yazışma",
+    dizi: "dizi izleme",
+  };
+  const GOAL_LEGACY = {
+    career_peak: "tier", grand_purchase: "money", bond_goal: "bond",
+    mastery_project: "catalog_minutes", stability: "health",
+  };
+
+  function goalView(g, ag, career, bonds, names) {
+    const raw = String(g.measure || g.kind || "");
+    const m = GOAL_LEGACY[raw] || raw;
+    const t = g.target && typeof g.target === "object" ? g.target : {};
+    const v = Number(t.value != null ? t.value : t.price || t.tier || t.bond_min || t.health_min) || 0;
+    const out = {
+      measure: m,
+      status: g.status || "active",
+      days: Number(g.days_active) || 0,
+      stalled: Number(g.days_since_progress) || 0,
+      area: "", target: "", now: "", goal: "", prize: "",
+    };
+    if (m === "tier") {
+      const tiers = (career && career.tiers) || [];
+      const want = tiers[v - 1] || `${v}. kademe`;
+      Object.assign(out, {
+        area: "Kariyer",
+        target: `İşinde yükselip ${want} unvanına ulaşmak`,
+        now: (career && career.title) || "—",
+        goal: want,
+      });
+    } else if (m === "money") {
+      const price = Number(t.price) || v;
+      Object.assign(out, {
+        area: "Birikim",
+        target: t.item ? `${tl(price)} biriktirip ${t.item} almak` : `${tl(price)} biriktirmek`,
+        now: tl(ag.money),
+        goal: tl(price),
+        prize: t.item ? `${capTr(t.item)} onun olur` : "",
+      });
+    } else if (m === "bond") {
+      const b = (bonds || []).find((x) => x && x.peer === t.peer_id);
+      const who = (b && b.peer_name) || names[t.peer_id] || "Bir arkadaşı";
+      Object.assign(out, {
+        area: "Arkadaşlık",
+        target: `${who} ile yakınlığını ${v} puana çıkarmak`,
+        now: `${Math.max(0, Number(b && (b.peer_bond != null ? b.peer_bond : b.bond)) || 0)} puan`,
+        goal: `${v} puan`,
+      });
+    } else if (m === "catalog_minutes") {
+      const need = v || (Number(t.hours_needed) || 0) * 60;
+      const done = Number(t.minutes_done) || (Number(t.hours_done) || 0) * 60;
+      const acts = [...new Set((t.atoms || []).map((a) => GOAL_ACT_TR[a]).filter(Boolean))];
+      const hrs = Math.round(need / 60);
+      Object.assign(out, {
+        area: "Alışkanlık",
+        target: acts.length
+          ? `Toplam ${hrs} saatini şuna ayırmak: ${acts.join(", ")}`
+          : `Bu uğraşa toplam ${hrs} saat ayırmak`,
+        now: done ? hoursText(done / 60) : "Henüz başlamadı",
+        goal: `${hrs} saat`,
+      });
+    } else if (m === "health") {
+      Object.assign(out, {
+        area: "Sağlık",
+        target: `Sağlığını ${v || 70} puana çıkarmak`,
+        now: `${Math.round(Number(ag.health) || 0)} / 100`,
+        goal: `${v || 70} / 100`,
+      });
+    } else if (m === "debt") {
+      Object.assign(out, {
+        area: "Borç",
+        target: v > 0 ? `Borcunu ${tl(v)} seviyesine indirmek` : "Borcunu tamamen kapatmak",
+        now: tl(ag.debt),
+        goal: tl(v),
+      });
+    }
+    return out;
+  }
+
+  /* Hesap hareketi: [kategori, başlık, açıklama] */
+  function bankRow(e) {
+    const k = String(e.kind || "");
+    const note = String(e.note || "").trim();
+    const detail = String(e.detail || "").trim();
+    const after = note.includes(":") ? capTr(note.slice(note.indexOf(":") + 1)) : "";
+    const parts = detail.split(" · ").filter(Boolean);
+    const row = (cat, name, sub, extra) => Object.assign({ cat, name: censorIntimate(name), sub: censorIntimate(sub || "") }, extra || {});
+    if (k === "work") {
+      const mm = note.match(/^([\d.]+) sa(?: · (.*))?/);
+      const perf = (detail.match(/%(\d+)/) || [])[1];
+      return row("is", "Maaş", [mm ? hoursText(mm[1]) : "", mm && mm[2], perf ? `verim %${perf}` : ""].filter(Boolean).join(" · "));
+    }
+    if (k === "pension") return row("is", "Emekli maaşı", "Günlük ödeme");
+    if (k === "income_tax") return row("vergi", "Gelir vergisi", "Maaştan önceden kesildi", { off: true });
+    if (k === "invest_gain_tax") return row("vergi", "Yatırım kazancı vergisi", "Çekilen tutardan kesildi", { off: true });
+    if (k === "portfolio_fee") return row("yatirim", "Yatırım yönetim ücreti", "Yatırım hesabından kesildi", { off: true });
+    if (k === "food" || k === "food_cheap") {
+      if (note === "acil atıştırmalık") return row("yemek", "Acil atıştırmalık", "Çok acıktığı için aldı");
+      const keep = parts.filter((p) => p !== "yolda" && p !== "anında yendi");
+      return row("yemek", after || capTr(note) || "Yemek", keep.join(" · ") || "Yemek");
+    }
+    if (k === "food_debt") return row("yemek", "Veresiye atıştırmalık", "Borca yazıldı", { off: true });
+    if (k === "rent") return row("kira", "Haftalık kira", detail.replace(/(\d+) ₺/, (_, n) => tl(n)) || "Ev kirası");
+    if (k === "rent_late_paid") return row("kira", "Gecikmiş kira", "Ev kirası");
+    if (k === "rent_late_fee") return row("kira", "Kira gecikme cezası", "Borca yazıldı", { off: true });
+    if (k === "debt_repay") return row("borc", "Borç ödemesi", "Borcundan düştü");
+    if (k === "invest_deposit") return row("yatirim", "Yatırıma aktarım", detail.replace("Toplam portföy", "Toplam yatırım").replace(/(\d+) ₺/, (_, n) => tl(n)));
+    if (k === "invest_withdraw") {
+      if (note.startsWith("kendi isteğiyle")) return row("yatirim", "Yatırımdan çekim", detail.replace(/(\d+) ₺/, (_, n) => tl(n)) || "Kendi isteğiyle çekti");
+      return row("yatirim", "Yatırımdan çekim", "Kirayı ödemek için");
+    }
+    if (k === "luxury" || k === "luxury_asset") {
+      const items = (Array.isArray(e.items) ? e.items : [])
+        .filter((i) => i && i.name)
+        .map((i) => ({ name: censorIntimate(capTr(i.name)), amount: Number(i.amount) || 0, sub: !!i.sub }));
+      const fromInv = k === "luxury_asset";
+      const extra = { items, off: fromInv };
+      const src = fromInv ? "Yatırımdan ödendi" : "";
+      if (items.length) {
+        const top = items.slice().sort((a, b) => b.amount - a.amount)[0];
+        const name = items.length > 1 ? `${top.name} ve ${items.length - 1} harcama daha` : top.name;
+        const sub = [top.sub ? "Haftalık abonelik" : "Kişisel harcama", src].filter(Boolean).join(" · ");
+        return row(top.sub ? "abonelik" : "keyif", name, sub, extra);
+      }
+      const generic = !detail || /^(Abonelik ve küçük|Kişisel harcama|Yatırımdan karşılanan)/.test(detail);
+      return row("keyif", generic ? "Kişisel harcama" : capTr(detail), src || (generic ? "Ayrıntısı kaydedilmemiş" : "Kişisel harcama"), extra);
+    }
+    if (k === "gamble") return row("kumar", capTr(note.replace(/[()]/g, "").replace("kumar", "Kumar ·")), parts[0] || "");
+    if (k === "pet_food") return row("evcil", capTr(note.replace(/ (yemi|maması)$/, " için $1")), "Evcil hayvan");
+    if (k === "pet_vet") return row("evcil", capTr(note.replace(/ veteriner.*$/, "")) + " için veteriner", "Evcil hayvan");
+    if (k === "pet_adopt") return row("evcil", after || "Evcil hayvan", "Sahiplenme");
+    if (k === "out") return row("yol", "Yol masrafı", after && after !== "Dışarı" ? after : "Dışarı çıktı");
+    if (k === "item_sale") return row("alisveris", after || "Eşya satışı", "Para sıkıntısı yüzünden sattı");
+    if (k === "age_health") return row("saglik", "Günlük sağlık gideri", "Sağlık");
+    if (k === "medicine") return row("saglik", "Eczane", "İlaç aldı");
+    if (k === "counseling") return row("saglik", "Psikolojik destek", "Danışmanlık görüşmesi");
+    if (k === "life_goal_purchase") return row("alisveris", after || "Hayat amacı", "Hayat amacı için aldı");
+    if (k === "order") return row("alisveris", after || "Sipariş", parts.join(" · ") || "Alışveriş");
+    return row("diger", looksMachine(note) ? "Hesap hareketi" : capTr(note) || "Hesap hareketi", detail);
+  }
+
+  function mapBank(log, today) {
+    return (log || [])
+      .map((e, i) => ({ e, i }))
+      .filter(({ e }) => e && !(e.kind === "work_skipped" && !Number(e.amount)))
+      .sort((a, b) =>
+        String(b.e.day || "").localeCompare(String(a.e.day || "")) ||
+        (Number(b.e.minute) || 0) - (Number(a.e.minute) || 0) ||
+        b.i - a.i)
+      .map(({ e }) => Object.assign({
+        day: shortDay(e.day, today),
+        date: e.day || "",
+        time: e.minute != null && Number(e.minute) > 0 ? clockFromMinute(e.minute) : "",
+        amount: Number(e.amount) || 0,
+      }, bankRow(e)));
+  }
+
+  /* Eski harcama kayıtlarında ne alındığını başlığa taşı */
+  function luxuryJournal(e, lines) {
+    const mm = String(e.text || "").match(/^Küçük harcama \/ abonelik \((.+)\)$/);
+    if (!mm) return null;
+    const first = lines[0] || "";
+    if (!first || first.startsWith("Abonelik ve küçük") || first.startsWith("Kalan bakiye"))
+      return { title: `Kendine harcama yaptı (${mm[1]})`, lines: lines.filter((l) => !l.startsWith("Abonelik ve küçük")) };
+    return { title: `${capTr(first)} (${mm[1]})`, lines: lines.slice(1) };
   }
 
   function mapHome(home, ctx) {
@@ -1090,7 +1344,7 @@
           ? "Bekliyor"
           : "Vefat etti"
     );
-    const channelNow = home.now_doing ? nowChannelLabel(home.now_doing.ai) : null;
+    const channelNow = home.now_doing ? nowChannelLabel(home.now_doing.ai, home.now_doing.atoms) : null;
 
     const needs = Object.assign(
       { hunger: 0, energy: 0, hygiene: 0, bladder: 0, fun: 0, social: 0 },
@@ -1100,7 +1354,7 @@
     /* Olaylar yeni → eski. Sunucu life_log'u yeni→eski yollar; burada gün+dakikaya göre kesin sıralanır.
        Gün başı kararları (dakika 0) gün içinde en alta düşer. */
     const eventsDesc = (home.life_log || [])
-      .slice()
+      .filter((e) => !plannerExplanation(e.text))
       .sort(
         (a, b) =>
           String(b.day || "").localeCompare(String(a.day || "")) ||
@@ -1153,13 +1407,21 @@
       if (rawKind === "surf" && e.parent_block_id && workBlockIds.has(e.parent_block_id)) return;
       if (rawKind === "surf" && e.block_id && workBlockIds.has(e.block_id)) return;
       const kind = KIND_JOURNAL[rawKind] || "diger";
-      let sp = surfParts(surfFor(e));
-      if ((rawKind === "is" || rawKind === "work") && !(sp.lines && sp.lines.length)) {
+      const own = surfFor(e);
+      let sp = surfParts(own);
+      let pack = own;
+      const inBlock = String(e.ref || "").startsWith("blk_");
+      if ((rawKind === "is" || rawKind === "work" || inBlock) && !(sp.lines && sp.lines.length)) {
         const hit = surfPacks.find(
-          (p) => !p.pending && p.day === e.day && Number(p.start_min) === Number(e.minute)
+          (p) =>
+            !p.pending &&
+            p.day === e.day &&
+            Number(p.start_min) === Number(e.minute) &&
+            (rawKind === "is" || rawKind === "work" || p.in_block)
         );
         if (hit) {
           surfUsed.add(hit);
+          pack = hit;
           sp = surfParts(hit);
         }
       }
@@ -1173,17 +1435,35 @@
         : e.room
           ? ROOM_TR[e.room] || e.room
           : null;
-      const epLines = Array.isArray(e.lines) ? e.lines.map((x) => String(x || "").trim()).filter(Boolean) : [];
-      const extraSurf = (sp.lines || []).filter((ln) => !epLines.includes(ln));
-      const mergedLines = extraSurf.length ? extraSurf.concat(epLines) : epLines;
-      const polished = polishJournalPayload(episodeText(e) || "Olay", mergedLines);
-      const kindFinal = sniffJournalKind(rawKind, polished.title) || kind;
+      const epLines = Array.isArray(e.lines) ? e.lines.map((x) => String(x || "").trim()).filter((x) => x && !plannerExplanation(x)) : [];
+      const browsing = rawKind === "surf" || !!pack || (inBlock && !!e.channel && epLines.length > 0);
+      let polished;
+      if (browsing) {
+        const packLines = pack && Array.isArray(pack.surf_lines)
+          ? pack.surf_lines.map((x) => String(x || "").trim()).filter(Boolean)
+          : [];
+        const hud = pack ? String(pack.hud_line || "").trim() : "";
+        const written = pack ? new Set(hud ? [hud].concat(packLines) : packLines) : null;
+        const cut = (ln) => ln.length >= 180 && [...written].some((w) => w.startsWith(ln));
+        const kept = written ? epLines.filter((ln) => written.has(ln) || !cut(ln)) : epLines;
+        const missing = packLines.filter((ln) => !kept.includes(ln));
+        if (missing.length && hud && pack.in_block && !kept.includes(hud) && !packLines.includes(hud)) missing.unshift(hud);
+        polished = surfJournalPayload(episodeText(e) || "Olay", kept.concat(missing), written);
+      } else if (rawKind === "luxury") {
+        const lx = luxuryJournal(e, epLines) || { title: episodeText(e) || "Olay", lines: epLines };
+        polished = { title: censorIntimate(lx.title), lines: lx.lines.map(censorIntimate) };
+      } else {
+        polished = polishJournalPayload(episodeText(e) || "Olay", epLines);
+      }
+      let kindFinal = rawKind === "luxury" ? "alisveris" : sniffJournalKind(rawKind, polished.title) || kind;
+      if (browsing && ["eglence", "sosyal", "diger"].includes(kindFinal)) kindFinal = "gezinme";
       journal.push({
         day: formatDayLabel(e.day, today),
         dayKey: String(e.day || ""),
         minute: Number(e.minute) || 0,
         t: timeLabel(e.minute),
         kind: kindFinal,
+        browsing,
         title: polished.title,
         place,
         channel,
@@ -1210,7 +1490,8 @@
         minute: Number(p.start_min) || 0,
         t: timeLabel(p.start_min),
         kind: "gezinme",
-        title: p.pending ? "Gezinme oturumu" : p.hud_line || "Gezinme oturumu",
+        browsing: true,
+        title: p.pending ? "Gezinme oturumu" : censorIntimate(p.hud_line || "") || "Gezinme oturumu",
         place: null,
         channel: "bilgisayar",
         lines: sp.lines,
@@ -1264,7 +1545,7 @@
         if (mTxt) mediaParts.push(mTxt);
       }
     }
-    const ndNote = nd && nd.note ? String(nd.note).trim() : "";
+    const ndNote = nd && nd.note && !plannerExplanation(nd.note) ? String(nd.note).trim() : "";
     const doingDetail = mediaParts.length
       ? (ndNote ? `${mediaParts.join(" · ")} — ${ndNote}` : mediaParts.join(" · "))
       : ndNote || (nd && doingAtoms.length ? doingAtoms.join(", ") : "");
@@ -1278,7 +1559,27 @@
         perf: Number(lw.perf_pct) || 0,
         pay: Number(lw.earned_net) || 0,
         title: lw.tier_title || "",
+        dayLabel: shortDay(lw.day, today),
+        duration: hoursText(lw.hours),
       };
+    }
+    if (career && home.employment) {
+      career.employment = home.employment;
+      career.skill = home.career?.skill_name || "";
+      career.ladder = home.employment.ladder || [];
+      career.next = career.ladder[career.level]?.xp || 0;
+      if (career.status === "employed") career.xp = Math.floor(Number(home.career.xp) || 0);
+    } else if (career && career.status === "employed") {
+      /* career_model: TIER_PAY, XP_THRESHOLDS, SHIFT_MULT */
+      const mult = { "gündüz": 1, gece: 1.15, esnek: 0.95 }[career.shift] || 1;
+      const thr = [0, 60, 180, 400, 800];
+      career.ladder = [400, 500, 625, 750, 900].map((p, i) => ({
+        name: career.tiers[i] || `${i + 1}. kademe`,
+        pay: Math.round(p * mult),
+        xp: thr[i],
+      }));
+      career.skill = (home.career && home.career.skill_name) || "";
+      career.lowDays = Number(home.career && home.career.low_perf_days) || 0;
     }
 
     const goalRaw = home.life_goal;
@@ -1298,6 +1599,7 @@
               ? Number(goalRaw.progress) * 100
               : Number(goalRaw.progress)) || 0
           ),
+          view: goalView(goalRaw, ag, career, home.bonds, names),
         };
 
     const savingsGoal = mapSavingsGoal(home.savings_goal);
@@ -1344,6 +1646,8 @@
         place: orderPlace(o),
         when: o.day ? formatDayLabel(o.day, today) : o.when || "",
         price: Number(o.price) || 0,
+        shop: o.shop || "",
+        food: String(o.kind || "") === "food",
       }));
 
     const inventory = (home.orders || [])
@@ -1363,6 +1667,7 @@
           place: PLACEMENT_TR[o.placement] || orderPlace(o),
           since: sinceIso ? formatDayLabel(sinceIso, today) : "",
           status: o.status,
+          price: Number(o.price) || 0,
         };
       });
 
@@ -1418,16 +1723,18 @@
       peer: b.peer_name || names[b.peer] || b.peer,
       stage: STAGE_TR[b.stage] || b.stage || "yabancı",
       bond: Number(b.bond) || 0,
-      title: b.relationship_title || null,
+      title: b.relationship_title ? censorIntimate(b.relationship_title) : null,
       conflict: !!b.conflict,
-      note: b.note ? String(b.note).replace(/\s*\[not:[^\]]*\]\s*$/u, "").trim() || null : null,
-      topics: Array.isArray(b.open_loops)
+      stageKey: b.stage || "",
+      lastContact: b.last_contact_day ? shortDay(b.last_contact_day, today) : "",
+      note: b.note ? censorIntimate(String(b.note).replace(/\s*\[not:[^\]]*\]\s*$/u, "").trim()) || null : null,
+      topics: (Array.isArray(b.open_loops)
         ? b.open_loops
         : Array.isArray(b.open_topics)
           ? b.open_topics
           : Array.isArray(b.topics)
             ? b.topics
-            : [],
+            : []).map((t) => (t && typeof t === "object" ? { ...t, topic: censorIntimate(t.topic) } : censorIntimate(t))),
     }));
 
     /* Anılar: yalnız damıtılmış kayıtlar (günlük olaylar Günlük'te) */
@@ -1467,6 +1774,7 @@
             label: "Dönüm noktası",
             title: "",
             text: episodeText({ kind: m.source_kind, ref: m.ref, text: m.text }) || "—",
+            source: m.source_kind || "",
           };
         }
         return null;
@@ -1541,6 +1849,10 @@
       identityParagraphs: mapIdentityParagraphs(home.identity_paragraphs),
       identitySpectrum: mapIdentitySpectrum(home.identity_spectrum),
       passions: mapPassions(home.passions),
+      passionLabels: mapPassions(home.passions).map((p) => PASSION_TR[p.toLowerCase()] || capTr(p)),
+      portrait: home.portrait ? censorIntimate(String(home.portrait)) : "",
+      values: Array.isArray(home.values_text) ? home.values_text.map((v) => capTr(v)).filter(Boolean) : [],
+      axes: home.axes && typeof home.axes === "object" ? home.axes : null,
       punchLine: mapPunchLine(
         home.punch_line,
         home.descriptors,
@@ -1571,6 +1883,7 @@
       deviceOnline: !!ag.device_online,
       career,
       lifeGoal,
+      goalRest: home.goal_rest ? { why: censorIntimate(home.goal_rest.why || "") } : null,
       needs,
       needWatch: home.need_watch || { bad: 35, warn: 50 },
       sleep: mapSleep(home.sleep),
@@ -1613,6 +1926,10 @@
       todayIso: today || null,
       media: mediaView,
       economy,
+      bank: mapBank(home.economy_log, today),
+      subscriptions: ((media && media.subscriptions) || [])
+        .filter((s) => s && s.name && s.paid_day)
+        .map((s) => ({ name: censorIntimate(capTr(s.name)), price: Number(s.price) || 0, paid: shortDay(s.paid_day, today) })),
       pet,
       pastPets: mapPastPets(home.past_pets, today),
       completedGoals: mapCompletedGoals(home.completed_goals, today),
@@ -1784,6 +2101,8 @@
       events.push({
         kind: "hava",
         text: wx.label || `${wx.condition} · ${wx.temp_c}°C`,
+        condition: wx.condition || "",
+        temp: wx.temp_c != null ? Number(wx.temp_c) : null,
       });
     }
     const weekly = mapWorldSlot(world.weekly_event || world.active_event, world);
@@ -1819,6 +2138,9 @@
           ? "Bekliyor"
           : [n.headline || "", n.body || ""].filter(Boolean).join(" — "),
         day: n.day || "",
+        dayLabel: shortDay(n.day, world.day),
+        headline: censorIntimate(n.headline || ""),
+        body: censorIntimate(n.body || ""),
         chips: n.chips || [],
       }));
     if (world.outage) {
@@ -1848,7 +2170,12 @@
         weekend: !!cal.weekend,
         holiday: cal.holiday || null,
       },
-      market: { regime, inflation: infl },
+      market: {
+        regime,
+        inflation: infl,
+        change: market.last_pct != null ? Number(market.last_pct) * 100 : null,
+        priceRise: Number(world.inflation_shock) > 0 ? Number(world.inflation_shock) * 100 : 0,
+      },
     };
   }
 

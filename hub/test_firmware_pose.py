@@ -77,6 +77,30 @@ class FirmwarePoseContractTests(unittest.TestCase):
         tail = idle_fallback[1].split("if (haveRoom)", 1)[0]
         self.assertNotIn('strncpy(s_hbPose, "idle"', tail)
 
+    def test_sleep_clip_never_draws_phone_even_if_prop_sticks(self) -> None:
+        """Uyku karesi görünürken telefon overlay çizilmemeli."""
+        view = _src("room_view.cpp")
+        draw = _fn(view, "void drawHandProp(", "void drawAgentSide(")
+        self.assertIn("AnimClip::Uyu", draw)
+        self.assertIn("HandProp::None", draw)
+
+        anim = _src("agent_anim.cpp")
+        setter = _fn(anim, "void agentSetHandProp(", "AnimClip agentClipForAtom(")
+        self.assertIn("AgentPose::Lie", setter)
+        self.assertIn("AnimClip::Uyu", setter)
+        self.assertIn("HandProp::None", setter)
+
+    def test_dead_sync_reads_death_cause_for_endl(self) -> None:
+        hub = _src("hub_device.cpp")
+        sync = _fn(hub, "void applySync(", "void applySyncResult(")
+        dead = sync.split("aliveVar.as<bool>() == false", 1)[1].split("roomViewSetDeadFloor(true)", 1)[0]
+        self.assertIn("death_cause", dead)
+        self.assertIn("crisis_decision", dead)
+
+        sched = (ROOT / "hub" / "live_scheduler.py").read_text(encoding="utf-8")
+        payload = sched.split("def device_sync_payload(", 1)[1].split("def ", 1)[0]
+        self.assertIn('"death_cause"', payload)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

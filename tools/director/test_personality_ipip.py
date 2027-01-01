@@ -145,6 +145,24 @@ class IpipPromptHygieneTests(unittest.TestCase):
         self.assertTrue(c["blurb"])
         self.assertEqual(set(c["axes"]), set(pers.LIFE_AXIS_KEYS))
 
+    def test_portrait_identity_shows_eight_axes_not_blank_facets(self):
+        from birth_fixture import VALID_BIRTH
+        ident = pers.identity_for_api(
+            VALID_BIRTH["axes"],
+            VALID_BIRTH["passions"],
+            portrait=VALID_BIRTH["portrait"],
+            values_text=VALID_BIRTH["values_text"],
+        )
+        keys = [row["key"] for row in ident["identity_spectrum"]]
+        self.assertEqual(keys, list(pers.LIFE_AXIS_KEYS))
+        self.assertTrue(all(row["key"] in pers.LIFE_AXIS_KEYS for row in ident["identity_spectrum"]))
+        blank = {"anxiety", "imagination", "trust", "altruism", "intellect"}
+        self.assertFalse(blank.intersection(keys))
+        self.assertEqual(ident["portrait"], VALID_BIRTH["portrait"])
+        by_key = {row["key"]: row["v"] for row in ident["identity_spectrum"]}
+        self.assertAlmostEqual(by_key["chronotype"], VALID_BIRTH["axes"]["chronotype"])
+        self.assertAlmostEqual(by_key["work_drive"], VALID_BIRTH["axes"]["work_drive"])
+
 
 class IpipValuesAndSoftTests(unittest.TestCase):
     def test_new_birth_does_not_dice_fill_closed_values(self):

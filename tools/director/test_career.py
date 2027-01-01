@@ -62,9 +62,9 @@ class CareerModelTests(unittest.TestCase):
         bad2 = {**SAMPLE_LLM, "tier_names": ["a", "b"]}
         self.assertIsNone(crm.parse_llm_career(bad2))
 
-    def test_avoid_blocks_duplicate_title(self) -> None:
+    def test_shared_title_allowed(self) -> None:
         avoid = [{"title": SAMPLE_LLM["title"], "employer": "X", "field": "Y"}]
-        self.assertIsNone(crm.parse_llm_career(SAMPLE_LLM, avoid=avoid))
+        self.assertIsNotNone(crm.parse_llm_career(SAMPLE_LLM, avoid=avoid))
 
     def test_tier_from_xp_thresholds(self) -> None:
         self.assertEqual(crm.tier_from_xp(0), 1)
@@ -224,7 +224,7 @@ class CareerWorldTests(unittest.TestCase):
         self.assertEqual(res["status"], "pending")
         self.assertEqual(ag["career"]["status"], "unemployed")
 
-    def test_avoid_rejects_village_duplicate(self) -> None:
+    def test_village_shared_career(self) -> None:
         a = self.w.get_agent("a1", "A", "desk_bee")
         a["career"] = sample_career()
         b = self.w.get_agent("b1", "B", "desk_bee")
@@ -234,8 +234,8 @@ class CareerWorldTests(unittest.TestCase):
             {"agent_id": "b1", "name": "B", "traits": {}},
             client,
         )
-        self.assertEqual(res["status"], "invalid_response")
-        self.assertIn(b["career"]["status"], ("pending", "none"))
+        self.assertEqual(res["status"], "employed")
+        self.assertEqual(b["career"]["title"], a["career"]["title"])
 
     def test_night_shift_lowers_sleep_efficiency(self) -> None:
         """Aynı ajan: gece vardiyası sabahçıda uyku verimini düşürür."""

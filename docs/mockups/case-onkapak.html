@@ -224,8 +224,8 @@
     }
 
     Promise.all([
-      loadStl("./cad/output/onkapak/OnKapak.stl?v=51", matCover),
-      fetch("./cad/output/onkapak/onkapak_meta.json?v=51").then((r) => r.json()),
+      loadStl("./cad/output/onkapak/OnKapak.stl?v=52", matCover),
+      fetch("./cad/output/onkapak/onkapak_meta.json?v=52").then((r) => r.json()),
     ]).then(([cover, meta]) => {
       paintChanged(cover, true);
       G.cover.add(cover);

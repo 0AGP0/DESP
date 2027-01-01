@@ -2,7 +2,8 @@
 """M7 Session Writer: ajanda surf paketleri için WEB metin (K2, K4).
 
 - DM 1:1 artık messaging.SessionEngine (bu modülün chat_turns yolu EMEKLİ / yalnız surf).
-- Yalnız online içerik. Fiziki buluşma yasak (validate_session IRL denylist).
+- Gezinmede konu kapısı yok; metin yazıldığı gibi saklanır. Yalnız sert güvenlik sınırı reddeder.
+- Emekli chat yolunda eski kapılar (validate_session IRL denylist) durur.
 - Günlük bütçe: agent başına en fazla MAX_SESSIONS_PER_DAY paket (§10 / M7 ≤5).
 - Hata → 1 yeniden deneme → pending (sahte içerik yok, K10).
 """
@@ -25,6 +26,23 @@ MAX_SESSIONS_PER_DAY = 5
 MAX_ATTEMPTS = 2
 
 SESSION_SYSTEM = (
+    "Sen DESP karakterinin internette gezinirken baktıklarını yazıyorsun. Çıktı web uygulamasında okunacak.\n"
+    + ct.SURF_TONE
+    + """
+
+- Karakterin bu sırada bilgisayarda veya telefonda açtığı başlıkları, aramaları, videoları ve yorumları yaz.
+- "block_note" ve "block_atoms" o an ne yaptığını söyler; içerik buna uysun.
+- Karakterin kişiliğini, ilgi alanlarını ve dünkü hafızasını (digest) yansıtsın. Her karakter farklı şeylere bakar.
+- Türkçe yaz. Kısa, gündelik, doğal.
+- "saat" alanı bu bloğun saatidir; vaktine uygun yaz.
+- "state" karakterin gerçek durumudur: işi, parası, evcil hayvanı (pet) ve siparişleri (orders). Kendi hayatı hakkında yazarken bunlara uy.
+- Yalnızca JSON döndür.
+
+{"hud_line": "kısa başlık", "surf_lines": ["kısa bir satır", ... 3-6 adet]}
+"""
+)
+
+CHAT_SESSION_SYSTEM = (
     "Sen DESP agent'ının online yaşamını yazıyorsun. Çıktı web uygulamasında okunacak.\n"
     + ct.TONE
     + """
@@ -71,6 +89,9 @@ def build_prompt(
     world_state: dict | None = None,
 ) -> str:
     labels = [catalog[a].get("label", a) for a in block["atoms"] if a in catalog]
+    if kind == "surf":
+        import block_executor as be
+        labels = [be.ATOM_TR.get(a) or catalog[a].get("label", a) for a in block["atoms"] if a in catalog]
     s_min = int(block.get("start_min") or 0)
     payload = {
         "kind": kind,
@@ -132,19 +153,40 @@ def build_prompt(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
+def _text(x) -> str:
+    """Modelin yazdığı metin; kırpılmaz."""
+    if isinstance(x, dict):
+        x = " ".join(str(v).strip() for v in x.values() if isinstance(v, str) and v.strip())
+    return x.strip() if isinstance(x, str) else ""
+
+
+def _lines(raw) -> list[str]:
+    if isinstance(raw, str):
+        raw = raw.splitlines()
+    if not isinstance(raw, list):
+        return []
+    return [t for t in (_text(x) for x in raw) if t]
+
+
+def feedback_line(pack: dict) -> str:
+    """Ruh hali geri beslemesi için tek satır; başlık yoksa ilk adım."""
+    return str(pack.get("hud_line") or "") or next(iter(pack.get("surf_lines") or []), "")
+
+
 def normalize(raw: dict, kind: str, character: dict, day: str, block: dict, peer: dict | None) -> dict:
     pack = {
         "agent_id": character["agent_id"],
         "day": day,
         "intent": block.get("intent", ""),
         "kind": kind,
-        "hud_line": ct.truncate_natural(str(raw.get("hud_line", "")), 40),
+        "hud_line": _text(raw.get("hud_line")) if kind == "surf"
+        else ct.truncate_natural(str(raw.get("hud_line", "")), 40),
         "chat_with": peer["agent_id"] if (kind == "chat" and peer) else None,
         "surf_lines": [],
         "chat_turns": [],
     }
     if kind == "surf":
-        pack["surf_lines"] = [ct.truncate_natural(str(x), 80) for x in raw.get("surf_lines", [])][:8]
+        pack["surf_lines"] = _lines(raw.get("surf_lines"))
     else:
         turns = []
         for t in raw.get("chat_turns", [])[:10]:
@@ -177,10 +219,11 @@ def generate(
             attempts += 1
             user = build_prompt(kind, character, day, block, digest, peer, catalog, errors, world_state=world_state)
             try:
-                raw = rd.parse_json_object(rd.llm_complete(client, SESSION_SYSTEM, user, "session"))
+                raw = rd.parse_json_object(rd.llm_complete(
+                    client, SESSION_SYSTEM if kind == "surf" else CHAT_SESSION_SYSTEM, user, "session"))
                 pack = normalize(raw, kind, character, day, block, peer)
                 errs = vs.validate(pack)
-                if world_state is not None and not errs:
+                if kind == "chat" and world_state is not None and not errs:
                     blob = " ".join(
                         [str(pack.get("hud_line") or "")]
                         + [str(x) for x in (pack.get("surf_lines") or [])]

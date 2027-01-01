@@ -385,8 +385,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(pack["chat_with"], self.peer["agent_id"])
         self.assertEqual(self.vs.validate(pack), [])
 
-    def test_surf_irl_retry_then_pending(self):
-        bad = json.dumps({"hud_line": "forum", "surf_lines": ["yarın kafeye gel"]})
+    def test_surf_unreadable_retry_then_pending(self):
+        bad = json.dumps({"hud_line": "", "surf_lines": []})
         client = FakeClient([bad, bad])
         pack, meta = self.sw.generate(self.char, "2026-11-28", self.surf_block, "", {}, client, None)
         self.assertIsNone(pack)
@@ -417,7 +417,7 @@ class SessionTests(unittest.TestCase):
         payload = json.loads(user)
         self.assertTrue(any(r.get("status") == "kapida" for r in payload["state"]["orders"]), payload["state"])
 
-    def test_surf_invented_cargo_is_pending(self):
+    def test_surf_cargo_mention_is_kept(self):
         bad = json.dumps({
             "hud_line": "kargo takibi",
             "surf_lines": ["Yapboz kargosu yolda görünüyor", "teslimat saatine bakıyorum"],
@@ -426,11 +426,11 @@ class SessionTests(unittest.TestCase):
             self.char, "2026-11-28", self.surf_block, "", {},
             FakeClient([bad, bad]), None, world_state={"orders": []},
         )
-        self.assertIsNone(pack)
-        self.assertEqual(meta["source"], "pending")
-        self.assertTrue(any("invented_order" in e for e in meta.get("errors") or []), meta)
+        # Kullanıcı kararı: gezinmede kelime kapısı yok.
+        self.assertEqual(meta["source"], "llm", meta)
+        self.assertEqual(pack["surf_lines"], json.loads(bad)["surf_lines"])
 
-    def test_surf_fish_called_cat_is_pending(self):
+    def test_surf_animal_mention_is_kept(self):
         bad = json.dumps({
             "hud_line": "kedi videosu",
             "surf_lines": ["Mırnav klasik kedi gibi bakıyor", "mama kabı boş kalmış"],
@@ -440,9 +440,9 @@ class SessionTests(unittest.TestCase):
             FakeClient([bad, bad]), None,
             world_state={"pet": {"name": "Mırnav", "species": "balık", "alive": True}},
         )
-        self.assertIsNone(pack)
-        self.assertEqual(meta["source"], "pending")
-        self.assertTrue(any("invented_pet" in e for e in meta.get("errors") or []), meta)
+        # Kullanıcı kararı: gezinmede kelime kapısı yok.
+        self.assertEqual(meta["source"], "llm", meta)
+        self.assertEqual(pack["surf_lines"], json.loads(bad)["surf_lines"])
 
     def test_chat_invented_cargo_is_pending(self):
         bad = json.dumps({
@@ -634,8 +634,7 @@ class MessagingTests(unittest.TestCase):
         return json.dumps({"channel": channel, "actions": actions}, ensure_ascii=False)
 
     def test_base_sessions_skip_sleep(self):
-        rng = self.ms.seed_rng("2026-11-29", "a")
-        mins = self.ms.base_sessions_for_day("a", "2026-11-29", self.agenda, rng, 0.7)
+        mins = self.ms.planned_looks("a", "2026-11-29", self.agenda)
         self.assertTrue(len(mins) >= 1)
         self.assertTrue(all(self.ms.activity_mode(self.agenda, m) != "sleep" for m in mins))
         self.assertEqual(mins, sorted(mins))
@@ -645,206 +644,15 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(self.ms.channel_options(self.agenda, 980), ["phone"])
         self.assertEqual(self.ms.channel_options(self.agenda, 620), ["phone", "pc"])
 
-    def test_validate_rules_and_caps(self):
-        cand = {self.b["agent_id"], "desp-x"}
-        ok, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "new", "to": self.b["agent_id"], "text": "selam"}]},
-            "me", cand, set(),
-        )
-        self.assertEqual(errs, [])
-        self.assertEqual(len(ok["actions"]), 1)
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "new", "to": "uydurma", "text": "x"}]}, "me", cand, set(),
-        )
-        self.assertTrue(any("to_not_candidate" in e for e in errs), errs)
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "reply", "to": self.b["agent_id"], "text": "x"}]}, "me", cand, set(),
-        )
-        self.assertTrue(any("reply_without_inbox" in e for e in errs), errs)
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "new", "to": self.b["agent_id"], "text": "selam"}]},
-            "me", cand, {self.b["agent_id"]},
-        )
-        self.assertTrue(any("unread_from_peer_must_reply" in e for e in errs), errs)
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "new", "to": self.b["agent_id"], "text": "dışarı çıkalım mı"}]},
-            "me", cand, set(),
-        )
-        self.assertTrue(any("irl_denied" in e for e in errs), errs)
-        _, errs = self.ms.validate_actions(
-            {"channel": "pc", "actions": []}, "me", cand, set(), channels_ok={"phone"},
-        )
-        self.assertIn("channel:not_available:pc", errs)
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "new", "to": self.b["agent_id"], "text": "selam"}]},
-            "me", cand, set(), allow_new=False,
-        )
-        self.assertTrue(any("new_not_allowed" in e for e in errs), errs)
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "reply", "to": self.b["agent_id"], "text": "tamam"}]},
-            "me", cand, {self.b["agent_id"]},
-            pair_turns_today={self.ms.pair_key("me", self.b["agent_id"]): self.ms.MAX_TURNS_PER_PAIR_DAY},
-        )
-        self.assertTrue(any("pair_turns_cap" in e for e in errs), errs)
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "reply", "to": self.b["agent_id"], "text": "tamam"}]},
-            "me", cand, {self.b["agent_id"]},
-            sent_today=self.ms.MAX_MSGS_PER_AGENT_DAY,
-        )
-        self.assertTrue(any("agent_daily_cap" in e for e in errs), errs)
-
-    def test_photo_promise_requires_image_query(self):
-        peer = self.b["agent_id"]
-        cand = {peer}
-        tease = "Az sonra foto atarım kurulum bitince"
-        self.assertTrue(self.ms.is_photo_tease(tease))
-        self.assertTrue(self.ms.is_photo_tease("atıyorum şimdi fotoyu bekle"))
-        self.assertTrue(self.ms.is_photo_tease("bitince fotoğrafını atarım hemen"))
-        self.assertFalse(self.ms.is_photo_tease("kurulum bitti ekran görüntüsü atmayacağım"))
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{"type": "new", "to": peer, "text": tease}]},
-            "me", cand, set(),
-        )
-        self.assertTrue(any("photo_promise_no_image" in e for e in errs), errs)
-        ok, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer,
-                "text": "Bak kurulum bitti, foto bu",
-                "image_query": "wooden trebuchet model on table",
-            }]},
-            "me", cand, set(),
-        )
-        self.assertEqual(errs, [])
-        self.assertEqual(ok["actions"][0]["image_query"], "wooden trebuchet model on table")
-        ok2, errs2 = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer, "text": "kurulum bitti sonunda",
-            }]},
-            "me", cand, set(),
-        )
-        self.assertEqual(errs2, [])
-        self.assertIsNone(ok2["actions"][0]["image_query"])
-
-    def test_invented_cargo_dm_is_rejected(self):
-        """Eşya siparişi yokken kargo geldi demek reddedilir."""
-        peer = self.b["agent_id"]
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer,
-                "text": "Yapboz kargosu geldi, az önce teslim aldım.",
-            }]},
-            "me", {peer}, set(),
-            world_state={"orders": []},
-        )
-        self.assertTrue(any("invented_order" in e for e in errs), errs)
-        ok, errs_ok = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer,
-                "text": "Yapboz kargosu geldi, az önce teslim aldım.",
-            }]},
-            "me", {peer}, set(),
-            world_state={"orders": [{
-                "id": "ord-1", "item": "Yapboz", "kind": "item", "status": "teslim",
-            }]},
-        )
-        self.assertEqual(errs_ok, [])
-        self.assertEqual(len(ok["actions"]), 1)
-
-    def test_fish_called_cat_or_mama_is_rejected(self):
-        """Balık kediye çevrilmez; yem yerine mama denmez."""
-        peer = self.b["agent_id"]
-        fish = {"pet": {"name": "Mırnav", "species": "balık", "alive": True}}
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer,
-                "text": "Klasik kedi işte, mamayı görünce keyfi geldi.",
-            }]},
-            "me", {peer}, set(),
-            world_state=fish,
-        )
-        self.assertTrue(any("invented_pet" in e for e in errs), errs)
-        ok, errs_ok = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer,
-                "text": "Mırnav yemini yedi, akvaryum sakin.",
-            }]},
-            "me", {peer}, set(),
-            world_state=fish,
-        )
-        self.assertEqual(errs_ok, [])
-        self.assertEqual(len(ok["actions"]), 1)
-        cat = {"pet": {"name": "Pamuk", "species": "kedi", "alive": True}}
-        ok_cat, errs_cat = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer,
-                "text": "Klasik kedi işte, mamayı görünce keyfi geldi.",
-            }]},
-            "me", {peer}, set(),
-            world_state=cat,
-        )
-        self.assertEqual(errs_cat, [])
-        self.assertEqual(len(ok_cat["actions"]), 1)
-
-    def test_peer_fish_called_cat_is_rejected(self):
-        """Karşı tarafın balığı da kedi diye yazılmaz."""
-        peer = self.b["agent_id"]
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer,
-                "text": "Klasik kedi işte, neyi beğenmiş ki?",
-            }]},
-            "me", {peer}, set(),
-            world_state={"pet": None},
-            peer_pets={peer: {"name": "Mırnav", "species": "balık", "alive": True}},
-            recent_texts=["Mırnav'ın yeni sarayını merak ediyorum."],
-        )
-        self.assertTrue(any("invented_pet" in e for e in errs), errs)
-
-    def test_fish_cat_photo_is_rejected(self):
-        peer = self.b["agent_id"]
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "new", "to": peer,
-                "text": "Al bak bakalım tipine.",
-                "image_query": "orange cat sitting on a throne",
-            }]},
-            "me", {peer}, set(),
-            world_state={"pet": {"name": "Mırnav", "species": "balık", "alive": True}},
-        )
-        self.assertTrue(any("invented_pet" in e for e in errs), errs)
-
-    def test_aleykum_reply_without_selamun_is_rejected(self):
-        """Aleykümselam yalnız selamün aleyküm karşılığıdır."""
-        peer = self.b["agent_id"]
-        _, errs = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "reply", "to": peer,
-                "text": "Aleykümselam, nasılsın?",
-            }]},
-            "me", {peer}, {peer},
-            last_inbox_text={peer: "Günaydın, uyandın mı?"},
-        )
-        self.assertTrue(any("aleykum_misuse" in e for e in errs), errs)
-        ok, errs_ok = self.ms.validate_actions(
-            {"channel": "phone", "actions": [{
-                "type": "reply", "to": peer,
-                "text": "Aleykümselam, iyiyim.",
-            }]},
-            "me", {peer}, {peer},
-            last_inbox_text={peer: "Selamün aleyküm, müsait misin?"},
-        )
-        self.assertEqual(errs_ok, [])
-        self.assertEqual(len(ok["actions"]), 1)
-
     def test_engine_reply_chain_and_bond_and_timeline(self):
         a_id, b_id = self.a["agent_id"], self.b["agent_id"]
         cast2 = [self.a, self.b]
         agendas = {a_id: self.agenda, b_id: self.agenda}
         client = FakeClient([
-            self.reply("pc", [{"type": "new", "to": b_id, "text": "dizinin son bölümü çok iyiydi",
-                               "tone": "warm", "close_thread": False, "open_loop_add": "dizi finali"}]),
-            self.reply("phone", [{"type": "reply", "to": a_id, "text": "sonunu hiç beklemiyordum cidden",
-                                  "tone": "warm", "close_thread": True}]),
+            self.reply("pc", [{"to": b_id, "text": "dizinin son bölümü çok iyiydi",
+                               "closeness": 12, "topics": ["dizi finali"]}]),
+            self.reply("phone", [{"to": a_id, "text": "sonunu hiç beklemiyordum cidden",
+                                  "closeness": 8}]),
         ])
         eng = self.ms.SessionEngine(
             "2026-11-29", cast2, agendas, client, self.root, self.social, self.budget, self.out,
@@ -852,25 +660,17 @@ class MessagingTests(unittest.TestCase):
         eng._queue.clear()
         # A 620'de (pc bloğu) başlatsın
         eng.schedule_session(620, a_id, "base")
-        # should_initiate kesin True olsun diye tek seferlik rng ayarı
-        orig = self.ms.should_initiate
-        self.ms.should_initiate = lambda *args, **kwargs: True
-        try:
-            ran = eng.step_to(620)
-            self.assertEqual(ran[0]["status"], "sent")
-            self.assertEqual(ran[0]["channel"], "pc")
-            # B'ye reply oturumu kuyruğa eklenmiş olmalı (veya manuel tetik)
-            if eng.pending_events() == 0:
-                eng.schedule_session(630, b_id, "reply")
-            eng.step_to(1439)
-        finally:
-            self.ms.should_initiate = orig
+        ran = eng.step_to(620)
+        self.assertEqual(ran[0]["status"], "sent")
+        self.assertEqual(ran[0]["channel"], "pc")
+        self.assertEqual(eng.pending_events(), 1)  # B'ye haber verildi
+        eng.step_to(1439)
 
         msgs = self.ms.load_all_messages(self.root)
         self.assertEqual(len(msgs), 2)
         self.assertTrue(msgs[0]["read"])  # B okudu
         self.assertGreater(self.social.bond_of(a_id, b_id), 0)  # bond arttı
-        self.assertEqual(self.social.open_loop_topics(a_id, b_id), ["dizi finali"])
+        self.assertEqual(self.social.side_of(a_id, b_id)["topics"], ["dizi finali"])
         # Episode: gönderenin adı yazılır, ham agent_id basılmaz
         dm_eps = [e for e in self.social.get_agent(a_id)["episodes"] if e["kind"] == "dm"]
         self.assertTrue(dm_eps)
@@ -906,8 +706,8 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(len(msgs), 1)
         self.assertFalse(msgs[0]["read"])  # K10: okunmamış kalır
 
-    def test_pair_cap_skips_llm_marks_capped_read(self):
-        """Çift 15/15 ve başka hedef yoksa LLM yok; tavanlı inbox okundu (kilit yok)."""
+    def test_pair_cap_skips_llm_keeps_capped_unread(self):
+        """Çift tavanı doluysa ve başka hedef yoksa LLM yok; mesaj ertesi güne kalır."""
         a_id, b_id = self.a["agent_id"], self.b["agent_id"]
         cast2 = [self.a, self.b]
         agendas = {a_id: self.agenda, b_id: self.agenda}
@@ -926,7 +726,7 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(ran[0]["status"], "skipped_pair_cap")
         self.assertEqual(client.users, [])
         msgs = self.ms.load_all_messages(self.root)
-        self.assertTrue(msgs[0]["read"])
+        self.assertFalse(msgs[0]["read"])
 
     def test_mixed_inbox_cap_does_not_block_other_reply(self):
         """Bir peer tavan doluysa diğerinin mesajı yanıtlanır; tavanlı okunmamış kalır."""
@@ -1091,7 +891,7 @@ class WorldSimTests(unittest.TestCase):
 
     def test_t5_rent_overdue_builds_debt_and_lowers_mood_vitality(self):
         ag = self.world.get_agent("a1", "Mira", "socialite")
-        ag["money"] = 1500  # yemek almaya yeter ama 5000 kiraya yetmez
+        ag["money"] = 1500  # yemek almaya yeter ama 2000 kiraya yetmez
         ag["rent_due_in_days"] = 1
         start_vit = ag["vitality"]
         for d in range(1, 9):
@@ -1148,7 +948,7 @@ class WorldSimTests(unittest.TestCase):
         res = self.world.generate_ai_order("a1", "2026-11-29", {"name": "Mira", "traits": {"orderliness": 0.7}}, "", client)
         self.assertEqual(res["status"], "goal_set")
         self.assertEqual(ag["savings_goal"]["item"], "At Eyeri")
-        # Para birikince (kira rezervi 5000 + hedef 8000) otomatik satın alınır
+        # Para birikince (kira rezervi 2000 + hedef 8000) otomatik satın alınır
         ag["money"] = 14000
         self.world.step_day("a1", "2026-11-30", avg_needs=80, traits={"orderliness": 0.7, "impulsivity": 0.1})
         lived = self.world.apply_due_lived_actions(
@@ -1390,11 +1190,12 @@ class WorldSimTests(unittest.TestCase):
             "2026-12-01", 720,
             {"agent_id": "a1", "name": "Mira", "traits": {}},
             [{"agent_id": "a2", "name": "Kaan", "blurb": ""}],
-            [], {"blocks": good_blocks()}, social, True, {}, [], world_state=ag,
+            [{"day": "2026-11-30", "minute": 600, "author": "a2", "to": "a1", "text": "selam", "read": True}],
+            {"blocks": good_blocks()}, social, True, {}, [], world_state=ag,
         )
         self.assertIn("Dün kira planını konuştular.", mprompt)
         self.assertIn("Yeni evcil hayvan sahiplendi.", mprompt)
-        self.assertIn('"recommended_today": true', mprompt)
+        self.assertNotIn("recommended_today", mprompt)
         # Surf prompt → dünya/ruh hali state'ini alır (danışmanlık sonrası güncel evre yansır)
         surf_p = sw.build_prompt("surf", {"agent_id": "a1", "name": "Mira", "traits": {}}, "2026-12-01", good_blocks()[0], "", None, CATALOG, [], world_state=ag)
         self.assertIn(f'"depression_stage": "{ag["depression_stage"]}"', surf_p)
@@ -1654,8 +1455,7 @@ class Packet3ArchitectureTests(unittest.TestCase):
             {"start_min": 900, "dur_min": 180, "intent": "is", "ai": "none", "atoms": ["pc_surf"]},
             {"start_min": 1380, "dur_min": 60, "intent": "sleep", "ai": "none", "atoms": ["uyu"]},
         ]}
-        rng = ms.seed_rng("2026-12-26", "a1")
-        picks = ms.base_sessions_for_day("a1", "2026-12-26", agenda, rng, social_trait=0.3)
+        picks = ms.planned_looks("a1", "2026-12-26", agenda)
         self.assertTrue(any(780 <= m < 820 for m in picks), f"ai=chat bloğu seçilmedi: {picks}")
 
 

@@ -46,6 +46,13 @@ import messaging as msg  # noqa: E402
 import out_places as outp  # noqa: E402
 import pending as pq  # noqa: E402
 import personality as pers  # noqa: E402
+import life_balance
+import financial_memory
+import work_ledger
+import career_transition
+import career_v2 as cv
+import work_schedule
+import life_choices as lch  # noqa: E402
 import life_mind as lm  # noqa: E402
 import retry_pending as rp  # noqa: E402
 import run_director as rd  # noqa: E402
@@ -54,6 +61,7 @@ import sleep_model as slm  # noqa: E402
 import social_state as ss  # noqa: E402
 import validate_agenda as va  # noqa: E402
 import world_sim as ws  # noqa: E402
+import birth_model as birthm  # noqa: E402
 
 HUB_DIR = Path(__file__).resolve().parent
 if str(HUB_DIR) not in sys.path:
@@ -93,6 +101,8 @@ def device_agenda_window(agenda: dict | None, minute: int, limit: int = DEVICE_A
         list(agenda.get("blocks") or []),
         key=lambda b: int(b.get("start_min") or 0),
     )
+    if agenda.get("life"):
+        agenda = {k: v for k, v in agenda.items() if k in ("day", "agent_id", "seed", "blocks", "intention")}
     if not all_blocks:
         return {**agenda, "blocks": []}
     upcoming = [
@@ -101,7 +111,7 @@ def device_agenda_window(agenda: dict | None, minute: int, limit: int = DEVICE_A
     ]
     if not upcoming:
         upcoming = [all_blocks[-1]]
-    return {**agenda, "blocks": upcoming[:limit]}
+    return {**agenda, "blocks": [work_schedule.device_block(b) for b in upcoming[:limit]]}
 
 
 def resolve_data_paths(data_root: Path | None = None) -> dict[str, Path]:
@@ -167,6 +177,8 @@ class LiveScheduler:
         log_path: Path | None = None,
         cast_store_path: Path | None = None,
         scheduler_state_path: Path | None = None,
+        self_directed: bool = False,
+        career_v2: bool = False,
     ):
         paths = resolve_data_paths(data_root) if data_root is not None else None
         if paths is not None:
@@ -195,6 +207,7 @@ class LiveScheduler:
             Path(scheduler_state_path) if scheduler_state_path else (self.data_root / "scheduler_state.json")
         )
         self.world = ws.WorldState(Path(world_path))
+        self.invites = []
         cast_status, loaded_cast = self._load_cast_store()
         genesis_boot = False
         if cast_status == "corrupt":
@@ -249,6 +262,8 @@ class LiveScheduler:
         self._plan_arrived_min: dict[str, int] = {}
         self._life_ask_min: dict[str, int] = {}
         self._life_fail_min: dict[str, int] = {}
+        request_path = Path(__file__).with_name("refresh_plans.json")
+        self._refresh = json.loads(request_path.read_text()) if request_path.is_file() else {}
         self._load_scheduler_state()
         if genesis_boot:
             self._wipe_previous_world()
@@ -266,15 +281,148 @@ class LiveScheduler:
         self.last_tick_result: dict | None = None
 
         # Yalnız hayatı başlamış karakterler dünya deposunda; boş slotlar dünyaya girmez.
+        self.self_directed = bool(self_directed)
+        self.career_v2 = career_v2
+        if self.self_directed:
+            lch.enable(self.world)
         for c in self.living_cast():
-            self.world.get_agent(c["agent_id"], c.get("name", ""), c.get("archetype", ""))
+            ag = self.world.get_agent(c["agent_id"], c.get("name", ""), c.get("archetype", ""))
+            if c.get("axes") and not ag.get("axes"):
+                ag["axes"] = dict(c["axes"])
+            self._enable_choices(c)
+            if self.career_v2:
+                aid = c["agent_id"]
+                ag = self.world.get_agent(aid)
+                day = self.current_day or ag.get("last_sim_day")
+                career_transition.enroll(ag, day, self._load_agenda_file(aid, day) if day else None)
+                ag.pop("kept_interests", None)
+                if ag.get("interest_history"):
+                    c["passions"] = list(ag["passions"])
         if self.current_day:
             self._flush_all_journals(self.current_day)
+        if birthm.trim_copied_street_photo(self.cast, self.world):
+            # Keep the pre-migration files together outside the web root.
+            import tempfile
+            backup = Path(tempfile.mkdtemp(prefix=".before-interest-trim-", dir=self.data_root))
+            for source in (self.cast_store_path, self.world.path):
+                if source.is_file():
+                    shutil.copyfile(source, backup / source.name)
+            self._save_cast()
         self.world.save()
         self.social.save()
 
     def living_cast(self) -> list[dict]:
         return [c for c in self.cast if own.is_living(c)]
+
+    def _enable_choices(self, c: dict, day: str | None = None) -> None:
+        """Kararları karakter verir; gizli zar değerleri kalkar, anılar kararlara taşınır."""
+        if not self.self_directed:
+            return
+        aid = c["agent_id"]
+        lch.enable(self.world, aid)
+        if c.get("values"):
+            c["values"] = {}
+            self._save_cast()
+        day = day or self.current_day
+        if day:
+            lch._st(self.world.get_agent(aid))["recall"] = memm.recall(self.social.memory_of(aid), day)
+
+    def _fill_choices(self, c: dict, day: str, brief: dict) -> None:
+        aid = c["agent_id"]
+        try:
+            self._enable_choices(c, day)
+            self._mark_interest_life(aid, day)
+            extra = lch.brief(self.world, aid, day)
+            recall = lch._st(self.world.get_agent(aid)).get("recall")
+            if recall:
+                extra["hafıza"] = recall
+            brief["extra"] = extra
+            brief["choices"] = lch.offer(self.world, aid, day)
+        except Exception as exc:
+            brief.pop("extra", None)
+            brief.pop("choices", None)
+            self._append_log(f"choices_brief_err {aid} {type(exc).__name__}: {exc}")
+
+    def _mark_interest_life(self, aid: str, day: str) -> None:
+        """Yakın sohbet varsa hobi değişimi o gün sorulabilir; yoksa sorulmaz."""
+        try:
+            recent = {day, (datetime.fromisoformat(day) - timedelta(days=1)).date().isoformat()}
+            for row in msg.load_all_messages(self.threads_root):
+                if str(row.get("day") or "") not in recent:
+                    continue
+                if aid in (row.get("author"), row.get("to"), row.get("from")):
+                    lch.note_interest_life(self.world.get_agent(aid), day)
+                    return
+        except Exception as exc:
+            self._append_log(f"interest_life_err {aid} {type(exc).__name__}: {exc}")
+
+    def _apply_choices(self, c: dict, day: str, minute: int) -> list[str]:
+        aid = c["agent_id"]
+        ag = self.world.get_agent(aid)
+        if not self.self_directed or not (ag.get("choices") or {}).get("queue"):
+            return []
+        due = lch.take_due(ag, day, minute)
+        if not due:
+            return []
+        try:
+            done = lch.apply(self.world, self.social, {**c, "axes": formula_axes(c)}, day, due[0], due[1])
+        except Exception as exc:
+            self._append_log(f"choices_apply_err {aid} {type(exc).__name__}: {exc}")
+            done = []
+        if set(done).intersection(lch.INTERESTS):
+            c["passions"] = list(ag["passions"])
+            self._save_cast()
+        self._flush_journal(aid, day)
+        self._append_log(f"choices {aid} wanted={','.join(r['do'] for r in due[1])} done={','.join(done)}")
+        return done
+
+    def _journal_goal(self, aid: str, day: str, minute: int, gres: dict) -> None:
+        if gres.get("status") == "active":
+            gt = (gres.get("life_goal") or {}).get("title", "")
+            self.social.add_wall_post(aid, day, "life_goal_new", gt)
+            self.social.add_episode(aid, day, minute, "life_goal", gt, ref="life_goal_new")
+        elif gres.get("status") == "resting":
+            self.social.add_episode(aid, day, minute, "world", str(gres.get("why") or ""), ref="life_goal_rest")
+
+    def _follow_up_choices(self, day: str, minute: int) -> None:
+        """Gün içinde istenen yeni amaç ve bırakılan kitabın yerine yenisi. Kilit dışında çalışır."""
+        if not self.self_directed or self.client is None or self.budget.remaining() <= 0:
+            return
+        for c in list(self.living_cast()):
+            aid = c["agent_id"]
+            ag = self.world.get_agent(aid)
+            if not ag.get("alive"):
+                continue
+            try:
+                if lch.goal_wanted(ag, day):
+                    lch._st(ag)["goal_wish"]["tried"] = True
+                    with self.lock:
+                        peers = self._goal_peers(aid, day, self.living_cast())
+                    gres = self.world.ensure_life_goal(aid, day, c, self.client, self.budget, peers=peers)
+                    with self.lock:
+                        ag["_goal_events"] = [e for e in ag.get("_goal_events") or [] if e.get("kind") != "set"]
+                        self._journal_goal(aid, day, max(1, int(minute)), gres)
+                        self.world.save()
+                        self.social.save()
+                if lch._st(ag).pop("media_due", None):
+                    agenda = self.today_agenda(aid)
+                    if agenda is not None:
+                        medm.ensure_media_for_agenda(ag, day, agenda, c, self.social.get_digest(aid, c.get("digest", "")),
+                                                     self.client, self.budget)
+            except Exception as exc:
+                self._append_log(f"choices_follow_err {aid} {type(exc).__name__}: {exc}")
+
+    def _goal_peers(self, aid: str, day: str, cast: list[dict]) -> list[dict]:
+        if not self.world.needs_life_goal(aid):
+            return cast
+        try:
+            import chat_mind as cm
+            worlds = {o["agent_id"]: self.world.get_agent(o["agent_id"]) for o in cast}
+            alive = [o for o in cast if worlds[o["agent_id"]].get("alive")]
+            return cm.goal_peers(aid, alive, msg.load_all_messages(self.threads_root), self.social, day, worlds)
+        except Exception as exc:
+            self._append_log(f"goal_peers_err {aid} {type(exc).__name__}: {exc}")
+            return cast
 
     def _flush_journal(self, aid: str, day: str) -> int:
         """Kuyruktaki zengin olayları o günün günlüğüne yazar. Aynı ref tekrar eklenmez."""
@@ -304,6 +452,7 @@ class LiveScheduler:
         self.social.data["pairs"] = {}
         self.social.data["recent_openings"] = []
         self.social.data["recent_messages"] = []
+        self.social.data["dm_outbox"] = []
         self.social.save()
         if self.threads_root.exists():
             for p in self.threads_root.glob("*.json"):
@@ -344,6 +493,8 @@ class LiveScheduler:
             if isinstance(agents, list) and all(isinstance(a, dict) and a.get("agent_id") for a in agents):
                 if not agents:
                     return "empty", []
+                if isinstance(data, dict):
+                    self.invites = data.get("invites", [])
                 return "ok", [self._normalize_member(a) for a in agents]
         except Exception:
             pass
@@ -385,7 +536,7 @@ class LiveScheduler:
 
     def _save_cast(self) -> None:
         """Rebirth append + trait drift kalıcı (atomik)."""
-        _atomic_write_json(self.cast_store_path, {"version": 1, "agents": self.cast})
+        _atomic_write_json(self.cast_store_path, {"version": 1, "agents": self.cast, "invites": self.invites})
 
     def _load_scheduler_state(self) -> None:
         p = self.scheduler_state_path
@@ -416,6 +567,9 @@ class LiveScheduler:
                 self._plan_arrived_min = {
                     str(k): int(v) for k, v in arrived.items() if str(k)
                 }
+            asked = d.get("life_ask_min")
+            if isinstance(asked, dict):
+                self._life_ask_min = {str(k): int(v) for k, v in asked.items() if str(k)}
         except Exception:
             pass
 
@@ -430,6 +584,7 @@ class LiveScheduler:
                 "needs_integ_day": self.needs_integ_day,
                 "needs_integ_min": int(self.needs_integ_min or 0),
                 "plan_arrived_min": dict(self._plan_arrived_min),
+                "life_ask_min": dict(self._life_ask_min),
             })
         except Exception as exc:
             self._append_log(f"scheduler_state_save_err {type(exc).__name__}: {exc}")
@@ -538,6 +693,7 @@ class LiveScheduler:
                         p.rename(adir / f"{name}.replaced-{stamp}")
         self.agendas = {}
         self._plan_arrived_min = {}
+        self._life_ask_min = {}
         marker.write_text(stamp + "\n", encoding="utf-8")
         self._append_log(f"replan_today {day}")
 
@@ -588,10 +744,21 @@ class LiveScheduler:
             cursor = datetime.fromisoformat(day)
         except ValueError:
             return None
-        for _ in range(14):
+        for i in range(14):
             cursor = cursor - timedelta(days=1)
             prev = cursor.date().isoformat()
             agenda = self._load_agenda_file(agent_id, prev)
+            if i == 0 and slm.is_life_agenda(agenda):
+                tail = slm.trailing_sleep(agenda)
+                if tail is None:
+                    return None  # dün uyanık bitti
+                plan = agenda.get("sleep_plan") if isinstance(agenda.get("sleep_plan"), dict) else {}
+                wake = int(plan.get("until") or 0) - 1440
+                if wake <= 0:
+                    wake = slm.first_awake_min(agenda) or self.world.lived_wake_minute(
+                        self.world.get_agent(agent_id), day, None, (self.by_id.get(agent_id) or {}).get("traits"),
+                    )
+                return {"bedtime": slm.run_start(agenda, tail) % 1440, "wake": int(wake)}
             win = slm.sleep_window(agenda) if agenda else None
             if win:
                 return {"bedtime": int(win["bedtime"]), "wake": int(win["wake"])}
@@ -655,7 +822,7 @@ class LiveScheduler:
             return bool(self.world.agent_asleep_at(aid, minute, agenda))
         return bool(self.continuity_asleep(aid, minute))
 
-    def _write_life_agenda(self, aid: str, day: str, wire: dict, minute: int) -> None:
+    def _write_life_agenda(self, aid: str, day: str, wire: dict, minute: int, asked: bool = True) -> None:
         adir = self._day_dir(day) / aid
         adir.mkdir(parents=True, exist_ok=True)
         path = adir / "agenda.json"
@@ -666,7 +833,76 @@ class LiveScheduler:
         )
         self.agendas[aid] = wire
         self._plan_arrived_min[aid] = int(minute)
-        self._life_ask_min[aid] = int(minute)
+        if asked:
+            self._life_ask_min[aid] = int(minute)
+        self._drop_stale_surf(aid, day, wire, minute)
+
+    def _drop_stale_surf(self, aid: str, day: str, agenda: dict, minute: int) -> None:
+        """İptal edilen bloğun gezinme içeriğini kaldırır."""
+        import agenda_model as agm
+        live = {int(b.get("start_min") or 0) for b in agenda.get("blocks") or [] if agm.surf_allowed(b)}
+        adir = self.out_root / day / aid
+        for p in adir.glob("session_*.json"):
+            try:
+                start = int(p.name.split("_", 1)[1].split(".", 1)[0])
+            except (IndexError, ValueError):
+                continue
+            if start in live:
+                continue
+            p.unlink(missing_ok=True)
+            eps = self.social.get_agent(aid).get("episodes") or []
+            eps[:] = [
+                e for e in eps
+                if not (e.get("day") == day and e.get("kind") == "surf"
+                        and int(e.get("minute") or 0) == start and start >= int(minute))
+            ]
+
+    def _surf_due(self, agenda: dict, adir: Path, minute: int) -> list[dict]:
+        """İçeriği yazılacak gezinme blokları. Yaşam planında günlük sınır yazılmış paketleri sayar."""
+        import agenda_model as agm
+        blocks = [b for b in agenda.get("blocks") or [] if agm.surf_allowed(b)]
+        if not slm.is_life_agenda(agenda):
+            return blocks[: sw.MAX_SESSIONS_PER_DAY]
+        used = {p.name.split(".", 1)[0] for p in adir.glob("session_*.json")}
+        left = max(0, sw.MAX_SESSIONS_PER_DAY - len(used))
+        return [
+            b for b in blocks
+            if int(b.get("start_min") or 0) >= int(minute)
+            and f"session_{int(b.get('start_min') or 0):04d}" not in used
+        ][:left]
+
+    def _adopt_legacy_night(self, aid: str, yday: str, agenda: dict | None, minute: int) -> dict | None:
+        """Eski yapıdan gece yarısından sonra geçiş: dünkü gerçek yatışı bu geceye taşır."""
+        ag = self.world.get_agent(aid)
+        spans = slm._spans(agenda)
+        wake = slm.first_awake_min(agenda)
+        if spans and (spans[0][0] > slm.SLEEP_JOIN_GAP or not slm.is_sleep_block(spans[0][2])
+                      or (wake is not None and wake <= minute)):
+            return None
+        prev = self._load_agenda_file(aid, yday)
+        if not prev or slm.is_life_agenda(prev):
+            return None
+        tail = slm.trailing_sleep(prev)
+        if tail is None or int(tail["start"]) <= 0:
+            return None
+        start = int(tail["start"])
+        ag["life_night"] = {
+            "day": yday, "carry": int(min(1440 - start, slm.TIB_CAP)),
+            "flags": slm.pre_sleep_flags(prev, start), "naps": slm.naps_minutes(prev),
+        }
+        ag["last_bedtime_min"] = start
+        return ag["life_night"]
+
+    def _refresh_due(self, aid, day, minute, agenda, asleep):
+        req = self._refresh
+        if not (agenda and not asleep and req.get("day") == day
+                and minute < req.get("until", 0) and aid in req.get("agents", [])
+                and "refreshed_at" not in agenda):
+            return False
+        import agenda_model as agm
+        block = agm.block_at_minute(agenda, minute)
+        atoms = set((block or {}).get("atoms") or [])
+        return not (atoms & {"kestir", "uyu", "tuvalet"})
 
     def _maybe_life_decide(self, day: str, minute: int) -> None:
         """O anki hale bakıp yakın saatleri yazdır. Bütün gün formu yok."""
@@ -686,27 +922,82 @@ class LiveScheduler:
                     if int(minute) - int(failed) >= lm.FAIL_RETRY_MIN:
                         due.append(c)
                     continue
-                if lm.needs_decision(agenda, minute, asleep=asleep, last_ask_min=last):
+                urgent = (not asleep and (last is None or minute - last >= 5)
+                          and life_balance.reconsider(self.world.get_agent(aid), agenda, minute))
+                if urgent or self._refresh_due(aid, day, minute, agenda, asleep) or lm.needs_decision(agenda, minute, asleep=asleep, last_ask_min=last):
                     due.append(c)
         for c in due:
             aid = c["agent_id"]
-            char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in c}
+            char = {k: c[k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "manner", "values", "values_text", "passions") if k in c}
             with self.lock:
                 snap, digest, _hist = rp.director_context(
                     c, day, self.world, self.social, self.living_cast(),
                     minute=minute, live_day=day,
                 )
+                if snap.get("passions") and not char.get("passions"):
+                    char["passions"] = list(snap.get("passions") or [])
                 asleep = self._agent_asleep_now(aid, minute)
                 intention = ""
                 agenda = self.today_agenda(aid)
                 if isinstance(agenda, dict):
                     intention = str(agenda.get("intention") or "")
-                plan_from = lm.plan_from_minute(agenda, minute, asleep=asleep)
+                reason = "" if asleep else life_balance.reconsider(self.world.get_agent(aid), agenda, minute)
+                refresh = self._refresh_due(aid, day, minute, agenda, asleep)
+                if refresh:
+                    intention = ""
+                    import agenda_model as agm
+                    current_block = agm.block_at_minute(agenda, minute)
+                    repeated = [k for k, v in life_balance.history(agenda, minute)["aynı_etkinlik_dakika"].items()
+                                if v >= 180]
+                    if not reason and repeated:
+                        reason = "farklı uğraş"
+                    elif (not reason and current_block and current_block.get("intent") != "out"
+                            and agm.activity_of(current_block) == "leisure"
+                            and minute - current_block["start_min"] >= 5
+                            and not set(current_block.get("atoms", [])) & {"dinlen", "goz_molasi", "kestir"}):
+                        reason = "Bugün yaptıklarını ve ihtiyaçlarını tartıp şu an ne istediğine yeniden karar ver."
+                plan_from = minute if reason else lm.plan_from_minute(agenda, minute, asleep=asleep)
+                seen_agenda = agenda
+                night = self.world.get_agent(aid).get("life_night")
+                yday = (datetime.fromisoformat(day) - timedelta(days=1)).date().isoformat()
+                if night is None and asleep and not slm.is_life_agenda(agenda):
+                    night = self._adopt_legacy_night(aid, yday, agenda, minute)
+                if (isinstance(night, dict) and night.get("day") == yday and int(night.get("carry") or 0) > 0
+                        and not slm.sleep_carry(agenda)):
+                    seen_agenda = {**(agenda or {"blocks": [], "life": True}),
+                                   "sleep_carry": {"min": int(night["carry"])}}
                 brief = lm.make_brief(
                     char, day, plan_from, snap, digest, asleep=asleep, intention=intention,
+                    agenda=seen_agenda,
                 )
                 brief["now_min"] = plan_from
+                if self.world.get_agent(aid).get("career_v2"):
+                    current = self.world.get_agent(aid)
+                    brief["employment"] = cv.plan_context(current, day, plan_from)
+                    brief["balance"] = life_balance.guidance(current, agenda, plan_from, reason)
+                    brief["interest_context"] = {
+                        "son_değişimler": current.get("interest_history", [])[-3:],
+                        "paylaşılan": [x for x in current.get("passions", [])
+                                       if any(x in other.get("passions", []) for other in self.living_cast()
+                                              if other["agent_id"] != aid)],
+                    }
+                previous = self._load_agenda_file(aid, yday)
+                if previous:
+                    brief["yesterday_leisure"] = lm.leisure_history(previous)
+                others = [o for o in self.living_cast()
+                          if o["agent_id"] != aid and self.world.get_agent(o["agent_id"]).get("alive")]
+                if others:
+                    try:
+                        import chat_mind as cm
+                        brief["contacts"] = cm.life_contacts(
+                            aid, others, msg.load_all_messages(self.threads_root), self.social, day, int(minute))
+                    except Exception as exc:
+                        self._append_log(f"life_contacts_err {aid} {type(exc).__name__}: {exc}")
                 brief["now_clock"] = slm.clock_hhmm(plan_from) or brief.get("now_clock")
+                if self.self_directed:
+                    self._fill_choices(c, day, brief)
+                    if refresh:
+                        brief["choices"] = {}
             stretch, meta = lm.decide(char, day, plan_from, brief, self.catalog, self.client)
             with self.lock:
                 self._life_ask_min[aid] = int(minute)
@@ -716,17 +1007,43 @@ class LiveScheduler:
                     self._append_log(f"life_pending {aid} {meta.get('reason')} {err}".strip())
                     continue
                 self._life_fail_min.pop(aid, None)
+                if reason and minute > 0 and agenda and self.world.get_agent(aid).get("career_v2"):
+                    work_ledger.settle(self.world, self.world.get_agent(aid), day, minute - 1, agenda)
+                    work_ledger.close_piece(self.world, self.world.get_agent(aid), day, minute - 1)
                 merged = lm.merge_day(self.today_agenda(aid), stretch, plan_from)
+                if refresh or "refreshed_at" in (agenda or {}):
+                    merged["refreshed_at"] = agenda.get("refreshed_at", minute)
                 if stretch.get("intention"):
                     merged["intention"] = stretch.get("intention")
+                carry = slm.sleep_carry(seen_agenda)
+                if carry:
+                    merged["sleep_carry"] = {"min": carry}
                 self._write_life_agenda(aid, day, merged, minute)
-                traits = c.get("traits")
-                awake = any(not slm.is_sleep_block(b) for b in (merged.get("blocks") or []))
-                if awake:
-                    self.world.apply_sleep_for_day(
-                        aid, day, merged, catalog=self.catalog,
-                        chronotype=float((traits or {}).get("chronotype", 0.5) if isinstance(traits, dict) else 0.5),
+                if self.self_directed and meta.get("private_decision"):
+                    financial_memory.commit(self.world.get_agent(aid), day, meta["private_decision"])
+                if refresh:
+                    self._append_log(f"plan_refreshed {aid} {day} minute={minute} from={plan_from}")
+                why = str(stretch.get("why") or "").strip()
+                if why:
+                    # Uykudayken de görünür: gerekçe uyanışı beklemez.
+                    self.social.add_episode(
+                        aid, day, int(minute), "thought", why, ref=f"why:{day}:{int(minute)}",
                     )
+                traits = c.get("traits")
+                self.world.thaw_wait_day(aid, day, traits=traits, minute=minute)
+                sleep_ev = self.world.apply_sleep_for_day(
+                    aid, day, merged, catalog=self.catalog,
+                    chronotype=float((traits or {}).get("chronotype", 0.5) if isinstance(traits, dict) else 0.5),
+                    minute=int(minute),
+                )
+                self._journal_when_awake(aid, day, int(minute), lambda: self.social.add_world_events(
+                    aid, day, sleep_ev, minute=int(minute)))
+                if self.self_directed and brief.get("choices"):
+                    at = lch.awake_minute(stretch, plan_from)
+                    if at is not None:
+                        lch.queue(self.world.get_agent(aid), day, at, meta.get("choices") or [], brief["choices"])
+                        self._apply_choices(c, day, int(minute))
+                        lch._st(self.world.get_agent(aid)).pop("media_due", None)  # hemen aşağıda üretilir
             try:
                 self._activate_arrived_plan_llm(aid, day, merged, minute)
             except Exception as exc:
@@ -746,7 +1063,10 @@ class LiveScheduler:
             prev_agendas = dict(self.agendas)
             living_snap = list(self.living_cast())
         wall = int(minute) if minute is not None else int(self.current_minute or 0)
-        return self._start_day_body(day, prev_day, prev_agendas, living_snap, wall)
+        try:
+            return self._start_day_body(day, prev_day, prev_agendas, living_snap, wall)
+        finally:
+            self.social.hold_day = None
 
     def _start_day_body(
         self,
@@ -772,11 +1092,25 @@ class LiveScheduler:
                     continue
                 agenda = prev_agendas.get(aid) or self._load_agenda_file(aid, prev_day)
                 if agenda is not None:
+                    self._apply_choices(c, prev_day, 1439)
                     self.world.apply_due_lived_actions(
                         aid, prev_day, 1439, agenda=agenda,
                         traits=c.get("traits"), catalog=self.catalog,
                     )
+                    if slm.is_life_agenda(agenda):
+                        import block_executor as bex
+                        bex.execute_due_blocks(
+                            day=prev_day, minute=1439, agendas={aid: agenda}, by_id=self.by_id,
+                            world=self.world, social=self.social, catalog=self.catalog,
+                            out_root=self.out_root,
+                        )
+                        evs = list(self.world.get_agent(aid).pop("_life_sleep_events", None) or [])
+                        evs += self.world.close_life_night(aid, prev_day, agenda)
+                        self.social.add_world_events(aid, prev_day, evs, minute=1439)
                 self._flush_journal(aid, prev_day)
+                if self.social.has_held_events(aid):
+                    awake = [s for s, _e, b in slm._spans(agenda) if not slm.is_sleep_block(b)]
+                    self.social.release_held_events(aid, prev_day, max(1, awake[0]) if awake else 720)
         # 1) Önceki gün bittiyse günlük özetleyici (M8 — dünya state'i, olaylar ve isim eşlemesiyle)
         if prev_day and prev_day != day and self.summary_done_day != prev_day:
             name_map = {x["agent_id"]: x.get("name", x["agent_id"]) for x in self.living_cast()}
@@ -791,16 +1125,13 @@ class LiveScheduler:
                     self.social, self.client, self.budget,
                     world_state=self.world.agent_prompt_state(aid, day=prev_day),
                     names=name_map,
+                    agenda=prev_agendas.get(aid) or self._load_agenda_file(aid, prev_day),
                 )
                 st = (sres or {}).get("status")
                 if st in ("pending", "skipped_budget", "llm_failed"):
                     summary_ok = False
                 elif st not in ("done", "ok", "skipped_empty"):
                     summary_ok = False
-                # open_loop TTL: özetlenen güne göre yaş (bir gün erken kayma yok)
-                for peer in name_map:
-                    if peer != aid:
-                        self.social.expire_open_loops(aid, peer, prev_day)
             # Tüm ajanlar bittikten sonra tek mühür (erken True → kısmi özet kilidi yok)
             if summary_ok:
                 self.summary_done_day = prev_day
@@ -811,6 +1142,8 @@ class LiveScheduler:
                 self._append_log(f"summary_pending {prev_day}")
                 # summary_done_day ilerletilmez → retry_world_pendings / sonraki start_day dener
 
+        # Gün dönümü olayları karakter uyanınca günlüğe girer.
+        self.social.hold_day = day
         # 1b) 3+ gündür vefat etmiş karakterler için LLM kişi doğumu; isim ve sahiplik halefe geçer (T6)
         for c in self.living_cast():
             reborn_char = self.world.rebirth_if_ready(
@@ -818,18 +1151,21 @@ class LiveScheduler:
             )
             if reborn_char is not None:
                 reborn_char = self._hand_over(c, reborn_char)
+                if self.career_v2:
+                    self.world.get_agent(reborn_char["agent_id"])["career_v2"] = cv.new_profile()
                 self.cast.append(reborn_char)
                 self.by_id[reborn_char["agent_id"]] = reborn_char
                 self._save_cast()  # rebirth append kalıcı (önce cast, sonra dünya)
                 # Duvar: sabit "Yeni taşındım…" cümlesi yok (host metni); yapısal kayıt episode ref ile.
                 self.social.add_episode(reborn_char["agent_id"], day, 0, "rebirth", "", ref="rebirth")
                 # L3/L4: yeni doğum → meslek + yaşam amacı (K10)
+                self._enable_choices(reborn_char, day)
                 self.world.ensure_career(
                     reborn_char["agent_id"], day, reborn_char, self.client, self.budget,
                 )
                 self.world.ensure_life_goal(
                     reborn_char["agent_id"], day, reborn_char, self.client, self.budget,
-                    peers=self.living_cast(),
+                    peers=self._goal_peers(reborn_char["agent_id"], day, self.living_cast()),
                 )
                 self.world.save()
 
@@ -844,17 +1180,6 @@ class LiveScheduler:
         day_dir = self._day_dir(day)
         all_ids = [c["agent_id"] for c in cast if self.world.get_agent(c["agent_id"])["alive"]]
 
-        # L7: bond decay + ilişki unvanı (sırdaş)
-        self.social.apply_daily_decay(day)
-        name_map = {x["agent_id"]: x.get("name", x["agent_id"]) for x in cast}
-        alive_ids = [c["agent_id"] for c in cast if self.world.get_agent(c["agent_id"])["alive"]]
-        for i, a in enumerate(alive_ids):
-            for b in alive_ids[i + 1:]:
-                if self.social.get_pair(a, b).get("title_pending"):
-                    ms_sum.generate_relationship_title(
-                        self.social, a, b, day, name_map, self.client, self.budget,
-                    )
-
         # L6: takvim + olası dünya olayı + haber (K10)
         wday = self.world.ensure_world_day(day)
         news_res = self.world.generate_world_news(day, self.client, self.budget)
@@ -867,15 +1192,19 @@ class LiveScheduler:
         for c in cast:
             aid = c["agent_id"]
             pers.ensure_traits(c)
-            pers.ensure_values(c)
+            if self.self_directed:
+                self._enable_choices(c, day)
+            else:
+                pers.ensure_values(c)
             axes = formula_axes(c)
             traits = axes
             prev_contacts = sum(
                 1 for m in all_msgs_prev
                 if m.get("day") == prev_day and aid in (m.get("author"), m.get("to"))
             ) if prev_day else 0
+            # Yakınlık amacı: karşı tarafın bu kişiye ne kadar yakın hissettiği.
             bonds_map = {
-                o["agent_id"]: self.social.bond_of(aid, o["agent_id"])
+                o["agent_id"]: self.social.bond_of(o["agent_id"], aid)
                 for o in cast if o["agent_id"] != aid
             }
             wres = self.world.step_day(
@@ -901,12 +1230,7 @@ class LiveScheduler:
                 self._save_cast()  # trait drift kalıcı
                 # Sabit birinci tekil / host cümlesi yok: yapısal kayıt (yaş ref'te).
                 self.social.add_episode(aid, day, 0, "birthday", "", ref=f"birthday:{wres.get('age')}")
-                # L7: doğum günü bond + yıllık bölüm
-                peers = [
-                    o["agent_id"] for o in cast
-                    if o["agent_id"] != aid and self.world.get_agent(o["agent_id"])["alive"]
-                ]
-                self.social.birthday_bond_boost(aid, peers, day)
+                # L7: yıllık bölüm
                 ms_sum.generate_year_chapter(
                     self.social, aid, day, int(wres.get("age") or 0), c,
                     self.client, self.budget,
@@ -926,20 +1250,24 @@ class LiveScheduler:
             self.social.add_rich_events(aid, day, wres.get("rich_events"))
 
             if wres.get("died"):
+                self.social.release_held_events(aid, day, 0)
                 self.world.notify_death_to_peers(aid, day, self.social)
                 self.world.generate_memorial_note(aid, self.client, self.budget)
 
             # Ağır ruhsal krizde gerçek AI kararı (struggle vs end_life, K10: fallback yok)
             if wres.get("crisis_eligible"):
                 bonds_sum = [
-                    {"peer": o["name"], "bond": self.social.bond_of(aid, o["agent_id"])}
+                    {"peer": o["name"], "bond": self.social.bond_of(aid, o["agent_id"]),
+                     "note": self.social.get_bond_note(aid, o["agent_id"], include_meta=False)}
                     for o in cast if o["agent_id"] != aid
                 ]
+                bonds_sum.sort(key=lambda r: -r["bond"])
                 cres = self.world.evaluate_crisis_decision(
                     aid, day, c, self.social.get_digest(aid, c.get("digest", "")),
                     bonds_sum, self.client, self.budget,
                 )
                 if cres.get("decision") == "end_life":
+                    self.social.release_held_events(aid, day, 0)
                     self.social.add_episode(aid, day, 0, "crisis", str(cres.get("reason") or ""), ref="crisis_end_life")
                     self.world.notify_death_to_peers(aid, day, self.social)
                     self.world.generate_memorial_note(aid, self.client, self.budget)
@@ -960,13 +1288,8 @@ class LiveScheduler:
             self.world.ensure_career(aid, day, c, self.client, self.budget)
 
             # L4: yaşam amacı yok / bitti / kayıp → üretim (K10)
-            gres = self.world.ensure_life_goal(aid, day, c, self.client, self.budget, peers=cast)
+            gres = self.world.ensure_life_goal(aid, day, c, self.client, self.budget, peers=self._goal_peers(aid, day, cast))
             self.world.ensure_pet_offer(aid, day, c, self.client, self.budget)
-            if gres.get("status") == "active":
-                gt = (gres.get("life_goal") or {}).get("title", "")
-                # Duvar: yalnız LLM amaç başlığı (birinci tekil host öneki yok); durum kind'da.
-                self.social.add_wall_post(aid, day, "life_goal_new", gt)
-                self.social.add_episode(aid, day, 0, "life_goal", gt, ref="life_goal_new")
             for gev in self.world.consume_goal_events(aid):
                 gk = gev.get("kind")
                 if gk == "completed":
@@ -977,6 +1300,13 @@ class LiveScheduler:
                     self.social.add_episode(aid, day, 0, "life_goal", str(gev.get("title") or ""), ref="life_goal_lost")
                 elif gk == "milestone":
                     self.social.add_episode(aid, day, 0, "life_goal", str(gev.get("milestone") or ""), ref="life_goal_milestone")
+            if gres.get("status") == "active":
+                gt = (gres.get("life_goal") or {}).get("title", "")
+                # Duvar: yalnız LLM amaç başlığı (birinci tekil host öneki yok); durum kind'da.
+                self.social.add_wall_post(aid, day, "life_goal_new", gt)
+                self.social.add_episode(aid, day, 0, "life_goal", gt, ref="life_goal_new")
+            elif gres.get("status") == "resting":
+                self._journal_goal(aid, day, 0, gres)
 
             self.world.daily_discovery(aid, day, all_ids, count=3)
 
@@ -988,6 +1318,14 @@ class LiveScheduler:
             # Yaşam kararı start_day'de bütün gün yazılmaz; tick o anki hale sorar.
             wire = self.agendas.get(aid)
             ag_now = self.world.get_agent(aid)
+            if wire is None and prev_day and prev_day != day and self.client is not None:
+                yday = (datetime.fromisoformat(day) - timedelta(days=1)).date().isoformat()
+                carried = lm.carry_sleep(
+                    prev_agendas.get(aid) or self._load_agenda_file(aid, prev_day), day,
+                ) if prev_day == yday else None
+                if carried is not None:
+                    self._write_life_agenda(aid, day, carried, 0, asked=False)
+                    wire = carried
             # Claim/rebirth ilk günü: iş ücreti / lüks / alışveriş yok (uyurken sahte geçmiş)
             quiet_birth = ag_now.get("life_start_day") == day
             # Uyku yalnız bugünün planından; plan yoksa muhasebe plan gelene kadar bekler
@@ -996,6 +1334,7 @@ class LiveScheduler:
                 sleep_ev = self.world.apply_sleep_for_day(
                     aid, day, wire, catalog=self.catalog,
                     chronotype=float(traits.get("chronotype", 0.5)),
+                    minute=int(self.current_minute or 0),
                 )
                 self.social.add_world_events(aid, day, sleep_ev)
             if quiet_birth:
@@ -1014,11 +1353,12 @@ class LiveScheduler:
                         self.social.add_episode(aid, day, 0, "career", str(cev.get("title") or ""), ref="career_hired")
                 # Alışveriş / birikim: kira rezervi yokken sipariş yok (yoksulluk tuzağı)
                 ag_now = self.world.get_agent(aid)
-                rent_reserve = int(ag_now.get("rent_amount") or 5000) + 2500
+                rent_reserve = int(ag_now.get("rent_amount") or ws.DEFAULT_RENT_AMOUNT) + 2500
                 # L6: dünya olayı spend_bias (dijital_moda) harcama eşiğini düşürür
                 spend_bias = calm.active_event_bias(self.world._calendar(), day)["spend"]
                 can_shop = (
                     not quiet_birth
+                    and not self.self_directed
                     and ag_now.get("savings_goal") is None
                     and self.client is not None
                     and ws.should_try_shop(aid, day, axes["spending_drive"], spend_bias)
@@ -1055,7 +1395,8 @@ class LiveScheduler:
                 # Surf paketleri (yoksa üret, dünya/ruh hali bağlı)
                 if wall_minute > 0 and aid not in self._plan_arrived_min:
                     self._plan_arrived_min[aid] = wall_minute
-                for block in [b for b in wire["blocks"] if b.get("ai") == "surf"][: sw.MAX_SESSIONS_PER_DAY]:
+                import agenda_model as agm
+                for block in self._surf_due(wire, adir, wall_minute):
                     if int(block.get("start_min") or 0) < wall_minute:
                         continue
                     sp = adir / f"session_{block['start_min']:04d}.json"
@@ -1069,12 +1410,12 @@ class LiveScheduler:
                     if pack is not None:
                         sp.write_text(json.dumps(pack, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                         hud = pack.get("hud_line", "")
-                        self.world.apply_surf_feedback(aid, day, hud)
+                        self.world.apply_surf_feedback(aid, day, sw.feedback_line(pack))
                         # Surf child yalnız leisure activity'de ayrı episode;
                         # work+surf satırları BlockExecutor'da iş kartına gömülür.
                         import agenda_model as agm
                         act = agm.activity_of(block, self.catalog)
-                        if hud and act == "leisure":
+                        if hud and act == "leisure" and not wire.get("life"):
                             room = ws.room_for_block(block, self.catalog) or self.world.get_agent(aid).get("current_room")
                             bid = block.get("block_id") or agm.block_id_for(
                                 day, aid, int(block.get("start_min", 0))
@@ -1087,7 +1428,7 @@ class LiveScheduler:
                                 "surf",
                                 hud,
                                 room=room,
-                                channel="pc",
+                                channel=agm.surf_channel(block),
                                 block_id=bid,
                                 ref=f"surf:{bid}",
                                 lines=be.surf_step_lines(pack) or None,
@@ -1101,6 +1442,7 @@ class LiveScheduler:
                         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             day_report[aid] = {"alive": True, "has_agenda": aid in self.agendas}
 
+        self.social.hold_day = None
         self.world.save()
         self.social.save()
 
@@ -1122,7 +1464,11 @@ class LiveScheduler:
             media_cache_path=self.media_cache_path,
             feed=self.feed,
             catalog=self.catalog,
+            feed_mind=self.self_directed,
         )
+        if self.self_directed:
+            self._save_scheduler_state()
+            return {"day": day, "agents": day_report, "feed_posts": 0}
         # K8 ortak Akış: yalnız o an gerçekten uyanık olan karakterler için (sabit 10:00 / gece yarısı uyurken geleceğe post yok).
         now_dt = datetime.now()
         live_min = (now_dt.hour * 60 + now_dt.minute) if day == now_dt.date().isoformat() else int(self.current_minute or 0)
@@ -1159,6 +1505,12 @@ class LiveScheduler:
             ag_plan = self.today_agenda(aid)
             if ag_plan is None:
                 continue
+            if slm.is_life_agenda(ag_plan):
+                if not slm.life_asleep(ag_plan, minute):
+                    out.add(aid)
+                continue
+            if slm.life_asleep(ag_plan, minute):
+                continue  # eski yapıdan kalan sabah uykusu
             win = slm.sleep_window(ag_plan)
             if win is not None and slm.in_night_window(minute, win):
                 continue
@@ -1233,6 +1585,7 @@ class LiveScheduler:
     def retry_world_pendings(self, day: str, now: datetime | None = None) -> dict:
         """K10: bekleyen dünya haberi / anıt metni / yıllık bölüm. Fail → üstel backoff ile tekrar dener."""
         out = {"news": 0, "memorial": 0, "year_chapter": 0, "weekly": 0, "daily_digest": 0}
+        standing_changed = False
         if self.client is None:
             return out
         now_dt = now
@@ -1270,6 +1623,7 @@ class LiveScheduler:
                         self.social, self.client, self.budget,
                         world_state=self.world.agent_prompt_state(aid, day=prev),
                         names=name_map,
+                        agenda=self._load_agenda_file(aid, prev),
                     )
                     st = (sres or {}).get("status")
                     if st not in ("done", "ok", "skipped_empty"):
@@ -1358,9 +1712,28 @@ class LiveScheduler:
                     )
                     if ok_y:
                         out["year_chapter"] += 1
+                if self.career_v2 and ag.get("alive") and cv.needs_standing(ag):
+                    if self.budget.remaining() <= 0 or not self._world_retry_due(f"standing:{aid}", day, now_dt):
+                        continue
+                    cres = self.world.ensure_career(aid, day, c, self.client, self.budget)
+                    ok_s = cres.get("status") == "standing"
+                    self._world_retry_note(
+                        f"standing:{aid}", day, now_dt, ok_s, infra=self._infra_retry(cres)
+                    )
+                    if ok_s:
+                        standing_changed = True
+                        if ag.get("life_goal_regen_pending"):
+                            self.world.ensure_life_goal(
+                                aid, day, c, self.client, self.budget,
+                                peers=self._goal_peers(aid, day, self.living_cast()),
+                            )
+                        for cev in self.world.consume_career_events(aid):
+                            if cev.get("kind") == "promotion":
+                                self.social.add_wall_post(aid, day, "career_promotion", str(cev.get("title") or ""))
+                                self.social.add_episode(aid, day, 0, "career", str(cev.get("title") or ""), ref="career_promotion")
         except Exception as exc:
             self._append_log(f"WORLD_RETRY_ERR {type(exc).__name__}: {exc}")
-        if any(out.values()):
+        if any(out.values()) or standing_changed:
             self.world.save()
             self.social.save()
         return out
@@ -1422,6 +1795,39 @@ class LiveScheduler:
             except Exception as exc:
                 self._append_log(f"room_sync_err {aid} {type(exc).__name__}: {exc}")
 
+    def _journal_when_awake(self, aid: str, day: str, minute: int, write) -> None:
+        """Karakter uyuyorsa günlük kaydını uyanışa bekletir."""
+        agenda = self.today_agenda(aid)
+        if not (slm.is_life_agenda(agenda) and self.world.agent_asleep_at(aid, minute, agenda)):
+            write()
+            return
+        with self.lock:
+            self.social.hold_day = day
+            try:
+                write()
+            finally:
+                self.social.hold_day = None
+
+    def _release_held_events(self, c: dict, day: str, minute: int, agenda: dict | None) -> None:
+        aid = c["agent_id"]
+        if not self.social.has_held_events(aid) or minute <= 0:
+            return
+        ag = self.world.get_agent(aid)
+        if self.world.agent_asleep_at(aid, minute, agenda):
+            return
+        if agenda is None:
+            if self.client is not None and minute < 1200:
+                return  # ilk karar gelince gerçek uyanış bilinir
+            if not ag.get("_continuity_win") and minute < self.world.lived_wake_minute(ag, day, None, c.get("traits")):
+                return
+        stamp = int(minute)
+        if slm.is_life_agenda(agenda):
+            # Geç kalan tik: kayıt gerçek uyanış dakikasına düşer.
+            runs = [r for r in slm.sleep_runs(agenda) if r["closed"] and r["end"] <= minute]
+            if runs:
+                stamp = int(runs[-1]["end"])
+        self.social.release_held_events(aid, day, max(1, stamp))
+
     def _apply_lived_now(self, day: str, minute: int) -> None:
         """Yaşanan eylem kapısı: vadesi gelen mutasyon + günlük aynı dakikada."""
         self._bind_continuity_nights()
@@ -1430,19 +1836,31 @@ class LiveScheduler:
             if not self.world.get_agent(aid).get("alive"):
                 continue
             agenda = self.today_agenda(aid)
+            if slm.is_life_agenda(agenda):
+                import block_executor as bex
+                bex.log_due_wakes(self.social, aid, day, agenda, minute)
+            self._release_held_events(c, day, minute, agenda)
             res = self.world.apply_due_lived_actions(
                 aid, day, minute, agenda=agenda,
                 traits=c.get("traits"), catalog=self.catalog,
                 arrived_min=self._plan_arrived_min.get(aid),
             )
+            if {"drop_book", "drop_series"} & set(self._apply_choices(c, day, int(minute))):
+                lch._st(self.world.get_agent(aid))["media_due"] = True
+            sleep_ev = self.world.get_agent(aid).pop("_life_sleep_events", None)
+            if sleep_ev:
+                self._journal_when_awake(aid, day, int(minute), lambda: self.social.add_world_events(
+                    aid, day, sleep_ev, minute=int(minute)))
             shop = res.get("shop") if isinstance(res, dict) else None
             if isinstance(shop, dict) and shop.get("status") == "ordered":
                 item = str((shop.get("order") or {}).get("item") or "")
                 if item:
                     self.social.add_wall_post(aid, day, "order", item)
+            if self.world.agent_asleep_at(aid, minute, agenda):
+                continue  # kariyer haberi uyanınca
             for cev in self.world.consume_career_events(aid):
                 kind = cev.get("kind")
-                stamp = int(minute)
+                stamp = max(1, int(minute))
                 if kind == "promotion":
                     self.social.add_wall_post(aid, day, "career_promotion", str(cev.get("title") or ""))
                     self.social.add_episode(aid, day, stamp, "career", str(cev.get("title") or ""), ref="career_promotion")
@@ -1482,7 +1900,8 @@ class LiveScheduler:
             self._append_log(f"media_err {agent_id} {type(exc).__name__}: {exc}")
         adir = self._day_dir(day) / agent_id
         adir.mkdir(parents=True, exist_ok=True)
-        for block in [b for b in wire.get("blocks") or [] if b.get("ai") == "surf"][: sw.MAX_SESSIONS_PER_DAY]:
+        import agenda_model as agm
+        for block in self._surf_due(wire, adir, minute):
             if int(block.get("start_min") or 0) < int(minute):
                 continue
             sp = adir / f"session_{int(block['start_min']):04d}.json"
@@ -1496,10 +1915,10 @@ class LiveScheduler:
             if pack is not None:
                 sp.write_text(json.dumps(pack, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 hud = pack.get("hud_line", "")
-                self.world.apply_surf_feedback(agent_id, day, hud)
+                self.world.apply_surf_feedback(agent_id, day, sw.feedback_line(pack))
                 import agenda_model as agm
                 act = agm.activity_of(block, self.catalog)
-                if hud and act == "leisure":
+                if hud and act == "leisure" and not wire.get("life"):
                     room = ws.room_for_block(block, self.catalog) or self.world.get_agent(agent_id).get("current_room")
                     bid = block.get("block_id") or agm.block_id_for(
                         day, agent_id, int(block.get("start_min", 0))
@@ -1512,7 +1931,7 @@ class LiveScheduler:
                         "surf",
                         hud,
                         room=room,
-                        channel="pc",
+                        channel=agm.surf_channel(block),
                         block_id=bid,
                         ref=f"surf:{bid}",
                         lines=be.surf_step_lines(pack) or None,
@@ -1527,10 +1946,11 @@ class LiveScheduler:
                     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         axes = formula_axes(cast_row)
         traits = axes
-        rent_reserve = int(ag_now.get("rent_amount") or 5000) + 2500
+        rent_reserve = int(ag_now.get("rent_amount") or ws.DEFAULT_RENT_AMOUNT) + 2500
         spend_bias = calm.active_event_bias(self.world._calendar(), day)["spend"]
         can_shop = (
-            ag_now.get("savings_goal") is None
+            not self.self_directed
+            and ag_now.get("savings_goal") is None
             and self.client is not None
             and ws.should_try_shop(agent_id, day, axes["spending_drive"], spend_bias)
             and int(ag_now.get("money") or 0) >= rent_reserve
@@ -1547,10 +1967,10 @@ class LiveScheduler:
                     int(minute),
                     int(self.world.lived_wake_minute(ag_now, day, wire, traits)),
                 )
-                self.social.add_episode(
+                self._journal_when_awake(agent_id, day, int(minute), lambda: self.social.add_episode(
                     agent_id, day, stamp, "goal", str(g["item"]),
                     ref=f"savings_goal_set:{int(g['target_price'])}",
-                )
+                ))
             dues = self.world.lived_due_minutes(ag_now, day, wire, traits, self.catalog)
             shop_due = int(dues.get("shop", minute))
             pending = ag_now.get("_pending_shop")
@@ -1644,7 +2064,7 @@ class LiveScheduler:
                 if self.engine is not None:
                     living = list(self.living_cast())
                     self.engine.hydrate_agendas(
-                        self._dm_agendas(living), living, after_min=self._plan_arrived_min,
+                        self._dm_agendas(living), living, after_min=self._plan_arrived_min, now=int(minute),
                     )
                 # Canlı ihtiyaç SSOT: [prev_min, minute) piecewise (gün içi)
                 # Faz 1 B: bugün plan yoksa ihtiyaç donar. Kira/kapı wait_day ile sürer.
@@ -1655,6 +2075,7 @@ class LiveScheduler:
                     # Eski sıra integrate→save→progress idi; restart meal_session_fed'i
                     # diskte False bırakıp öğünde aç bırakıyordu.
                     self._apply_lived_now(day, minute)
+                    self._flush_all_journals(day)  # aynı dakikada oluş sırası korunsun
                     self._record_agenda_progress(day, minute)
                     self._integrate_living_needs(day, prev_min, minute, eff)
                     self._tick_body_interrupt_relief(day, minute)
@@ -1666,6 +2087,7 @@ class LiveScheduler:
                 elif need_start_day and minute > 0:
                     # Yeni gün: start_day current_minute=0; sabaha catch-up
                     self._apply_lived_now(day, minute)
+                    self._flush_all_journals(day)  # aynı dakikada oluş sırası korunsun
                     self._record_agenda_progress(day, minute)
                     self._integrate_living_needs(day, 0, minute, eff)
                     self._tick_body_interrupt_relief(day, minute)
@@ -1676,6 +2098,7 @@ class LiveScheduler:
                     self._save_scheduler_state()
                 elif minute == prev_min:
                     self._apply_lived_now(day, minute)
+                    self._flush_all_journals(day)  # aynı dakikada oluş sırası korunsun
                     self._record_agenda_progress(day, minute)
                     self._tick_body_interrupt_relief(day, minute)
                     self._flush_all_journals(day)
@@ -1687,6 +2110,7 @@ class LiveScheduler:
                     do_retry = True
                 if (
                     self.client is not None
+                    and not self.self_directed
                     and feed_soc.feed_budget_ok(self.budget)
                     and minute >= 720
                     and (self._feed_comment_minute < 0 or minute - self._feed_comment_minute >= 180)
@@ -1696,7 +2120,8 @@ class LiveScheduler:
 
             # Uzun ağ/LLM adımları: HTTP GET/POST uçları `self.lock` bekleyip timeout yemesin
             # Yarın planı yatışta yazılmaz; sabah o anki hale bakılır.
-            ran = engine.step_to(minute) if engine is not None else []
+            self._follow_up_choices(day, minute)
+            ran = engine.step_to(minute, floor=int(prev_min or 0)) if engine is not None else []
             retried = 0
             retried_world = 0
             if do_retry:
@@ -1751,6 +2176,7 @@ class LiveScheduler:
                             living = list(self.living_cast())
                             self.engine.hydrate_agendas(
                                 self._dm_agendas(living), living, after_min=self._plan_arrived_min,
+                                now=int(minute),
                             )
                         self.world.save()
                         self.social.save()
@@ -1760,6 +2186,7 @@ class LiveScheduler:
             # Canlı gün içi paylaşımlar: karakter kendi AI uyanış saatinde uyandığında gerçek dakika+odasıyla paylaşır
             if (
                 self.client is not None
+                and not self.self_directed
                 and feed_soc.feed_budget_ok(self.budget)
                 and (self.feed.data.get("meta") or {}).get("posts_done_day") != day
             ):
@@ -1788,7 +2215,7 @@ class LiveScheduler:
                     self._append_log(f"FEED_TICK_POST_ERR {type(exc).__name__}: {exc}")
 
             # Feed yorumları: günde birkaç tur (öğlen+akşam bandı), rezerv korunur
-            feed_comments = 0
+            feed_comments = sum(int((r.get("feed") or {}).get("comments") or 0) for r in ran)
             if do_feed:
                 try:
                     with self.lock:
@@ -1796,10 +2223,8 @@ class LiveScheduler:
                             c for c in self.living_cast()
                             if self.today_agenda(c["agent_id"]) is not None
                         ]
-                        alive_map = {
-                            c["agent_id"]: bool(self.world.get_agent(c["agent_id"])["alive"])
-                            for c in living
-                        }
+                        awake = self._awake_planned_ids(living, minute)
+                        alive_map = {c["agent_id"]: c["agent_id"] in awake for c in living}
                     world_orders = {
                         c["agent_id"]: list(self.world.get_agent(c["agent_id"]).get("orders") or [])
                         for c in living
@@ -1938,6 +2363,12 @@ class LiveScheduler:
             agenda = self.today_agenda(agent_id) if ag["alive"] else None
             timeline = self.engine.timeline_for(agent_id) if (self.engine and ag["alive"]) else []
             win = slm.sleep_window(agenda) if agenda else None
+            life_night = None
+            if slm.is_life_agenda(agenda):
+                life_night = slm.life_asleep(agenda, minute)
+                run = slm.life_run_at(agenda, minute) if life_night else None
+                if run is not None:
+                    win = {"bedtime": slm.run_start(agenda, run) % 1440, "wake": min(1439, int(run["end"]))}
             if win is None and agenda is None and ag["alive"]:
                 self._bind_continuity_nights()
                 win = self.continuity_night(agent_id)
@@ -1951,6 +2382,8 @@ class LiveScheduler:
                     if agenda is None
                     else slm.in_night_window(minute, win)
                 )
+                if life_night is not None:
+                    night = life_night
                 if night:
                     hint_pose = "uyu"
                     hint_room = "Yatak"
@@ -2028,6 +2461,7 @@ class LiveScheduler:
                 "agent_id": agent_id,
                 "alive": ag["alive"],
                 "death_room": ag["death_room"],
+                "death_cause": ag.get("death_cause"),
                 "agenda": agenda_wire,
                 "timeline": timeline,
                 "presence": presence,
@@ -2190,12 +2624,68 @@ class LiveScheduler:
                 return c
         return None
 
+    def manage_invite(self, action: str, label: str, key: str) -> tuple[str | None, dict]:
+        with self.lock:
+            if action == "reserve_claim":
+                # Daha önce gönderilmiş, belirli bir slota bağlı daveti koru.
+                row = self._row_by_token("claim_token", key) if key else None
+                if not row or not self._invite_slot_free(row):
+                    return "unavailable", {"message": "Bu yer artık boş değil."}
+                row["reserved"] = True
+                self._save_cast()
+                return None, {"ok": True}
+            if action == "create":
+                if len(label) > 64:
+                    return "invalid_label", {"message": "En fazla 64 karakter gir."}
+                item = {"id": own.new_token(), "token": own.new_token(), "label": label.strip(),
+                        "status": "pending", "created_at": datetime.now().isoformat(timespec="seconds")}
+                self.invites.append(item)
+            elif action == "cancel":
+                item = next((i for i in self.invites if i["id"] == key), None)
+                if not item or item["status"] != "pending":
+                    return "unavailable", {"message": "Bu davet artık beklemede değil."}
+                item.pop("token", None)
+                item["status"] = "cancelled"
+            else:
+                return "invalid_action", {"message": "Geçersiz işlem."}
+            self._save_cast()
+            return None, dict(item)
+
+    @staticmethod
+    def _invite_slot_free(row: dict) -> bool:
+        return not any(row.get(k) for k in (
+            "life_started", "name", "reborn_as", "reserved", "claimed_at",
+            "device_id", "pending_device_id", "setup_code",
+        ))
+
+    def redeem_invite(self, token: str, name: str, pin: str, *, check_only: bool = False):
+        with self.lock:
+            item = next((i for i in self.invites if i["status"] == "pending"
+                         and token and i.get("token") == token), None)
+            if not item:
+                return "unavailable", {"message": "Davet geçersiz, kullanılmış veya iptal edilmiş."}
+            if check_only:
+                return None, {"status": "ready"}
+            if len(pin) != 4 or not pin.isascii() or not pin.isdigit():
+                return "invalid_pin", {"message": "Şifre 4 rakamdan oluşmalı."}
+            row = next((c for c in self.cast if self._invite_slot_free(c)), None)
+            created = row is None
+            if created:
+                row = self._create_empty_slot_unlocked()
+            try:
+                return self._activate_slot_unlocked(row, name, portal_pin=pin, invite=item)
+            finally:
+                if created and not row.get("life_started"):
+                    self.cast.remove(row)
+                    self.by_id.pop(row["agent_id"], None)
+
     def _activate_slot_unlocked(
         self,
         row: dict,
         raw_name: str,
         *,
         portal_pin: str | None = None,
+        invite: dict | None = None,
     ) -> tuple[str | None, dict]:
         """İsim doğrulama + kişilik doğumu + dünya kaydı (claim ve setup_activate ortak)."""
         if own.is_living(row):
@@ -2227,8 +2717,16 @@ class LiveScheduler:
             name,
             client=self.client,
             rebirth="-r" in str(aid),
+            peer_passions=[c.get("passions") or [] for c in self.living_cast()],
+            peer_axes=[c.get("axes") or c.get("traits") or {} for c in self.living_cast()],
+            others=[f"İlgi: {', '.join(c.get('passions') or [])}. {c.get('manner') or ''} {c['portrait']}"
+                    for c in self.living_cast() if c.get("portrait")],
+            taken_sociability=[(c.get("axes") or c.get("traits") or {}).get("sociability")
+                               for c in self.living_cast()],
         )
         if char.get("birth_status") != "born":
+            if invite is not None:
+                return "identity_pending", {"message": "Karakter henüz hazırlanamadı. Biraz sonra tekrar dene."}
             pending_updates = dict(
                 name=name,
                 birth_status="pending",
@@ -2249,6 +2747,7 @@ class LiveScheduler:
             archetype=char["archetype"],
             blurb=char["blurb"],
             portrait=char["portrait"],
+            manner=char.get("manner") or "",
             traits=char["traits"],
             axes=char["axes"],
             values=char.get("values") or {},
@@ -2270,10 +2769,13 @@ class LiveScheduler:
             updates["portal_pin"] = portal_pin
         row.update(updates)
         ag = self.world.get_agent(aid, name, char["archetype"])
+        if self.career_v2:
+            ag["career_v2"] = cv.new_profile()
         ag["name"] = name
         ag["archetype"] = char["archetype"]
         ag["portrait"] = char["portrait"]
         ag["passions"] = list(char.get("passions") or [])
+        ag["axes"] = dict(char.get("axes") or {})
         sat = ag.get("passion_sat") if isinstance(ag.get("passion_sat"), dict) else {}
         for p in ag["passions"]:
             sat.setdefault(p, 60.0)
@@ -2283,6 +2785,13 @@ class LiveScheduler:
         if char.get("sleep_need_min") is not None:
             ag["base_sleep_need_min"] = int(char["sleep_need_min"])
             ag["sleep_need_min"] = int(char["sleep_need_min"])
+        if self.self_directed:
+            row["values"] = {}
+            lch.enable(self.world, aid)
+        # Davet ve karakter aynı atomik cast.json yazımında kesinleşir.
+        if invite is not None:
+            invite.pop("token", None)
+            invite.update(status="used", agent_id=aid, name=name)
         self._save_cast()
         self.world.save()
         # Aynı gün motor yeniden kurulur (world guard'ları çift etki engeller) → yeni hayat bugüne katılır.
@@ -2686,6 +3195,16 @@ class LiveScheduler:
                     "note": str(b.get("note") or "").strip()[:140],
                 }
 
+        if slm.is_life_agenda(agenda):
+            run = slm.life_run_at(agenda, use_min)
+            if run is None:
+                return None
+            return {
+                "intent": "sleep", "activity": "sleep", "ai": "none", "atoms": ["uyu"],
+                "room": "Yatak", "presence": "home", "away_place": None,
+                "start_min": int(run["start"]),
+                "end_min": int(run["end"]) if run["closed"] else 1440,
+            }
         win = slm.sleep_window(agenda)
         if win is not None and slm.in_night_window(use_min, win):
             bedtime = int(win.get("bedtime") or 0)
@@ -2831,6 +3350,7 @@ class LiveScheduler:
                 "public_host": public_host,
                 "summary": summary,
                 "slots": slots,
+                "invites": [dict(i) for i in reversed(self.invites)],
             }
 
     def admin_create_slot(

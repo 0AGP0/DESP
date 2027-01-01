@@ -52,6 +52,9 @@ static const Atom kAtoms[] = {
     {Verb::StandUse, SpotId::Window, HandProp::None, "pencere", "pencere", 4000},
     {Verb::StandUse, SpotId::SalonWindow, HandProp::None, "cam", "cam", 4000},
     {Verb::StandUse, SpotId::SalonWindow, HandProp::None, "egzersiz", "egzersiz", 5000},
+    {Verb::StandUse, SpotId::Table, HandProp::None, "dans", "dans", 8000},
+    {Verb::StandUse, SpotId::Table, HandProp::None, "yoga", "yoga", 10000},
+    {Verb::SitUse, SpotId::Sofa, HandProp::None, "enstruman", "enstruman", 14000},
     {Verb::StandUse, SpotId::Table, HandProp::None, "sehpa", "sehpa", 2800},
     {Verb::StandUse, SpotId::Table, HandProp::None, "kahve", "kahve", 3500},
     {Verb::StandUse, SpotId::Closet, HandProp::None, "dolap", "dolap", 3200},
@@ -325,6 +328,7 @@ bool runAtomId(const char *id, int16_t waitOverride) {
     if (roomViewGet() != need) return ensureRoom(need);
   }
   if (!verbAllows(a.verb, a.spot)) return false;
+  agentSetClipAtom(a.id);
   agentSetHandProp(a.prop);
   // waitOverride: aynı atom dwell süresince tek Wait (gir-çık kesikliğini azaltır)
   int16_t waitMs = a.waitMs;

@@ -406,11 +406,8 @@ class SessionEnginePersistenceTests(unittest.TestCase):
         self.threads = self.root / "threads"
         self.threads.mkdir()
         self.state = self.root / "engine_state.json"
-        self._orig_init = msg.should_initiate
-        msg.should_initiate = lambda *a, **k: True  # her oturumda LLM çağrısı olsun
 
     def tearDown(self):
-        msg.should_initiate = self._orig_init
         self.tmp.cleanup()
 
     def engine(self, client, state_path=True) -> msg.SessionEngine:

@@ -17,6 +17,8 @@ Ortam değişkenleri (anahtar koda yazılmaz):
 """
 from __future__ import annotations
 
+from econ_model import WEEKLY_RENT
+
 import argparse
 import hashlib
 import json
@@ -46,7 +48,7 @@ MAX_DIGEST_CHARS = 2000  # ≈800 token (§10.6)
 MAX_ATTEMPTS = 3
 MIN_INTERVAL_S = 6.0  # genel hız sınırı ≈10 RPM; 7 agent paralel olsa da burst yok
 MAX_TRANSIENT_RETRIES = 3  # uygulama katmanı tek retry (SDK yok)
-DEFAULT_WORLD = {"money": 12000, "debt": 0, "invested": 0, "rent_due_in_days": 7, "rent_amount": 5000, "health": 100, "mood": 70, "depression": 0, "vitality": 88}
+DEFAULT_WORLD = {"money": 12000, "debt": 0, "invested": 0, "rent_due_in_days": 7, "rent_amount": WEEKLY_RENT, "health": 100, "mood": 70, "depression": 0, "vitality": 88}
 ROOMS = ["Yatak", "Salon", "Banyo"]
 
 SYSTEM_PROMPT = """Sen bu karaktersin. Sana verilen bilgilere bak: kim olduğu, bedeni, saati, işi, parası, evi, havası, dünü. Sonra "bu insan bugün nasıl yaşar?" diye TEK günün hayatını yaz. Seçim senin: isterse bütün gün dizi izler, isterse çalışır, isterse erken yatar. Her seçimin o günkü hale dayanan bir sebebi olsun; sebep paketteki hale uysun. Notta pakette olmayan bir hal uydurma.

@@ -57,7 +57,7 @@ def bond_notes_for(agent_id: str, cast: list[dict], social) -> list[dict]:
     for o in cast:
         if o["agent_id"] == agent_id:
             continue
-        n = social.get_bond_note(agent_id, o["agent_id"])
+        n = social.get_bond_note(agent_id, o["agent_id"], include_meta=False)
         if n:
             notes.append({"peer": o.get("name", o["agent_id"]), "note": n})
     return notes
@@ -147,7 +147,9 @@ def retry_day(
             brief = lm.make_brief(
                 by_id[aid], day, minute_now, snap, digest, asleep=asleep,
             )
-            char = {k: by_id[aid][k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values_text", "passions") if k in by_id[aid]}
+            char = {k: by_id[aid][k] for k in ("agent_id", "name", "archetype", "blurb", "traits", "axes", "portrait", "values", "values_text", "passions") if k in by_id[aid]}
+            if snap.get("passions") and not char.get("passions"):
+                char["passions"] = list(snap.get("passions") or [])
             wire, m = lm.decide(char, day, minute_now, brief, catalog, client)
         else:
             brief = lm.make_brief(
@@ -156,6 +158,8 @@ def retry_day(
             )
             wire, m = lm.decide(_character(by_id[aid]), day, minute_now, brief, catalog, client)
         if wire is not None:
+            if live_ctx:
+                wire = lm.merge_day(None, wire, minute_now)
             _save(agenda_p, wire)
             _save(meta_p, {**m, "day": day, "status": "done", "cycles": item.get("cycles", 1)})
             # DayActivation: gelir/uyku/history (canlı hydrate callback)
@@ -193,7 +197,8 @@ def retry_day(
             if client is None:
                 rep["surf"].append({"file": pend_p.name, "result": "no_client"})
                 continue
-            block = next((b for b in wire["blocks"] if b["start_min"] == item["block_start"] and b.get("ai") == "surf"), None)
+            import agenda_model as agm
+            block = next((b for b in wire["blocks"] if b["start_min"] == item["block_start"] and agm.surf_allowed(b)), None)
             if block is None:
                 rep["surf"].append({"file": pend_p.name, "result": "block_missing"})
                 continue
@@ -209,13 +214,13 @@ def retry_day(
                 pend_p.unlink()
                 if live_ctx:
                     hud = pack.get("hud_line", "")
-                    world.apply_surf_feedback(aid, day, hud)
+                    world.apply_surf_feedback(aid, day, sw.feedback_line(pack))
                     # live_scheduler ile aynı: surf child yalnız leisure;
                     # work+surf satırları BlockExecutor iş kartına gömer.
                     import agenda_model as agm
                     import world_sim as ws_mod
                     act = agm.activity_of(block, catalog)
-                    if hud and act == "leisure":
+                    if hud and act == "leisure" and not wire.get("life"):
                         room = (
                             ws_mod.room_for_block(block, catalog)
                             or world.get_agent(aid).get("current_room")
@@ -226,7 +231,7 @@ def retry_day(
                         import block_executor as be
                         social.add_episode(
                             aid, day, int(block.get("start_min", 0)), "surf", hud,
-                            room=room, channel="pc",
+                            room=room, channel=agm.surf_channel(block),
                             block_id=bid, ref=f"surf:{bid}",
                             lines=be.surf_step_lines(pack) or None,
                         )

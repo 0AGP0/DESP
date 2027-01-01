@@ -21,6 +21,7 @@
 #include "ota_update.h"
 #include "room_bitmaps.h"
 #include "room_view.h"
+#include "wifi_book.h"
 
 #if __has_include("hub.h")
 #include "hub.h"
@@ -63,6 +64,28 @@ char s_apPass[16] = "";
 
 bool s_bound = false;
 bool s_wifiOk = false;
+wifibook::Book s_book;
+wifibook::Roam s_roam;
+wifibook::Outage s_outage;
+// Kurulum sayfasından yeni girilen ağ: sunucuya ulaşana kadar adaydır.
+wifibook::Net s_candidate;
+bool s_hasCandidate = false;
+enum class RoamStep : uint8_t { Trying, Scanning, Resting };
+RoamStep s_roamStep = RoamStep::Trying;
+bool s_roamRound = false;
+bool s_linked = false;
+uint32_t s_scanStartMs = 0;
+uint32_t s_offlineSince = 0;
+// Kurulum ekranında arka plan denemesi
+enum class PortalStep : uint8_t { Idle, Connecting, Checking };
+PortalStep s_portalStep = PortalStep::Idle;
+wifibook::Net s_tryList[wifibook::kMaxNets + 1];
+int s_tryCount = 0;
+int s_tryIdx = 0;
+bool s_portalNeedHub = false;
+bool s_portalProbeDue = false;
+bool s_portalProbeFailed = false;
+char s_portalWhy[24] = "";
 bool s_pendingName = false;
 bool s_hubAway = false;
 bool s_portal = false;
@@ -98,6 +121,9 @@ const uint32_t kApFirstOnMs = 300UL * 1000UL;  // boot: 5 dk kurulum
 const uint32_t kApOnMs = 120UL * 1000UL;       // sonraki: 2 dk
 const uint32_t kApOffMs = 120UL * 1000UL;      // 2 dk radyo kapalı (ısı koruma)
 
+void dropHubJob();
+bool dispatchHubProbe(bool checkNet);
+
 void refreshDeviceId() {
   uint8_t mac[6] = {0};
   if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
@@ -131,7 +157,22 @@ bool loadNvs() {
   s_prefs.getString("dev_secret", s_deviceSecret, sizeof(s_deviceSecret));
   s_bound = s_agentId[0] && s_deviceSecret[0];
   s_wifiOk = s_prefs.getBool("wifi_ok", s_bound);
+  s_book.clear();
+  if (s_prefs.getBytesLength("wifi_book") == sizeof(s_book)) {
+    s_prefs.getBytes("wifi_book", &s_book, sizeof(s_book));
+    if (!s_book.sane()) s_book.clear();
+  }
   s_prefs.end();
+  // Eski tek ağ kaydı, sunucuya ulaşmışsa deftere alınır. Aday ağ deftere yazılmaz.
+  if (s_wifiOk && s_wifiSsid[0]) {
+    if (s_book.promote(s_wifiSsid, s_wifiPass) && s_prefs.begin("desp_hub", false)) {
+      s_prefs.putBytes("wifi_book", &s_book, sizeof(s_book));
+      s_prefs.end();
+    }
+  } else if (s_wifiSsid[0]) {
+    s_candidate = wifibook::makeNet(s_wifiSsid, s_wifiPass);
+    s_hasCandidate = true;
+  }
 
   // Firmware üretim hub adresiyle derlendiyse ve NVS eski hub'ta kaldıysa otomatik hizala (Wi-Fi korunur).
   const bool compiledRemote =
@@ -153,12 +194,36 @@ bool loadNvs() {
   return s_wifiSsid[0] && s_hubHost[0];
 }
 
-void markWifiOk() {
-  if (s_wifiOk) return;
+bool multiRoam() { return !s_hasCandidate && s_book.count > 1; }
+
+void useNet(const wifibook::Net &n) {
+  wifibook::copyStr(s_wifiSsid, n.ssid, sizeof(s_wifiSsid));
+  wifibook::copyStr(s_wifiPass, n.pass, sizeof(s_wifiPass));
+}
+
+// Sunucu yanıt verdi: bu ağ artık güvenilir, bir sonraki açılışta ilk o denenir.
+void noteHubReached() {
+  s_outage.clear();
+  const bool bookChanged = s_book.promote(s_wifiSsid, s_wifiPass);
+  s_hasCandidate = false;
+  if (!bookChanged && s_wifiOk) return;
   s_wifiOk = true;
-  if (s_prefs.begin("desp_hub", false)) {
-    s_prefs.putBool("wifi_ok", true);
-    s_prefs.end();
+  s_roam.reset();
+  if (!s_prefs.begin("desp_hub", false)) return;
+  if (bookChanged) s_prefs.putBytes("wifi_book", &s_book, sizeof(s_book));
+  s_prefs.putString("wifi_ssid", s_wifiSsid);
+  s_prefs.putString("wifi_pass", s_wifiPass);
+  s_prefs.putBool("wifi_ok", true);
+  s_prefs.end();
+}
+
+void readBookRssi(int found, int *rssi) {
+  for (int i = 0; i < wifibook::kMaxNets; i++) rssi[i] = wifibook::kUnseen;
+  for (int i = 0; i < found; i++) {
+    const int at = s_book.find(WiFi.SSID(i).c_str());
+    if (at < 0) continue;
+    const int r = WiFi.RSSI(i);
+    if (r > rssi[at]) rssi[at] = r;
   }
 }
 
@@ -211,6 +276,8 @@ void stopPortalServers() {
 
 void pausePortalRadio() {
   stopPortalServers();
+  dropHubJob();
+  s_portalStep = PortalStep::Idle;
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_OFF);
   delay(20);
@@ -249,6 +316,8 @@ void handleScan() {
     String ssid;
     int rssi;
     bool open;
+    bool saved;
+    bool enterprise;
   };
   Net nets[20];
   int count = 0;
@@ -256,7 +325,12 @@ void handleScan() {
     String s = WiFi.SSID(i);
     if (!s.length()) continue;
     int r = WiFi.RSSI(i);
-    bool op = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+    const wifi_auth_mode_t auth = WiFi.encryptionType(i);
+    bool op = (auth == WIFI_AUTH_OPEN);
+    const bool ent = auth == WIFI_AUTH_WPA2_ENTERPRISE || auth == WIFI_AUTH_WPA_ENTERPRISE ||
+                     auth == WIFI_AUTH_WPA3_ENTERPRISE || auth == WIFI_AUTH_WPA2_WPA3_ENTERPRISE ||
+                     auth == WIFI_AUTH_WPA3_ENT_192;
+    const bool saved = s_book.find(s.c_str()) >= 0;
     int dup = -1;
     for (int j = 0; j < count; ++j) {
       if (nets[j].ssid == s) {
@@ -267,7 +341,7 @@ void handleScan() {
     if (dup >= 0) {
       if (r > nets[dup].rssi) nets[dup].rssi = r;
     } else {
-      nets[count++] = {s, r, op};
+      nets[count++] = {s, r, op, saved, ent};
     }
   }
   WiFi.scanDelete();
@@ -287,6 +361,8 @@ void handleScan() {
     o["ssid"] = nets[i].ssid;
     o["rssi"] = nets[i].rssi;
     o["open"] = nets[i].open;
+    o["saved"] = nets[i].saved;
+    o["enterprise"] = nets[i].enterprise;
   }
   String out;
   serializeJson(doc, out);
@@ -295,7 +371,7 @@ void handleScan() {
 
 void handleRoot() {
   String page;
-  page.reserve(4800);
+  page.reserve(7200);
   page +=
       "<!doctype html><html lang=tr><head><meta charset=utf-8>"
       "<meta name=viewport content=\"width=device-width,initial-scale=1\">"
@@ -339,8 +415,23 @@ void handleRoot() {
       "</style></head><body><div class=wrap>"
       "<div class=top><div class=brand>DESP</div><div class=pill>";
   page += s_apSsid;
+  page += "</div></div>";
+  if (s_portalWhy[0] || s_bound) {
+    page += "<div class=card>";
+    if (!strcmp(s_portalWhy, "Internet yok")) {
+      page += "<b>Bu ag internete cikmiyor.</b> Baska bir Wi-Fi agi sec.";
+    } else if (!strcmp(s_portalWhy, "Sunucu yok")) {
+      page += "<b>Bu agda DESP sunucusuna ulasilamadi.</b> Baska bir ag dene.";
+    } else if (!strcmp(s_portalWhy, "WiFi baglanamadi")) {
+      page += "<b>Aga baglanilamadi.</b> Ag adini ve sifreyi kontrol et.";
+    }
+    if (s_bound) {
+      page += s_portalWhy[0] ? "<div class=muted style='text-align:left'>" : "<div>";
+      page += "Baglanti kurulunca karakterin kaldigi yerden devam eder.</div>";
+    }
+    page += "</div>";
+  }
   page +=
-      "</div></div>"
       "<div class=card><div class=h><b>1. Wi-Fi agini sec</b>"
       "<button type=button class=btn-sm id=rf>Yenile</button></div>"
       "<div class=list id=list><div class=muted>Aglar taraniyor...</div></div>"
@@ -351,7 +442,7 @@ void handleRoot() {
       "<div id=ssidWrap style='display:none'><label>Wi-Fi adi</label>"
       "<input name=ssid id=ssid required autocomplete=off></div>"
       "<div id=chosen style='font-size:14px;color:#e8b84a;font-weight:600;margin-bottom:4px'>"
-      "Yukaridan ev Wi-Fi agini sec</div>"
+      "Yukaridan Wi-Fi agini sec</div>"
       "<div id=pwWrap><label>Wi-Fi sifresi</label>"
       "<div class=pw><input name=pass id=pass type=password placeholder='Wi-Fi sifresini yaz'>"
       "<button type=button class=eye id=eye>Goster</button></div></div>"
@@ -361,8 +452,10 @@ void handleRoot() {
   page += "'><input type=hidden name=port value='";
   page += String(DESP_HUB_PORT);
   page +=
-      "'></form>"
-      "<div class=muted>Yalniz 2.4 GHz ev Wi-Fi agi desteklenir.</div></div>"
+      "'></form>";
+  if (s_book.count) page += "<div class=muted>DESP son 4 agi hatirlar, aralarinda kendisi gecer.</div>";
+  page +=
+      "<div class=muted>Yalniz 2.4 GHz Wi-Fi agi desteklenir.</div></div>"
       "<script>"
       "const list=document.getElementById('list'),ssid=document.getElementById('ssid'),"
       "pass=document.getElementById('pass'),go=document.getElementById('go'),"
@@ -371,21 +464,25 @@ void handleRoot() {
       "function bars(r){const lvl=r>-55?4:r>-68?3:r>-78?2:1;let h='<span class=bars>';"
       "for(let i=1;i<=4;i++)h+='<i style=height:'+(i*3)+'px class='+(i<=lvl?'on':'')+'></i>';"
       "return h+'</span>';}"
-      "function pick(name,isOpen,el){ssid.value=name;sw.style.display='none';"
+      "function pick(name,isOpen,saved,el){ssid.value=name;sw.style.display='none';"
       "chosen.textContent='Secilen ag: '+name;go.disabled=false;"
-      "pw.style.display=isOpen?'none':'block';if(isOpen)pass.value='';"
+      "pw.style.display=isOpen?'none':'block';pass.value='';"
+      "pass.placeholder=saved?'Kayitli sifre kullanilacak':'Wi-Fi sifresini yaz';"
       "document.querySelectorAll('.net').forEach(x=>x.classList.remove('sel'));"
-      "if(el)el.classList.add('sel');if(!isOpen)pass.focus();}"
+      "if(el)el.classList.add('sel');if(!isOpen&&!saved)pass.focus();}"
       "async function scan(){list.innerHTML='<div class=muted>Taraniyor...</div>';"
       "try{const r=await fetch('/scan');const arr=await r.json();"
       "if(!arr.length){list.innerHTML='<div class=muted>Ag bulunamadi. Yenile veya elle gir.</div>';return;}"
       "list.innerHTML='';arr.forEach(n=>{const b=document.createElement('button');"
       "b.type='button';b.className='net';"
-      "b.innerHTML='<span class=nm></span><span class=meta>'+(n.open?'Acik':'Kilitli')+bars(n.rssi)+'</span>';"
-      "b.querySelector('.nm').textContent=n.ssid;b.onclick=()=>pick(n.ssid,!!n.open,b);list.appendChild(b);});"
+      "const tag=n.enterprise?'Kurumsal':(n.saved?'Kayitli':(n.open?'Acik':'Kilitli'));"
+      "b.innerHTML='<span class=nm></span><span class=meta>'+tag+bars(n.rssi)+'</span>';"
+      "b.querySelector('.nm').textContent=n.ssid;"
+      "b.onclick=()=>{if(n.enterprise){chosen.textContent='Kullanici adi isteyen kurumsal aglar desteklenmiyor';go.disabled=true;return;}"
+      "pick(n.ssid,!!n.open,!!n.saved,b);};list.appendChild(b);});"
       "}catch(e){list.innerHTML='<div class=muted>Tarama basarisiz. Baska ag gir.</div>';}}"
       "document.getElementById('rf').onclick=scan;"
-      "document.getElementById('man').onclick=()=>{sw.style.display='block';pw.style.display='block';chosen.textContent='';"
+      "document.getElementById('man').onclick=()=>{sw.style.display='block';pw.style.display='block';chosen.textContent='';pass.placeholder='Wi-Fi sifresini yaz';"
       "ssid.focus();go.disabled=!ssid.value.trim();};"
       "ssid.oninput=()=>{go.disabled=!ssid.value.trim();};"
       "document.getElementById('eye').onclick=()=>{const t=pass.type==='password';pass.type=t?'text':'password';"
@@ -408,21 +505,29 @@ void handleSave() {
     s_srv->send(400, "text/plain; charset=utf-8", "Wi-Fi adi bos olamaz.");
     return;
   }
+  // Kayitli ag ve bos sifre: defterdeki sifre kullanilir. Yanlis yeni sifre eski kaydi silmez.
+  const int savedAt = s_book.find(ssid.c_str());
+  if (!pass.length() && savedAt >= 0) pass = s_book.nets[savedAt].pass;
   if (!host.length()) host = DESP_HUB_HOST;
   uint16_t port = (uint16_t)portS.toInt();
   if (port == 0) port = DESP_HUB_PORT;
   saveWifiHub(ssid.c_str(), pass.c_str(), host.c_str(), port, claim.c_str());
-  s_srv->send(
-      200, "text/html; charset=utf-8",
+  const char *doneMsg = s_bound
+      ? "<p>DESP yeni aga baglaniyor. Baglanti kurulunca karakterin kaldigi yerden devam eder. Bu sayfayi kapatabilirsin.</p>"
+      : "<p>DESP simdi ev Wi-Fi agina baglaniyor. Birkaç saniye icinde cihaz ekraninda 4 haneli kurulum kodu cikacak. Bu sayfayi kapatabilirsin.</p>";
+  String done =
       "<!doctype html><html lang=tr><head><meta charset=utf-8>"
       "<meta name=viewport content='width=device-width,initial-scale=1'>"
       "<style>body{margin:0;font:16px system-ui;background:#0d0e12;color:#f4f1ea;"
       "display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center}"
       ".c{max-width:340px;background:#161820;border:1px solid #262936;border-radius:16px;padding:24px}"
       "h1{margin:0 0 8px;color:#e8b84a;font-size:20px}p{margin:0;color:#b4bacb;line-height:1.5}</style>"
-      "</head><body><div class=c><h1>Ev agi kaydedildi</h1>"
-      "<p>DESP simdi ev Wi-Fi agina baglaniyor. Birkaç saniye icinde cihaz ekraninda 4 haneli kurulum kodu cikacak. Bu sayfayi kapatabilirsin.</p>"
-      "</div></body></html>");
+      "</head><body><div class=c><h1>";
+  done += s_bound ? "Wi-Fi agi kaydedildi" : "Ev agi kaydedildi";
+  done += "</h1>";
+  done += doneMsg;
+  done += "</div></body></html>";
+  s_srv->send(200, "text/html; charset=utf-8", done);
   delay(600);
   stopPortal();
   ESP.restart();
@@ -463,11 +568,10 @@ void startPortalRadio() {
   s_apRadio = true;
   s_apWindowStartMs = millis();
   roomViewSetPortalRadio(true);
-  if (s_wifiSsid[0]) {
-    // Kayıtlı ev Wi-Fi'si varsa AP açıkken arka planda otomatik geri bağlanmayı dene
-    WiFi.begin(s_wifiSsid, s_wifiPass);
-    s_lastWifiTryMs = millis();
-  }
+  // Kayıtlı ağlar arka planda denenir. Hatalı girişten sonra kullanıcıya süre tanınır.
+  s_portalStep = PortalStep::Idle;
+  s_lastWifiTryMs = millis();
+  s_portalProbeDue = !(s_portalNeedHub && s_apFirstWindow);
   snprintf(s_status, sizeof(s_status), "AP %s", s_apSsid);
   Serial.printf("DESP SoftAP ON %s (open) tx=8.5dBm window=%lus\n", s_apSsid,
                 (unsigned long)((s_apFirstWindow ? kApFirstOnMs : kApOnMs) / 1000UL));
@@ -475,9 +579,26 @@ void startPortalRadio() {
 
 void startPortalWithNotice(const char *notice) {
   stopPortal();
+  dropHubJob();
   fillApCreds();
   s_portal = true;
   s_apFirstWindow = true;
+  s_linked = false;
+  s_offlineSince = 0;
+  s_outage.clear();
+  s_roam.reset();
+  s_roamStep = RoamStep::Trying;
+  s_roamRound = false;
+  // Yalnız ağ kaybolduysa bağlantı gelince çıkılır; diğer hatalarda sunucu yanıtı aranır.
+  s_portalNeedHub = notice != nullptr || s_hasCandidate;
+  wifibook::copyStr(s_portalWhy, notice, sizeof(s_portalWhy));
+  s_tryCount = 0;
+  for (int i = 0; i < s_book.count; i++) s_tryList[s_tryCount++] = s_book.nets[i];
+  if (s_hasCandidate) {
+    const int at = s_book.find(s_candidate.ssid);
+    if (at < 0 || strcmp(s_book.nets[at].pass, s_candidate.pass) != 0)
+      s_tryList[s_tryCount++] = s_candidate;
+  }
   roomViewSetPortal(s_apSsid, s_apPass, notice);
   startPortalRadio();
 }
@@ -495,12 +616,64 @@ void exitPortalToConnectedSta() {
   s_apRadio = false;
   s_apClientActive = false;
   s_portal = false;
+  s_portalWhy[0] = 0;
+  s_portalStep = PortalStep::Idle;
   roomViewClearPortal();
   s_lastSyncMs = 0;  // hemen hub senkronu başlat
   s_lastHttpOkMs = millis();
   s_lastNetResetMs = s_lastHttpOkMs;
   snprintf(s_status, sizeof(s_status), "wifi: ok");
   Serial.println("DESP portal auto-exit: kayitli WiFi geri geldi");
+}
+
+void portalTryNext() {
+  s_lastWifiTryMs = millis();
+  if (s_tryIdx >= s_tryCount) {
+    s_portalStep = PortalStep::Idle;
+    s_portalProbeDue = false;
+    return;
+  }
+  useNet(s_tryList[s_tryIdx++]);
+  WiFi.begin(s_wifiSsid, s_wifiPass);
+  s_portalStep = PortalStep::Connecting;
+}
+
+void portalGiveUp() {
+  dropHubJob();
+  WiFi.disconnect(false);
+  portalTryNext();
+}
+
+void updatePortalProbe() {
+  if (s_tryCount == 0) return;
+  const uint32_t spent = millis() - s_lastWifiTryMs;
+  const bool up = WiFi.status() == WL_CONNECTED;
+  switch (s_portalStep) {
+    case PortalStep::Idle:
+      if (s_portalProbeDue || spent >= kPortalWifiProbeMs) {
+        s_tryIdx = 0;
+        portalTryNext();
+      }
+      break;
+    case PortalStep::Connecting:
+      if (up) {
+        if (!s_portalNeedHub) {
+          exitPortalToConnectedSta();
+        } else if (dispatchHubProbe(false)) {
+          s_portalProbeFailed = false;
+          s_portalStep = PortalStep::Checking;
+          s_lastWifiTryMs = millis();
+        } else if (spent >= 2 * wifibook::kTryMs) {
+          portalGiveUp();
+        }
+      } else if (spent >= wifibook::kTryMs) {
+        portalGiveUp();
+      }
+      break;
+    case PortalStep::Checking:
+      if (s_portalProbeFailed || !up || spent >= 40000) portalGiveUp();
+      break;
+  }
 }
 
 void updatePortalDuty() {
@@ -516,33 +689,105 @@ void updatePortalDuty() {
   if (WiFi.softAPgetStationNum() > 0) {
     if (!s_apClientActive) {
       s_apClientActive = true;
+      dropHubJob();
       WiFi.disconnect(false);  // AP kanalını kilitle: telefon kopmasın
+      s_portalStep = PortalStep::Idle;
+      s_portalProbeDue = false;
     }
+    if (s_portalNeedHub) s_lastWifiTryMs = millis();
     s_apWindowStartMs = millis();
     return;
   }
   s_apClientActive = false;
-  // Kayıtlı ev Wi-Fi'si geri geldiyse kurulum modundan otomatik çık (sonsuza kadar takılmasın)
-  if (s_wifiSsid[0]) {
-    if (WiFi.status() == WL_CONNECTED) {
-      exitPortalToConnectedSta();
-      return;
-    }
-    if (millis() - s_lastWifiTryMs >= kPortalWifiProbeMs) {
-      s_lastWifiTryMs = millis();
-      WiFi.begin(s_wifiSsid, s_wifiPass);
-    }
-  }
+  // Kayıtlı Wi-Fi geri geldiyse kurulum modundan otomatik çık (sonsuza kadar takılmasın)
+  updatePortalProbe();
+  if (!s_portal) return;
   const uint32_t onLimit = s_apFirstWindow ? kApFirstOnMs : kApOnMs;
-  if (millis() - s_apWindowStartMs >= onLimit) {
+  const uint32_t onFor = millis() - s_apWindowStartMs;
+  // Süren denemeye en çok bir dakika ek süre; ısı koruması yine devreye girer.
+  if (onFor >= onLimit && (s_portalStep == PortalStep::Idle || onFor >= onLimit + 60000)) {
     s_apFirstWindow = false;
     pausePortalRadio();
   }
 }
 
+void roamTry(int idx) {
+  dropHubJob();
+  WiFi.disconnect(false);
+  useNet(s_book.nets[idx]);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(s_wifiSsid, s_wifiPass);
+  applyWifiHeatLimits(false);
+  s_roamStep = RoamStep::Trying;
+  s_lastWifiTryMs = millis();
+  strncpy(s_status, "wifi: try", sizeof(s_status) - 1);
+  Serial.printf("DESP wifi STA begin (kayit %d/%d)\n", idx + 1, (int)s_book.count);
+}
+
+void roamScan() {
+  dropHubJob();
+  // Bağlanmaya çalışırken tarama başlamaz.
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(false);
+  delay(50);
+  s_linked = false;
+  s_roam.reset();
+  s_roamStep = RoamStep::Scanning;
+  s_scanStartMs = millis();
+  WiFi.scanNetworks(true, false);
+  strncpy(s_status, "wifi: scan", sizeof(s_status) - 1);
+}
+
+void updateRoam(uint32_t now) {
+  switch (s_roamStep) {
+    case RoamStep::Trying:
+      if (now - s_lastWifiTryMs < wifibook::kTryMs) return;
+      if (s_roam.pending()) {
+        roamTry(s_roam.next());
+      } else if (s_roamRound) {
+        s_roamStep = RoamStep::Resting;
+        s_lastWifiTryMs = now;
+      } else {
+        roamScan();
+      }
+      return;
+    case RoamStep::Scanning: {
+      const int found = WiFi.scanComplete();
+      if (found == WIFI_SCAN_RUNNING && now - s_scanStartMs < 10000) return;
+      int rssi[wifibook::kMaxNets];
+      readBookRssi(found, rssi);
+      WiFi.scanDelete();
+      s_roam.plan(rssi, s_book.count, s_book.find(s_wifiSsid));
+      s_roamRound = true;
+      roamTry(s_roam.next());
+      return;
+    }
+    case RoamStep::Resting:
+      if (now - s_lastWifiTryMs >= wifibook::kRoundGapMs) roamScan();
+      return;
+  }
+}
+
 bool ensureWifiSta() {
-  if (WiFi.status() == WL_CONNECTED) return true;
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!s_linked) {
+      s_linked = true;
+      if (s_roamStep == RoamStep::Scanning) WiFi.scanDelete();
+      s_roam.reset();
+      s_roamStep = RoamStep::Trying;
+      s_roamRound = false;
+    }
+    return true;
+  }
   const uint32_t now = millis();
+  if (multiRoam()) {
+    // Kısa kopmada aynı ağa toparlanma süresi ver.
+    if (s_linked) s_lastWifiTryMs = now;
+    s_linked = false;
+    updateRoam(now);
+    return false;
+  }
+  s_linked = false;
   if (now - s_lastWifiTryMs < kWifiRetryMs) return false;
   s_lastWifiTryMs = now;
   if (!s_wifiSsid[0]) return false;
@@ -560,8 +805,18 @@ bool ensureWifiSta() {
   return false;
 }
 
+bool bodyFromHub(int code, JsonDocument &out, const String &resp) {
+  if (code < 200 || code >= 500 || (code >= 300 && code < 400)) return false;
+  if (code >= 400 && resp.length() > 2048) return false;
+  const DeserializationError err = deserializeJson(out, resp);
+  const bool jsonObject = !err && out.is<JsonObject>();
+  const bool hasError = jsonObject && out["error"].is<const char *>();
+  return wifibook::fromHub(code, jsonObject, hasError);
+}
+
 bool httpJson(const char *method, const String &path, const String &body,
-              JsonDocument &out, int *httpCodeOut) {
+              JsonDocument &out, int *httpCodeOut, bool *fromHubOut) {
+  if (fromHubOut) *fromHubOut = false;
   if (WiFi.status() != WL_CONNECTED) return false;
   const uint32_t t0 = millis();
   HTTPClient http;
@@ -569,6 +824,7 @@ bool httpJson(const char *method, const String &path, const String &body,
   http.begin(url);
   http.setConnectTimeout(5000);
   http.setTimeout(6000);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if (s_deviceSecret[0]) http.addHeader("X-Device-Secret", s_deviceSecret);
   if (DESP_PROVISION_KEY[0]) http.addHeader("X-Provision-Key", DESP_PROVISION_KEY);
   http.addHeader("Content-Type", "application/json");
@@ -584,17 +840,34 @@ bool httpJson(const char *method, const String &path, const String &body,
     Serial.printf("DESP http %s %s %lums -> %d\n", method, path.c_str(),
                   (unsigned long)dt, code);
   }
+  const bool hub = bodyFromHub(code, out, resp);
+  if (fromHubOut) *fromHubOut = hub;
   if (code < 200 || code >= 300) {
     Serial.printf("DESP hub %s %s -> %d\n", method, path.c_str(), code);
     return false;
   }
-  DeserializationError err = deserializeJson(out, resp);
-  return !err;
+  return hub;
+}
+
+int httpGetCode(const char *url) {
+  HTTPClient http;
+  http.begin(url);
+  http.setConnectTimeout(4000);
+  http.setTimeout(4000);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  const int code = http.GET();
+  http.end();
+  return code;
+}
+
+bool checkInternet() {
+  if (httpGetCode("http://connectivitycheck.gstatic.com/generate_204") == 204) return true;
+  return httpGetCode("http://cp.cloudflare.com/generate_204") == 204;
 }
 
 // --- Ağ işleri arka plan görevinde: ana döngü HTTP beklemez (animasyon donmaz) ---
 // Kural: worker yalnız HTTP + JSON parse yapar; durum değişikliği ana döngüde olur.
-enum class JobKind : uint8_t { Bind, Sync, Heartbeat };
+enum class JobKind : uint8_t { Bind, Sync, Heartbeat, Probe };
 
 struct HubJob {
   uint32_t seq;
@@ -609,6 +882,8 @@ struct HubDone {
   JobKind kind;
   int code;
   bool ok;
+  bool fromHub;
+  bool internet;
 };
 
 QueueHandle_t s_jobQ = nullptr;
@@ -630,10 +905,19 @@ void hubWorkerTask(void *) {
     s_workerBusy = true;
     s_resDoc.clear();
     int code = -1;
-    const bool ok =
-        httpJson(job.method, String(job.path), String(job.body), s_resDoc, &code);
+    bool fromHub = false;
+    bool internet = false;
+    bool ok = false;
+    if (job.kind == JobKind::Probe) {
+      // 401 JSON da sunucunun kendisidir.
+      httpJson("GET", "/api/health", "", s_resDoc, &code, &fromHub);
+      ok = fromHub;
+      internet = fromHub || (job.body[0] && checkInternet());
+    } else {
+      ok = httpJson(job.method, String(job.path), String(job.body), s_resDoc, &code, &fromHub);
+    }
     s_workerBusy = false;
-    HubDone done{job.seq, job.kind, code, ok};
+    HubDone done{job.seq, job.kind, code, ok, fromHub, internet};
     xQueueSend(s_doneQ, &done, portMAX_DELAY);
   }
 }
@@ -653,6 +937,15 @@ bool dispatchJob(JobKind kind, const char *method, const String &path,
   return true;
 }
 
+bool dispatchHubProbe(bool checkNet) {
+  return dispatchJob(JobKind::Probe, "GET", "/api/health", checkNet ? "net" : "");
+}
+
+// Ağ değişince eski ağdan gelen sonuç yeni ağa yazılmasın.
+void dropHubJob() {
+  s_jobInFlight = false;
+}
+
 void dispatchBind(uint32_t now) {
   if (now - s_lastBindTryMs < kBindRetryMs) return;
   s_lastBindTryMs = now;
@@ -667,6 +960,7 @@ void dispatchBind(uint32_t now) {
 
 void applyBindResult(const HubDone &d) {
   if (!d.ok) {
+    if (!d.fromHub) return;
     if (d.code == 409) {
       s_pendingName = true;
       roomViewSetPendingName(true);
@@ -824,8 +1118,10 @@ void applySync(JsonDocument &doc) {
       }
     }
     const char *dr = doc["death_room"] | "Hol";
+    const char *cause = doc["death_cause"] | "";
     requestRoom(roomFromName(dr));
     roomViewSet(roomFromName(dr));
+    roomViewSetEndLife(!strcmp(cause, "crisis_decision"));
     roomViewSetDeadFloor(true);
     strncpy(s_hbPose, "dead", sizeof(s_hbPose) - 1);
     strncpy(s_status, "DeadFloor", sizeof(s_status) - 1);
@@ -981,6 +1277,7 @@ void applySync(JsonDocument &doc) {
 
 void applySyncResult(const HubDone &d) {
   if (!d.ok) {
+    if (!d.fromHub) return;
     if (d.code == 409) {
       s_pendingName = true;
       roomViewSetPendingName(true);
@@ -1037,6 +1334,11 @@ void pollHubDone() {
   while (xQueueReceive(s_doneQ, &d, 0) == pdTRUE) {
     if (!s_jobInFlight || d.seq != s_jobSeq) continue;
     s_jobInFlight = false;
+    if (d.fromHub) {
+      noteHubReached();
+    } else if (!s_portal) {
+      s_outage.start(millis());
+    }
     if (d.ok) {
       s_lastHttpOkMs = millis();
       s_lastNetResetMs = s_lastHttpOkMs;
@@ -1049,10 +1351,19 @@ void pollHubDone() {
         applySyncResult(d);
         break;
       case JobKind::Heartbeat:
-        if (!d.ok && (d.code == 403 || d.code == 404)) {
+        if (!d.ok && d.fromHub && (d.code == 403 || d.code == 404)) {
           clearBindAuth();
           strncpy(s_status, "yeniden baglan", sizeof(s_status) - 1);
           Serial.printf("DESP hub hb %d -> clear auth & rebind\n", (int)d.code);
+        }
+        break;
+      case JobKind::Probe:
+        if (s_portal) {
+          if (d.fromHub && WiFi.status() == WL_CONNECTED) exitPortalToConnectedSta();
+          else s_portalProbeFailed = true;
+        } else if (!d.fromHub && s_outage.active) {
+          s_outage.onCheck(millis(), d.internet);
+          Serial.printf("DESP net check internet=%d\n", (int)d.internet);
         }
         break;
     }
@@ -1074,6 +1385,9 @@ void checkNetHealth(uint32_t now) {
     return;
   }
   const uint32_t sinceOk = now - s_lastHttpOkMs;
+  // İnternet kontrolü sürüyorsa kararını bekle (en çok 5 dk).
+  if (sinceOk >= kNetRebootMs && s_outage.active && !s_outage.internet &&
+      sinceOk < kNetRebootMs + kNetWifiResetMs) return;
   if (sinceOk >= kNetRebootMs) {
     Serial.println("DESP net watchdog: 15 dk HTTP yok -> temiz restart");
     delay(100);
@@ -1093,6 +1407,29 @@ void checkNetHealth(uint32_t now) {
   }
 }
 
+// true: bağlantı bırakıldı, bu turda başka iş yapılmaz.
+bool updateOutage(uint32_t now) {
+  switch (s_outage.decide(now, !s_hasCandidate, s_book.count > 1)) {
+    case wifibook::Verdict::Wait:
+      return false;
+    case wifibook::Verdict::Check:
+      dispatchHubProbe(true);
+      return false;
+    case wifibook::Verdict::Failover:
+      s_outage.failedOver = true;
+      Serial.println("DESP wifi failover: baska kayitli ag araniyor");
+      roamScan();
+      return true;
+    case wifibook::Verdict::PortalNoNet:
+      startPortalWithNotice("Internet yok");
+      return true;
+    case wifibook::Verdict::PortalNoHub:
+      startPortalWithNotice("Sunucu yok");
+      return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 void hubDeviceNoteDoorAck(bool foodAck, bool parcelAck) {
@@ -1104,7 +1441,7 @@ void hubDeviceBegin() {
   refreshDeviceId();
   s_jobQ = xQueueCreate(1, sizeof(HubJob));
   s_doneQ = xQueueCreate(4, sizeof(HubDone));
-  xTaskCreate(hubWorkerTask, "hub_io", 8192, nullptr, 1, nullptr);
+  xTaskCreate(hubWorkerTask, "hub_io", 10240, nullptr, 1, nullptr);
   bool hasWifi = loadNvs();
   if (!hasWifi) {
     startPortal();
@@ -1114,6 +1451,7 @@ void hubDeviceBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(s_wifiSsid, s_wifiPass);
+  if (multiRoam()) s_lastWifiTryMs = millis();
   applyWifiHeatLimits(false);
   strncpy(s_status, "wifi: boot", sizeof(s_status) - 1);
   Serial.printf("DESP hub target %s:%u device=%s bound=%d\n", s_hubHost,
@@ -1121,30 +1459,33 @@ void hubDeviceBegin() {
 }
 
 void hubDeviceUpdate() {
+  pollHubDone();
+  checkJobStuck(millis());
   if (s_portal) {
     updatePortalDuty();
     return;
   }
-  pollHubDone();
-  checkJobStuck(millis());
 
-  static uint32_t s_offlineSince = 0;
   if (!ensureWifiSta()) {
     if (s_offlineSince == 0) s_offlineSince = millis();
-    const uint32_t reopenLimit = s_wifiOk ? kSoftApReopenMs : kFirstWifiFailMs;
-    if (millis() - s_offlineSince > reopenLimit) {
-      if (!s_wifiOk) startPortalWithNotice("WiFi baglanamadi");
+    const uint32_t offline = millis() - s_offlineSince;
+    // Uzun kopmadan sonra sayaç sıfırdan başlar: modem açılırken internet geç gelebilir.
+    if (offline > 60000) s_outage.clear();
+    const uint32_t reopenLimit = s_hasCandidate ? kFirstWifiFailMs : kSoftApReopenMs;
+    if (offline > reopenLimit) {
+      if (s_hasCandidate) startPortalWithNotice("WiFi baglanamadi");
       else startPortal();
-      s_offlineSince = 0;
     }
     return;
   }
   s_offlineSince = 0;
-  markWifiOk();
-  checkNetHealth(millis());
+
+  const uint32_t now = millis();
+  if (updateOutage(now)) return;
+  checkNetHealth(now);
 
   if (!s_bound) {
-    dispatchBind(millis());
+    dispatchBind(now);
     return;
   }
 
@@ -1155,7 +1496,6 @@ void hubDeviceUpdate() {
     roomViewSetAway(true, s_awayLabel);
   }
 
-  const uint32_t now = millis();
   if (!s_jobInFlight) {
     if (now - s_lastSyncMs >= kSyncMs) {
       if (dispatchSync()) s_lastSyncMs = now;

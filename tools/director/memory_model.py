@@ -71,6 +71,9 @@ def ensure_memory_ext(raw: dict | None) -> dict[str, Any]:
             m["yearly"] = []
         if not isinstance(m.get("reflections"), list):
             m["reflections"] = []
+        if raw.get("kept_since"):
+            m["kept_since"] = str(raw["kept_since"])
+            m["kept"] = [r for r in raw.get("kept") or [] if isinstance(r, dict)]
     return m
 
 
@@ -352,7 +355,14 @@ def timeline_for_web(mem: dict | None, digest: str = "", digest_day: str | None 
             "day": r.get("day"),
             "text": r.get("text", ""),
         })
-    milestones = [e for e in list(episodes or []) if _is_milestone(e)][-MILESTONES_KEEP:]
+    since = m.get("kept_since")
+    milestones = [e for e in list(episodes or [])
+                  if _is_milestone(e) and (not since or str(e.get("day") or "") < since)]
+    if since:
+        milestones += [{"kind": r.get("kind") or "world", "day": r.get("day"), "minute": 0, "ref": "",
+                        "text": kept_text(r)} for r in m.get("kept") or []]
+        milestones.sort(key=lambda e: str(e.get("day") or ""))
+    milestones = milestones[-MILESTONES_KEEP:]
     for e in reversed(milestones):
         rows.append({
             "kind": "milestone",
@@ -363,3 +373,68 @@ def timeline_for_web(mem: dict | None, digest: str = "", digest_day: str | None 
             "text": e.get("text", ""),
         })
     return rows
+
+
+# --- Karakterin kendi seçtiği anılar ---
+KEPT_PER_DAY = 2
+KEPT_LIMIT = 60
+KEPT_KINDS = {"work": "career", "goal": "life_goal", "money": "goal", "people": "social", "love": "love",
+              "loss": "mourning", "pet": "pet", "health": "health", "home": "home", "birthday": "birthday",
+              "other": "world"}
+
+
+def kept_text(r: dict) -> str:
+    return f"{r.get('title')}: {r.get('text')}" if r.get("text") else str(r.get("title") or "")
+
+
+def read_kept(raw: Any) -> list[dict]:
+    import content_tone as ct
+    out: list[dict] = []
+    for r in raw if isinstance(raw, list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("title"), str):
+            continue
+        title = ct.truncate_natural(r["title"].replace(": ", " - "), 70)
+        text = ct.truncate_natural(r.get("text") if isinstance(r.get("text"), str) else "", 200)
+        if not title or ct.refuses_chat_content(f"{title} {text}"):
+            continue
+        kind = str(r.get("kind") or "other").strip().lower()
+        out.append({"title": title, "text": text, "kind": kind if kind in KEPT_KINDS else "other"})
+    return out[:KEPT_PER_DAY]
+
+
+def keep_memories(mem: dict, day: str, rows: list[dict]) -> None:
+    """O gün karakterin saklamayı seçtiği anılar. Boş liste de bir seçimdir."""
+    mem.setdefault("kept_since", day)
+    old = [r for r in mem.get("kept") or [] if r.get("day") != day]
+    seen = {str(r.get("title") or "").casefold() for r in old}
+    new = [{"day": day, "title": r["title"], "text": r.get("text", "")[:160], "kind": KEPT_KINDS.get(r.get("kind"), "world")}
+           for r in rows if r["title"].casefold() not in seen]
+    mem["kept"] = sorted(old + new, key=lambda r: str(r.get("day") or ""))[-KEPT_LIMIT:]
+
+
+def _ago(a: Any, b: str) -> str:
+    try:
+        n = (date.fromisoformat(b) - date.fromisoformat(str(a))).days
+    except (TypeError, ValueError):
+        return ""
+    return "bugün" if n <= 0 else "dün" if n == 1 else f"{n} gün önce"
+
+
+def recall(mem: dict | None, day: str) -> dict:
+    """Sonraki kararlara taşınan anılar ve dersler."""
+    m = ensure_memory_ext(mem)
+
+    def line(d, t, n):
+        when = _ago(d, day)
+        return (f"{when}: " if when else "") + str(t)[:n]
+
+    out = {
+        "anılar": [line(r.get("day"), kept_text(r), 180) for r in (m.get("kept") or [])[-5:]],
+        "dersler": [line(r.get("day"), r.get("text"), 220) for r in m["reflections"][-3:] if r.get("text")],
+    }
+    if m["weekly"]:
+        out["geçen_hafta"] = str(m["weekly"][-1].get("text") or "")[:240]
+    if m["yearly"]:
+        y = m["yearly"][-1]
+        out["geçen_yıl"] = f"{y.get('title')}: {y.get('text')}"[:260]
+    return {k: v for k, v in out.items() if v}

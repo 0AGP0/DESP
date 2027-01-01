@@ -124,7 +124,21 @@ class EconWorldTests(unittest.TestCase):
         rb = self.w._step_investment(b, day, traits, __import__("random").Random(2), [])
         self.assertEqual(ra["market_pct"], rb["market_pct"])
 
-    def test_inflation_raises_rent_after_year(self) -> None:
+    def test_weekly_rent_existing_tenant(self):
+        ag = self.w.get_agent("old")
+        ag.update(money=3400, rent_amount=5000, rent_due_in_days=1, debt=100)
+        self.w.save()
+        world = ws.WorldState(self.w.path)
+        ag = world.get_agent("old")
+        self.assertEqual((ag["money"], ag["debt"], ag["rent_due_in_days"], ag["rent_amount"]), (3400,100,1,2000))
+        day = "2027-01-02"
+        world._step_food_and_rent(ag, day, None, [])
+        world._pay_rent_lived(ag, day)
+        world._pay_rent_lived(ag, day)
+        self.assertEqual((ag["money"], ag["rent_due_in_days"]), (1400,7))
+        self.assertEqual(world.get_agent("new")["rent_amount"], 2000)
+
+    def test_weekly_rent_stays_fixed_after_year(self) -> None:
         aid = "renter"
         ag = self.w.get_agent(aid, "Can", "desk_bee")
         ag["rent_due_in_days"] = 1
@@ -139,8 +153,8 @@ class EconWorldTests(unittest.TestCase):
         ag2["money"] = 100000
         day1 = "2027-12-01"
         self.w._step_food_and_rent(ag2, day1, fx.build("desk_bee", "renter2", day1, ""), [])
-        self.assertGreater(ag2["rent_amount"], rent0)
-        self.assertEqual(ag2["rent_amount"], ecom.inflate(ws.DEFAULT_RENT_AMOUNT, day0, day1))
+        self.assertEqual((rent0, ag2["rent_amount"]), (2000, 2000))
+        self.assertGreater(ecom.inflate(1000, day0, day1), 1000)
 
     def test_hedonic_repeat_reduces_thought_delta(self) -> None:
         ag = self.w.get_agent("h", "H", "desk_bee")

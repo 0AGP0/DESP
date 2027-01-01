@@ -97,6 +97,19 @@ Kurallar:
 {"headline":str,"body":str,"axes":object}
 """
 
+NEWS_SYSTEM_OPEN = (
+    NEWS_SYSTEM
+    .replace('Kriz sürerken "sona erdi" veya "anlaşmaya varıldı" yazma.\n', "\n")
+    .replace("- recent_headlines ve banned_topics içindeki konuyu tekrar etme. Aynı konu yeni cümleyle de yeni haber sayılmaz.",
+             "- recent_headlines içindeki olayları yeniden yazma. Aynı kurum ya da yer başka bir olayda geçebilir.")
+    .replace("- Hava takvimdeki haliyle kalsın; kar yokken kar, kar varken güneşli deme.",
+             "- Havadan söz edersen takvimdeki havaya uy.")
+    .replace("  Anahtarlar: mood (-8..8 tam sayı), social/rest/spend/work/outdoor (0..0.2 float),\n"
+             '  prices (bool), market ("bull"|"bear"|null), net (bool).',
+             '  Anahtarlar: mood (-8..8 tam sayı). Yalnız tier=weekly için ayrıca: prices (fiyatlar artarsa true), '
+             'market ("bull"|"bear"|null), net (internet kesintisi varsa true).')
+)
+
 # Eski tag → eksen (migrate / test köprüsü)
 _LEGACY_TAG_AXES: dict[str, dict[str, Any]] = {
     "piyasa_yukselis": {"mood": 4, "market": "bull"},
@@ -660,6 +673,75 @@ def news_contradicts_weather(headline: str, body: str, weather: dict | None) -> 
     if "açık" in claimed and cond in ("kar", "yağmur"):
         return True
     return False
+
+
+_IDLE_CHIPS = frozenset({"Sosyal hava", "Evde kalma", "Harcama isteği", "İş yavaş", "İş temposu"})
+
+
+def real_chips(chips: list | None) -> list[str]:
+    """Yalnız dünyada gerçekten karşılığı olan etiketler."""
+    return [c for c in chips or [] if c not in _IDLE_CHIPS]
+
+
+def public_world_slot_open(slot: dict | None, cal: dict | None = None) -> dict | None:
+    out = public_world_slot(slot, cal)
+    if out is not None:
+        fx = {k: v for k, v in (slot.get("effects") or {}).items() if not str(k).endswith("_bias")}
+        out["chips"] = live_touch_chips(fx, cal)
+    return out
+
+
+_SNOW_RE = re.compile(
+    r"\bkar (?:yag\w*|firtina\w*|kalinlig\w*|ortu\w*|altinda|kutle\w*|temizle\w*|kureme|nedeniyle|yuzunden|sebebiyle|"
+    r"hayati|yollar\w*|sehir\w*|kent\w*|bastir\w*|basla\w*|etkili|tuttu|eridi)"
+    r"|\b(?:yogun|siddetli|lapa lapa|ilk|sulu|kuvvetli|beklenen) kar\b"
+    r"|\bkarla (?:kapl|ortu|mucadele)\w*|\bkarin (?:altinda|kalinlig)\w*|\btipu\b|\bkardan adam\w*"
+    r"|\bkarli (?:hava|yol|sokak|cadde|dag|tepe|zemin|sabah|gece|kis)\w*"
+)
+_SUN_RE = re.compile(r"\bgunesli\b|\bgunes acti\b")
+_COMMON_NEWS = ("beled", "mahal", "sehir", "kent", "ilce", "sakin", "vatan", "insan", "yetki", "acikl", "duyur",
+                "bugun", "hafta", "basla", "devam", "sonra", "neden", "ilgil", "boyun", "birco", "herke")
+
+
+def _news_fold(text: str) -> str:
+    import content_tone as ct
+    return ct.fold_tr(text)
+
+
+def _news_keys(text: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"\w+", _news_fold(text))
+            if len(w) >= 4 and not w.startswith(_COMMON_NEWS) and not re.search(r"(di|ti|du|tu|yor|mis|mus)$", w)}
+
+
+def _same_story(a: str, b: str) -> bool:
+    ka, kb = _news_keys(a), _news_keys(b)
+    both = ka & kb
+    return len(both) >= 2 and len(both) / max(1, min(len(ka), len(kb))) >= 0.6
+
+
+NEWS_PROBLEM_TR = {
+    "weather_mismatch": "Önceki haber bugünün havasıyla çelişti. Havadan söz etmeden yaz.",
+    "repeated_headline": "Önceki haber son haberlerden birini tekrarladı. Başka bir olay yaz.",
+    "echoes_weekly": "Önceki haber haftalık olayı yeniden anlattı. Başka bir günlük olay yaz.",
+}
+
+
+def news_problem(headline: str, body: str, recent: list, weekly: dict | None, weather: dict | None) -> str | None:
+    """Gevşek denetim: açık hava çelişkisi ve aynı olayın yeniden yazılması."""
+    cond = str((weather or {}).get("condition") or "").strip().lower()
+    text = _news_fold(f"{headline} . {body}")
+    if cond and cond != "kar" and _SNOW_RE.search(text):
+        return "weather_mismatch"
+    if cond in ("kar", "yağmur") and _SUN_RE.search(text):
+        return "weather_mismatch"
+    if news_repeats_story(headline, body, recent):
+        return "repeated_headline"
+    rows = [r for r in recent or [] if isinstance(r, dict)]
+    if any(_same_story(headline, str(r.get("headline") or "")) for r in rows[-5:]):
+        return "repeated_headline"
+    if isinstance(weekly, dict) and _same_story(headline, str(weekly.get("headline") or "")):
+        return "echoes_weekly"
+    return None
 
 
 def parse_llm_news(obj: dict) -> dict[str, Any] | None:

@@ -14,7 +14,7 @@
 #include "room_view.h"
 
 #ifndef DESP_FW_VERSION
-#define DESP_FW_VERSION "2026.12.29-1"
+#define DESP_FW_VERSION "2027.01.01-1"
 #endif
 
 namespace {
@@ -26,6 +26,8 @@ char s_url[192] = "";
 char s_sha256[65] = "";
 char s_fw[32] = "";
 int s_size = 0;
+uint32_t s_failedAt = 0;
+uint32_t s_retryDelay = 0;
 
 void setBusy(bool on) {
   s_busy = on;
@@ -184,7 +186,12 @@ void otaOnSync(JsonObjectConst ota) {
   if (!fw[0] || strcmp(fw, otaFirmwareVersion()) == 0) return;
   if (!url[0] || !sha256[0] || size <= 0) return;
   if (strncmp(url, "https://", 8) != 0) return;
-  if (strlen(sha256) != 64) return;
+  if (strlen(sha256) != 64 || strlen(url) >= sizeof(s_url) || strlen(fw) >= sizeof(s_fw)) return;
+  const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
+  if (!slot || static_cast<size_t>(size) > slot->size) return;
+  // Yeni sürüm beklemez. Aynı sürümde yeni indirme anahtarını sonraki sync'ten al.
+  if (strcmp(fw, s_fw) != 0) s_retryDelay = 0;
+  if (millis() - s_failedAt < s_retryDelay) return;
   strncpy(s_fw, fw, sizeof(s_fw) - 1);
   s_fw[sizeof(s_fw) - 1] = 0;
   strncpy(s_url, url, sizeof(s_url) - 1);
@@ -210,6 +217,8 @@ void otaUpdate() {
   bool ok = downloadAndFlash();
   setBusy(false);
   if (!ok) {
+    s_failedAt = millis();
+    s_retryDelay = s_retryDelay == 0 ? 60000UL : min(900000UL, 2UL * s_retryDelay);
     Serial.println("DESP ota: failed, keep old slot");
     return;
   }

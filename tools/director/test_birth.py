@@ -229,5 +229,61 @@ class PortraitPromptTests(unittest.TestCase):
         self.assertEqual(blob["me"]["personality"]["portrait"], VALID["portrait"])
 
 
+class CopiedInterestTrimTests(unittest.TestCase):
+    def test_street_photo_stays_with_keepers_only(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        photo = "Sokak fotoğrafçılığı"
+        cast = [
+            {"agent_id": "desp-cast-01", "name": "Şeyhmus", "life_started": True,
+             "passions": ["Mekanik saat tamiri", photo, "Analog ses sistemleri"],
+             "axes": dict(VALID["axes"]), "age": 34},
+            {"agent_id": "desp-cast-02", "name": "Tralala", "life_started": True,
+             "passions": [photo, "Salsa dansı", "Sokak lezzetleri keşfi"],
+             "axes": dict(VALID["axes"]), "age": 28},
+            {"agent_id": "desp-cast-03", "name": "Neo", "life_started": True,
+             "passions": [photo, "Siber güvenlik", "Botanik bahçesi bakımı"],
+             "axes": dict(VALID["axes"]), "age": 27},
+            {"agent_id": "desp-cast-04", "name": "Zekai Şahin", "life_started": True,
+             "passions": [photo, "Antika harita restorasyonu", "Fermente sos yapımı"],
+             "axes": dict(VALID["axes"]), "age": 36},
+            {"agent_id": "desp-cast-08", "name": "Efronya", "life_started": True,
+             "passions": ["Vitray cam boyama", "Botanik eskizleri", "Demleme çay çeşitleri"],
+             "axes": dict(VALID["axes"]), "age": 30},
+            {"agent_id": "desp-cast-09", "name": "Ramiz Birazeski", "life_started": True,
+             "passions": [photo, "Gece yürüyüşleri", "Mutfak eşyası modifiyesi"],
+             "axes": dict(VALID["axes"]), "age": 31},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            world = ws.WorldState(Path(tmp) / "world.json")
+            for row in cast:
+                ag = world.get_agent(row["agent_id"], row["name"], "")
+                ag["passions"] = list(row["passions"])
+                ag["passion_sat"] = {p: 55.0 for p in row["passions"]}
+                ag["money"] = 1200
+                ag["axes"] = dict(row["axes"])
+            changed = birth.trim_copied_street_photo(cast, world)
+            self.assertTrue(changed)
+            by_name = {row["name"]: row for row in cast}
+            self.assertIn(photo, by_name["Tralala"]["passions"])
+            self.assertIn(photo, by_name["Ramiz Birazeski"]["passions"])
+            self.assertNotIn(photo, by_name["Şeyhmus"]["passions"])
+            self.assertEqual(by_name["Şeyhmus"]["passions"], ["Mekanik saat tamiri", "Analog ses sistemleri"])
+            self.assertNotIn(photo, by_name["Neo"]["passions"])
+            self.assertNotIn(photo, by_name["Zekai Şahin"]["passions"])
+            self.assertEqual(by_name["Efronya"]["passions"][0], "Vitray cam boyama")
+            for row in cast:
+                ag = world.get_agent(row["agent_id"])
+                self.assertEqual(ag["passions"], row["passions"])
+                self.assertEqual(ag["money"], 1200)
+                self.assertEqual(ag["axes"], VALID["axes"])
+                self.assertEqual(row["age"], {"Şeyhmus": 34, "Tralala": 28, "Neo": 27,
+                                              "Zekai Şahin": 36, "Efronya": 30,
+                                              "Ramiz Birazeski": 31}[row["name"]])
+                self.assertNotIn(photo, ag["passion_sat"] if photo not in row["passions"] else [])
+            self.assertFalse(birth.trim_copied_street_photo(cast, world))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

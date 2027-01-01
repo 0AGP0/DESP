@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <stdint.h>
 
+#include "anim_clips.h"
+
 // Oda agent gövdesi — ActionQueue tüketir; kuyruk boşken serbest idle.
 
 // Görünüm atomları (mobilya adı yok) — fiil/spot bunları seçer.
@@ -40,6 +42,7 @@ struct AgentState {
   HandProp prop;
   bool seated;         // otur/uzan sürüyor (arka arkaya aynı koltuk)
   uint8_t seatSpot;    // SpotId; seated iken geçerli
+  AnimClip clip;       // atom ailesinin onaylı karesi
 };
 
 void agentAnimBegin();
@@ -47,6 +50,8 @@ void agentAnimUpdate();
 const AgentState &agentGet();
 void agentSetFacing(int8_t facing);
 void agentSetHandProp(HandProp prop);
+void agentSetClipAtom(const char *atomId);
+AnimClip agentClipForAtom(const char *atomId);
 void agentMarkSeated(uint8_t spotId);
 void agentClearSeated();
 void agentSetPendingSeat(uint8_t spotId);  // Sit/Lie adımı bayrağı basar

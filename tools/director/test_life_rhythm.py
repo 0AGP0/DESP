@@ -292,24 +292,23 @@ class RhythmWindowTests(unittest.TestCase):
 
 
 class SocialBandTests(unittest.TestCase):
-    def test_low_social_need_raises_initiation_before_depression_cut(self) -> None:
+    def test_low_social_need_is_shown_to_the_character(self) -> None:
         import messaging as ms
+        import social_state as ss
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         w = ws.WorldState(Path(tmp.name) / "w.json")
+        soc = ss.SocialState(Path(tmp.name) / "s.json")
         aid = "soc1"
         ag = w.get_agent(aid, "S", "socialite")
-        char = {"agent_id": aid, "traits": {k: 0.5 for k in pers.TRAIT_KEYS}}
-        eng = ms.SessionEngine("2026-12-16", [char], {}, None, root=Path(tmp.name) / "th", world=w)
-        ag["needs"]["social"] = 80
-        ag["depression"] = 0
-        high = eng._effective_sociability(aid, char)
-        ag["needs"]["social"] = 20
-        low = eng._effective_sociability(aid, char)
-        self.assertGreater(low, high)
+        char = {"agent_id": aid, "name": "S", "traits": {k: 0.5 for k in pers.TRAIT_KEYS}}
+        ag["needs"]["social"] = 10
         ag["depression"] = 90
-        cut = eng._effective_sociability(aid, char)
-        self.assertLess(cut, low)
+        ag["depression_stage"] = "severe"
+        prompt = ms.build_prompt("2026-12-16", 700, char, [], [], {"blocks": []}, soc,
+                                 world_state=w.agent_prompt_state(aid, day="2026-12-16"))
+        self.assertIn("çok yalnız", prompt)
+        self.assertIn("ağır çökkünlük", prompt)
 
     def test_hydrate_agendas_k10_schedules_base_sessions(self) -> None:
         """Bugün plan yokken son onaylı ajanda DM kuyruğuna bağlanır."""

@@ -8,7 +8,7 @@
 <link rel="icon" href="/web/icon.svg" type="image/svg+xml">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Syne:wght@700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/web/auth.css?v=20261226b">
-<link rel="stylesheet" href="/web/admin.css?v=20261226a">
+<link rel="stylesheet" href="/web/admin.css?v=20270101b">
 </head>
 <body class="admin-body">
   <section id="admin-gate" class="auth-shell">
@@ -73,6 +73,16 @@
           <div class="adm-card-value" id="val-devices">—</div>
           <div class="adm-card-sub" id="sub-devices">—</div>
         </article>
+      </section>
+
+      <section class="adm-card invite-panel" aria-label="Davetler">
+        <strong>Davetler</strong>
+        <div class="adm-card-sub">Her bağlantı tek kişilik. Davet edilen kişi cihaz olmadan isim ve şifre seçerek başlayabilir.</div>
+        <form id="invite-form" class="invite-row">
+          <input name="label" aria-label="Davet etiketi" placeholder="Kimin için? (isteğe bağlı)" maxlength="64">
+          <button class="adm-btn adm-btn-primary">+ Davet bağlantısı oluştur</button>
+        </form>
+        <div id="invites" aria-live="polite"></div>
       </section>
 
       <section class="adm-toolbar" aria-label="Filtre ve arama">
@@ -154,6 +164,7 @@
 
   <div id="adm-toast" class="adm-toast" role="status" aria-live="polite" hidden></div>
 
-<script src="/web/admin.js?v=20261229a"></script>
+<script src="/web/api-map.js?v=20270101d"></script>
+<script src="/web/admin.js?v=20270101d"></script>
 </body>
 </html>

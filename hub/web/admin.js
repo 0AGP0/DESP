@@ -103,6 +103,9 @@
   function formatNowDoing(nd) {
     if (!nd) return "—";
     if (typeof nd === "string") return nd;
+    if (window.DESP_API && typeof window.DESP_API.intentTr === "function") {
+      return window.DESP_API.intentTr(nd.intent, nd.atoms, nd.place);
+    }
     const key = String(nd.intent || "").toLowerCase();
     return INTENT_TR[key] || (nd.intent ? String(nd.intent) : "Boşta");
   }
@@ -320,9 +323,62 @@
     });
   }
 
+  const inviteList = document.getElementById("invites");
+  const inviteForm = document.getElementById("invite-form");
+
+  function renderInvites(items) {
+    const html = items.map((item, index) => {
+      const pending = item.status === "pending";
+      const used = item.status === "used";
+      const title = item.label || "Davet " + (items.length - index);
+      const status = pending ? "Bekliyor" : used ? "Kullanıldı · " + item.name : "İptal edildi";
+      return '<div class="invite-row"><div><strong>' + esc(title) + '</strong>' +
+        '<div class="adm-card-sub">' + esc(status) + '</div></div>' +
+        (pending ? '<button class="adm-btn adm-btn-sm" data-invite-copy="' + esc(item.id) + '">Kopyala</button>' +
+          '<button class="adm-btn adm-btn-sm adm-btn-danger" data-invite-cancel="' + esc(item.id) + '">İptal et</button>'
+          : used ? '<button class="adm-btn adm-btn-sm" data-inspect="' + esc(item.agent_id) +
+            '">Karakteri görüntüle</button>' : "") + '</div>';
+    }).join("");
+    if (inviteList.innerHTML !== html) inviteList.innerHTML = html;
+  }
+
+  async function changeInvite(payload, button) {
+    button.disabled = true;
+    try {
+      await api("/api/admin/invites", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+      });
+      if (payload.action === "create") inviteForm.reset();
+      showToast(payload.action === "create" ? "Davet hazır. Bağlantıyı listeden kopyalayabilirsin." : "Davet iptal edildi.");
+      await refreshOverview(true);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  inviteForm.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    changeInvite({ action: "create", label: inviteForm.elements.label.value.trim() }, inviteForm.querySelector("button"));
+  });
+  inviteList.addEventListener("click", function (ev) {
+    const { inviteCopy, inviteCancel } = ev.target.dataset;
+    if (inviteCopy) {
+      const item = state.overview.invites.find(i => i.id === inviteCopy);
+      if (!item || !item.token) return;
+      const host = state.overview.public_host || location.host;
+      const base = /^https?:/.test(host) ? host : "https://" + host;
+      copyText(new URL("/#invite=" + encodeURIComponent(item.token), base).href, "Davet bağlantısı kopyalandı.");
+    } else if (inviteCancel && window.confirm("Bu davet bağlantısı geçersiz olacak. İptal edilsin mi?")) {
+      changeInvite({ action: "cancel", id: inviteCancel }, ev.target);
+    }
+  });
+
   function renderSummary() {
     const ov = state.overview;
     if (!ov) return;
+    renderInvites(ov.invites || []);
     const h = ov.health || {};
     const b = ov.budget || {};
     const sum = ov.summary || {};
@@ -365,6 +421,11 @@
       offlineDev > 0
         ? offlineDev + " cihaz çevrimdışı"
         : (boundDev > 0 ? "Bağlı tüm cihazlar çevrimiçi" : "Henüz bağlı cihaz yok");
+    if (ov.firmware && boundDev) {
+      const version = ov.firmware.fw;
+      const confirmed = ov.slots.filter(s => s.device_id && s.device_fw === version).length;
+      el.subDevices.textContent += " · " + version + " bildiren " + confirmed + "/" + boundDev;
+    }
 
     document.getElementById("cnt-all").textContent = String((ov.slots || []).length);
     document.getElementById("cnt-living").textContent = String(aliveCount);

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """M8/M9/L7 ilişki ve hafıza deposu (§10.3, §10.6, §11.4, §13.10).
 
+Canlı yol: her taraf ilişkiyi kendi gözünden yazar (`sides`, `set_side`).
+Aşağıdaki sabit puan kuralları yalnız çevrimdışı uzun simülasyonda kalır.
+
 Kapsam:
 - Çift bazlı bond [-100, 100] (başlangıç 0), aşama: cold…close + sırdaş (≥90)
 - Host taban bond kuralı (karşılıklı yanıt +1, günde en fazla +3; 3 gün cevapsız -1)
@@ -46,6 +49,8 @@ CONFLICT_HURT_COUNT = 2
 CONFLICT_RESOLVE_DAYS = 7
 CONFLICT_BOND_CAP = 70  # onarılmaz çatışma sonrası tavan
 BIRTHDAY_BOND_DELTA = 1
+MAX_SIDE_LABEL = 40
+MAX_SIDE_MEMORY = 600
 
 _WORD_RE = re.compile(r"[a-zçğıöşü0-9]+", re.IGNORECASE)
 _TR_LOWER = str.maketrans("IİÇĞÖŞÜ", "ıiçğöşü")
@@ -186,7 +191,96 @@ class SocialState:
         return p
 
     def bond_of(self, a: str, b: str) -> int:
-        return int(self.get_pair(a, b)["bond"])
+        """a'nın b'ye yakınlığı. Taraflı kayıt yoksa eski ortak puan."""
+        p = self.get_pair(a, b)
+        side = (p.get("sides") or {}).get(a)
+        if isinstance(side, dict) and side.get("bond") is not None:
+            return int(side["bond"])
+        return int(p["bond"])
+
+    # ---- Taraflı ilişki: her karakter kendi gözünden yazar ----
+
+    def has_sides(self, a: str, b: str) -> bool:
+        p = self.data["pairs"].get(pair_key(a, b)) or {}
+        return bool(p.get("sides"))
+
+    def side_of(self, owner: str, peer: str) -> dict:
+        """owner'ın peer hakkındaki görüşü (kopya). Kayıt yoksa eski ortak alanlardan okunur."""
+        p = self.get_pair(owner, peer)
+        side = (p.get("sides") or {}).get(owner)
+        if isinstance(side, dict):
+            return {
+                "bond": int(side.get("bond") or 0),
+                "label": str(side.get("label") or ""),
+                "tension": bool(side.get("tension")),
+                "memory": str(side.get("memory") or ""),
+                "impression": str(side.get("impression") or ""),
+                "topics": list(side.get("topics") or []),
+                "day": side.get("day"),
+            }
+        conf = p.get("conflict")
+        return {
+            "bond": int(p.get("bond") or 0),
+            "label": str(p.get("relationship_title") or ""),
+            "tension": bool(isinstance(conf, dict) and not conf.get("resolved_day")),
+            "memory": "",
+            "topics": self.open_loop_topics(owner, peer),
+            "day": None,
+        }
+
+    def set_side(self, owner: str, peer: str, day: str, *, bond: int | None = None,
+                 label: str | None = None, tension: bool | None = None,
+                 memory: str | None = None, topics: list[str] | None = None,
+                 feeling: str | None = None, impression: str | None = None) -> dict:
+        """Karakterin kendi yazdığı ilişkiyi saklar. Verilmeyen alan aynı kalır."""
+        p = self.get_pair(owner, peer)
+        if not p.get("sides"):
+            p["sides"] = {owner: self.side_of(owner, peer), peer: self.side_of(owner, peer)}
+            p["bond_cap"] = None
+            p["conflict"] = None
+            p["title_pending"] = False
+        side = p["sides"].setdefault(owner, {"bond": 0, "label": "", "tension": False, "memory": "", "topics": []})
+        if side.get("day") != day or "day_start" not in side:
+            side["day_start"] = int(side.get("bond") or 0)
+        if bond is not None:
+            side["bond"] = clamp_bond(bond)
+        if label:
+            side["label"] = label.strip()[:MAX_SIDE_LABEL]
+        if tension is not None:
+            side["tension"] = bool(tension)
+        if impression is not None:
+            side["impression"] = impression.strip()[:180]
+        if memory:
+            side["memory"] = memory.strip()[:MAX_SIDE_MEMORY]
+        if topics is not None:
+            side["topics"] = [str(t).strip()[:80] for t in topics if str(t).strip()][:MAX_OPEN_LOOPS]
+        side["day"] = day
+        if feeling:
+            self.set_bond_note(owner, peer, feeling, day=day, stage=bond_stage(int(side.get("bond") or 0)))
+        vals = [int(s.get("bond") or 0) for s in p["sides"].values()]
+        p["bond"] = clamp_bond(round(sum(vals) / len(vals)))
+        return dict(side)
+
+    def bond_at_day_start(self, owner: str, peer: str, day: str) -> int:
+        side = (self.get_pair(owner, peer).get("sides") or {}).get(owner) or {}
+        if side.get("day") == day and side.get("day_start") is not None:
+            return int(side["day_start"])
+        return self.bond_of(owner, peer)
+
+    def relation_view(self, owner: str, peer: str) -> dict:
+        """API için owner gözünden ilişki."""
+        p = self.get_pair(owner, peer)
+        side = self.side_of(owner, peer)
+        return {
+            "bond": side["bond"],
+            "peer_bond": self.bond_of(peer, owner),
+            "stage": bond_stage(side["bond"]),
+            "note": self.get_bond_note(owner, peer, include_meta=False),
+            "open_loops": side["topics"],
+            "relationship_title": side["label"] or None,
+            "last_contact_day": p.get("last_contact_day"),
+            "conflict": side["tension"],
+        }
 
     def stage_of(self, a: str, b: str) -> str:
         return bond_stage(self.bond_of(a, b))
@@ -254,7 +348,7 @@ class SocialState:
         t_date = date.fromisoformat(today)
         changes = []
         for k, p in self.data["pairs"].items():
-            if p.get("last_decay_day") == today:
+            if p.get("last_decay_day") == today or p.get("sides"):
                 continue
             p["last_decay_day"] = today
             old = int(p["bond"])
@@ -499,6 +593,9 @@ class SocialState:
         if not cleaned:
             return
         ag = self.get_agent(agent_id)
+        if getattr(self, "hold_day", None) == day and kind != "world_news":
+            self._hold(ag, {"day": day, "wall": kind, "text": cleaned})
+            return
         posts = ag.setdefault("wall_posts", [])
         # Idempotency: aynı gün aynı metin bir kez (restart / tekrar start_day).
         if any(p.get("day") == day and p.get("text") == cleaned for p in posts):
@@ -518,6 +615,31 @@ class SocialState:
         ag = self.get_agent(agent_id, fallback_digest)
         return ag.get("digest") or fallback_digest[:MAX_DIGEST_CHARS]
 
+    @staticmethod
+    def _hold(ag: dict, row: dict) -> None:
+        held = ag.setdefault("held_events", [])
+        if row not in held:
+            held.append(row)
+
+    def has_held_events(self, agent_id: str) -> bool:
+        return bool(self.get_agent(agent_id).get("held_events"))
+
+    def release_held_events(self, agent_id: str, day: str, minute: int) -> int:
+        """Gün dönümünde bekletilen olayları karakterin uyandığı dakikaya yazar."""
+        held = self.get_agent(agent_id).pop("held_events", None) or []
+        prev, self.hold_day = getattr(self, "hold_day", None), None
+        try:
+            for r in held:
+                if r.get("wall"):
+                    self.add_wall_post(agent_id, day, r["wall"], r.get("text") or "")
+                else:
+                    self.add_episode(agent_id, day, minute, r["kind"], r.get("text") or "",
+                                     room=r.get("room"), channel=r.get("channel"),
+                                     ref=r.get("ref"), lines=r.get("lines"))
+        finally:
+            self.hold_day = prev
+        return len(held)
+
     def add_episode(
         self,
         agent_id: str,
@@ -532,6 +654,7 @@ class SocialState:
         lines: list[str] | None = None,
         block_id: str | None = None,
         parent_block_id: str | None = None,
+        whole_lines: bool = False,
     ) -> None:
         """Episode. `ref`: host olayları için kısa yapısal kod (metin yerine; etiket UI sözlüğünde)."""
         ag = self.get_agent(agent_id)
@@ -540,6 +663,14 @@ class SocialState:
         eps = ag.setdefault("episodes", [])
         ref_s = str(ref)[:64] if ref else None
         text_s = (text or "").strip()[:240]
+        if getattr(self, "hold_day", None) == day and kind != "surf" and ref_s != "crisis_end_life":
+            self._hold(ag, {"day": day, "kind": kind, "text": text_s, "ref": ref_s,
+                            "room": room, "channel": channel, "lines": lines})
+            return
+
+        def _clean(rows: list[str]) -> list[str]:
+            kept = [str(l).strip() for l in rows if str(l or "").strip()]
+            return kept if whole_lines else [l[:180] for l in kept][:8]
         if ref_s:
             for i, old in enumerate(eps):
                 if (
@@ -558,7 +689,7 @@ class SocialState:
                     if channel:
                         ep["channel"] = str(channel)[:24]
                     if lines is not None:
-                        clean = [str(l).strip()[:180] for l in lines if str(l or "").strip()][:8]
+                        clean = _clean(lines)
                         if clean:
                             ep["lines"] = clean
                         else:
@@ -582,7 +713,7 @@ class SocialState:
         if channel:
             ep["channel"] = str(channel)[:24]
         if lines:
-            clean = [str(l).strip()[:180] for l in lines if str(l or "").strip()][:8]
+            clean = _clean(lines)
             if clean:
                 ep["lines"] = clean
         if block_id:
@@ -613,6 +744,7 @@ class SocialState:
             for e in (ag.get("episodes") or [])
             if e.get("day") == day and e.get("ref")
         }
+        seen |= {e.get("ref") for e in (ag.get("held_events") or []) if e.get("day") == day and e.get("ref")}
         n = 0
         for ev in rich_events or []:
             if not isinstance(ev, dict):

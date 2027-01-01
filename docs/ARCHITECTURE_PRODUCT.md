@@ -409,7 +409,7 @@ S1–L8 hub yazılımı + §10.8 web (F0–F10) tamam; sahiplenme omurgası (P0:
 
 | Alan | Karar |
 |------|-------|
-| Para ve kira | Başlangıç **12.000 birim**; haftalık kira **5.000 birim** (7 günde bir); ödenmezse `rent_overdue_days` artar ve günlük **+500 birim borç** birikir (T5). Gelir geldiğinde borç öncelikle düşülür. |
+| Para ve kira | Başlangıç **12.000 birim**; haftalık sabit kira **2.000 birim** (7 günde bir); ödenmezse `rent_overdue_days` artar ve günlük **+500 birim borç** birikir (T5). Gelir geldiğinde borç öncelikle düşülür. |
 | Gelir | Ajandadaki çalışma saatine göre **400–700 birim/saat** × (`work_drive`, fiziksel sağlık, depresyon verimi). |
 | Günlük gider | Öğün gideri (normal 220 / ucuz 90 birim); hastalıkta ilaç (450 birim); orta/ağır depresyonda danışmanlık (800 birim). |
 | Birikim hedefi | Bütçeyi aşan kurgusal AI sipariş arzusu (≤25.000) reddedilmek yerine `savings_goal` olur; düzenli karakter kira rezervini koruyup biriktirir, nakit yetince otomatik sipariş verir. |

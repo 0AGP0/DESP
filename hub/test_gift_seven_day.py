@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import gift_seven_day as prova  # noqa: E402
 import run_director as rd  # noqa: E402
-from birth_fixture import VALID_BIRTH  # noqa: E402
+from birth_fixture import VALID_BIRTH, birth_for_agent  # noqa: E402
 from test_gift_budget import CountClient  # noqa: E402
 
 
@@ -26,7 +26,11 @@ class ProvaClient(CountClient):
             if self.budget is not None:
                 self.budget.consume_or_raise(category)
             self.calls += 1
-            return json.dumps(VALID_BIRTH, ensure_ascii=False)
+            try:
+                payload = json.loads(user)
+            except (TypeError, ValueError):
+                payload = {}
+            return json.dumps(birth_for_agent(payload.get("agent_id")), ensure_ascii=False)
         return super().complete(system, user, category)
 
 

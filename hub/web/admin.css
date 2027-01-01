@@ -711,3 +711,10 @@ body.admin-body {
 @media (max-width: 480px) {
   .adm-cards { grid-template-columns: 1fr; }
 }
+
+.invite-panel { margin: 16px 0; }
+.invite-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; }
+.invite-row > :first-child { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.invite-row input { background: transparent; border: 1px solid var(--adm-line); border-radius: 8px; color: inherit; font: inherit; padding: 10px; }
+#invites { max-height: 310px; overflow: auto; }
+#invites .invite-row { border-top: 1px solid var(--adm-line); }

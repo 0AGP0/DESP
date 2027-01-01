@@ -33,9 +33,13 @@ Tek env: `esp32c3`. Upload/monitor **yalnız** Espressif USB-JTAG by-id (CH340/`
 `/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_48:F6:EE:13:D3:18-if00`
 
 ```bash
-pio run -e esp32c3
-pio run -e esp32c3 -t upload   # OLED lehim sonrası
+desp-yukle             # derle, takılı ESP32-C3'e yükle, test et (scripts/desp_yukle.py)
+desp-yukle --sifirla   # kayıtlı Wi-Fi ve eşleşmeyi silip yükle
+desp-yukle --test      # yalnız test
+desp-yukle --izle      # canlı kayıt
 ```
+
+`desp-yukle` takılı herhangi bir Espressif USB JTAG kartını bulur. Komut `~/.local/bin/desp-yukle` bağlantısıdır.
 
 ## Gizli dosyalar
 

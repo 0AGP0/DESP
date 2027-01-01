@@ -94,10 +94,11 @@
   </div>
 <script>
 (function () {
+  const invite = new URLSearchParams(location.hash.slice(1)).get("invite");
   const qs = new URLSearchParams(location.search);
   try {
     const mine = localStorage.getItem("desp_viewer_token");
-    if (mine && !qs.get("relogin") && !qs.get("setup")) {
+    if (!invite && mine && !qs.get("relogin") && !qs.get("setup")) {
       location.replace("/web/app.html?view=" + encodeURIComponent(mine));
       return;
     }
@@ -138,7 +139,7 @@
       hint.textContent = "Kod 4 rakamdan oluşur ve yalnızca senin cihazına özeldir.";
       codeInput.focus();
     } else {
-      hint.textContent = "Kurulum bitince cihazın birkaç saniye içinde yaşamaya başlar.";
+      hint.textContent = invite ? "Daha sonra Desp adın ve şifrenle giriş yapabilirsin." : "Kurulum bitince cihazın birkaç saniye içinde yaşamaya başlar.";
       nameInput.focus();
     }
   }
@@ -266,10 +267,10 @@
     setupGo.disabled = true;
     setupErr.textContent = "";
     try {
-      const res = await fetch("/api/setup/" + encodeURIComponent(verifiedCode), {
+      const res = await fetch(invite ? "/api/invite" : "/api/setup/" + encodeURIComponent(verifiedCode), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name, pin: pin }),
+        body: JSON.stringify({ name: name, pin: pin, token: invite || undefined }),
       });
       const body = await res.json().catch(function () { return {}; });
       if (!res.ok) {
@@ -291,7 +292,31 @@
   });
 
   const preCode = (qs.get("code") || "").replace(/[^0-9]/g, "").slice(0, 4);
-  if (qs.get("setup") || preCode) {
+  if (invite) {
+    viewName.querySelector(".auth-step-head").remove();
+    showView("name");
+    setupGo.disabled = true;
+    fetch("/api/invite", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: invite, check: true })
+    }).then(async function (res) {
+      const body = await res.json();
+      if (res.ok && body.status === "ready") {
+        setupGo.disabled = false;
+        return;
+      }
+      fSetup.remove();
+      document.getElementById("setup-name-title").textContent = "Davet açılamadı";
+      viewName.querySelector(".auth-intro p").textContent = body.message || "Biraz sonra tekrar dene.";
+    }).catch(function () {
+      setupErr.textContent = "Bağlantı kurulamadı. Sayfayı yenileyip tekrar dene.";
+    });
+    const login = document.createElement("a");
+    login.className = "auth-back";
+    login.href = "/?relogin=1";
+    login.textContent = "Mevcut karakterimle giriş yap";
+    viewName.appendChild(login);
+  } else if (qs.get("setup") || preCode) {
     codeInput.value = preCode;
     showView("code");
   } else {

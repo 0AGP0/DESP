@@ -23,7 +23,7 @@ import ownership as own  # noqa: E402
 import run_director as rd  # noqa: E402
 import sleep_model as slm  # noqa: E402
 import world_sim as ws  # noqa: E402
-from birth_fixture import VALID_BIRTH  # noqa: E402
+from birth_fixture import VALID_BIRTH, birth_for_agent  # noqa: E402
 
 
 class JustifiedClient:
@@ -49,7 +49,11 @@ class JustifiedClient:
             self.budget.consume_or_raise(category or "general")
         self.calls += 1
         if category == "birth":
-            return json.dumps(VALID_BIRTH, ensure_ascii=False)
+            try:
+                payload = json.loads(user)
+            except (TypeError, ValueError):
+                payload = {}
+            return json.dumps(birth_for_agent(payload.get("agent_id")), ensure_ascii=False)
         if system == calm.NEWS_SYSTEM:
             return json.dumps({
                 "headline": "Mahallede sakin gün",
@@ -96,7 +100,7 @@ class JustifiedClient:
         clock = str(payload.get("saat") or "")
         asleep = bool(payload.get("uykuda"))
         body = payload.get("beden") or {}
-        hunger = int(body.get("açlık") or 0)
+        hunger = int(body.get("tokluk") or 0)
         energy = int(body.get("enerji") or 0)
         name = str(((payload.get("kim") or {}).get("ad") or "")).strip()
         hobby = self.atom_by_name.get(name, "kitap")

@@ -326,22 +326,27 @@ def try_comment_batch(
             if aid in commented:
                 continue
             bond = social.bond_of(aid, author) if author else 0
-            traits = pers.normalize_traits(c.get("traits"))
-            sociability = float(pers.life_axes(traits).get("sociability", 0.5))
-            if bond < -5 and sociability < 0.55:
-                continue
-            pairs.append(
-                {
-                    "post_id": post["id"],
-                    "author_id": aid,
-                    "author_name": c.get("name", ""),
-                    "personality": pers.llm_personality_of(c),
-                    "bond": bond,
-                    "caption": (post.get("caption") or "")[:120],
-                    "post_author": author,
+            row = {
+                "post_id": post["id"],
+                "author_id": aid,
+                "author_name": c.get("name", ""),
+                "personality": pers.llm_personality_of(c),
+                "bond": bond,
+                "caption": (post.get("caption") or "")[:120],
+                "post_author": author,
+            }
+            if author:
+                side = social.side_of(aid, author)
+                rel = {
+                    "label": side["label"],
+                    "feeling": social.get_bond_note(aid, author, include_meta=False)[:200],
+                    "tension": side["tension"],
                 }
-            )
-    pairs.sort(key=lambda x: (-x["bond"], -hash(x["author_id"]) % 7))
+                rel = {k: v for k, v in rel.items() if v}
+                if rel:
+                    row["relation"] = rel
+            pairs.append(row)
+    pairs.sort(key=lambda x: (-abs(x["bond"]), -hash(x["author_id"]) % 7))
     pairs = pairs[:8]
     if not pairs:
         return []

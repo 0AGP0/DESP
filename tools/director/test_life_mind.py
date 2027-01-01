@@ -58,7 +58,99 @@ def _brief(**kw) -> dict:
     return base
 
 
+RICH_CHAR = {
+    "agent_id": "desp-cast-01",
+    "name": "Haldun Fikret",
+    "traits": {"chronotype": 0.22, "orderliness": 0.61, "gregariousness": 0.28},
+    "portrait": "Mahallede erken kalkar, işini evden yürütür.",
+    "values_text": ["ölçülülüğü önemseyen"],
+    "passions": ["muzik", "spor"],
+}
+
+
+def _rich_world(**kw) -> dict:
+    world = {
+        "now_clock": "06:10",
+        "body_now": {"hunger": 57, "energy": 91, "hygiene": 95, "bladder": 69, "fun": 93, "social": 89},
+        "illness": 0,
+        "health": 64,
+        "sleep_debt_min": -120,
+        "money": 4554,
+        "debt": 0,
+        "food_stock": [{"item": "zeytin", "portions": 2}],
+        "age": 22,
+        "life_stage": "genç_yetişkin",
+        "retired": False,
+        "mood": 60,
+        "career": {
+            "status": "employed",
+            "title": "Bellek Ayıklama Uzmanı",
+            "employer": "Mnemosyne Veri Arıtma",
+            "shift": "gündüz",
+            "skill_name": "Veri Arıtma",
+            "description": "Eski disklerdeki silinmiş anıları ayıklar.",
+        },
+        "life_goal": {
+            "status": "active",
+            "title": "Zihinsel Sükunet ve Denge",
+            "why": "Stresin zihnimi yormasını engellemek istiyorum.",
+        },
+        "pet": {"name": "Mırnav", "species": "balık", "stage": "yetişkin"},
+        "passions": ["muzik", "spor"],
+        "last_sleep": {"asleep": 480, "bedtime_min": 1318, "day": "2026-12-29"},
+        "last_bedtime_clock": "21:58",
+        "sleep_last3": {"nights": 3, "avg_asleep_min": 450, "short_nights": 0},
+        "guidance": {
+            "wake_pref_min": 453,
+            "sleep_pref_min": 1318,
+            "wake_clock": "07:33",
+            "sleep_clock": "21:58",
+        },
+        "memory_retrieval": {
+            "bond_notes": [{"peer": "Refik Taner", "note": "puzzle ve Mırnav konuşuyorlar"}],
+            "life_goal": "Zihinsel Sükunet ve Denge (85%)",
+        },
+        "world": {"calendar": {"season": "kış", "weekend": False}},
+        "rent_due_in_days": 3,
+        "rent_amount": 5007,
+    }
+    world.update(kw)
+    return world
+
+
 class BriefTests(unittest.TestCase):
+    def test_brief_knows_the_whole_character_before_planning(self) -> None:
+        world = _rich_world()
+        brief = lm.make_brief(
+            RICH_CHAR, "2026-12-30", 370, world, "Dün Mırnav ile ilgilendi, Refik'e yazdı.",
+            asleep=False,
+        )
+        text = lm.brief_text(RICH_CHAR, "2026-12-30", brief, CATALOG)
+        for needle in (
+            "Haldun Fikret",
+            "Mahallede erken kalkar",
+            "muzik",
+            "spor",
+            "ölçülülüğü önemseyen",
+            "22",
+            "genç_yetişkin",
+            "Bellek Ayıklama Uzmanı",
+            "gündüz",
+            "Veri Arıtma",
+            "Zihinsel Sükunet ve Denge",
+            "Mırnav",
+            "balık",
+            "07:33",
+            "21:58",
+            "Refik Taner",
+            "kış",
+            "Dün Mırnav ile ilgilendi",
+        ):
+            self.assertIn(needle, text, needle)
+        self.assertNotIn("0.22", text)
+        self.assertNotIn("anti_repeat", text.lower())
+        self.assertIn("kim olduğunu", lm.SYSTEM_PROMPT.lower())
+
     def test_brief_is_short_and_has_body_not_full_world_dump(self) -> None:
         text = lm.brief_text(CHAR, "2026-12-29", _brief(), CATALOG)
         low = text.lower()
@@ -66,7 +158,7 @@ class BriefTests(unittest.TestCase):
         self.assertIn("enerji", low)
         self.assertIn("100", text)
         self.assertNotIn("anti_repeat", low)
-        self.assertLess(len(text), 3500)
+        self.assertLessEqual(len(text), lm.MAX_BRIEF_CHARS)
         self.assertIn("latin", lm.SYSTEM_PROMPT)
         self.assertIn("katalogdaki", lm.SYSTEM_PROMPT)
         self.assertNotIn("kitap/Sofa", text)
@@ -75,6 +167,9 @@ class BriefTests(unittest.TestCase):
         self.assertIn("slash", lm.SYSTEM_PROMPT.lower())
         self.assertIn('intent="sleep"', lm.SYSTEM_PROMPT)
         self.assertIn("uyu", lm.SYSTEM_PROMPT)
+        self.assertIn('"why"', lm.SYSTEM_PROMPT)
+        self.assertIn("neden", lm.SYSTEM_PROMPT.lower())
+        self.assertIn('"why"', lm.OPEN_SYSTEM_PROMPT)
 
 
 class DecideTests(unittest.TestCase):
@@ -107,6 +202,20 @@ class DecideTests(unittest.TestCase):
         wire, meta = lm.decide(CHAR, "2026-12-29", 175, _brief(), CATALOG, client)
         self.assertEqual(meta["source"], "llm")
         self.assertEqual(wire["blocks"][0]["intent"], "sleep")
+        self.assertEqual(wire["why"], "Hâlâ uykum var, biraz daha yatacağım.")
+
+    def test_decision_keeps_the_written_reason(self) -> None:
+        reply = json.dumps({
+            "intention": "Biraz daha uyuyacağım.",
+            "why": "Sağlığım düşük, dinlenmeden kalkmak istemiyorum.",
+            "blocks": [
+                {"start_min": 175, "dur_min": 90, "intent": "sleep", "ai": "none",
+                 "atoms": ["uyu"], "note": "Biraz daha yatacağım."},
+            ],
+        }, ensure_ascii=False)
+        wire, meta = lm.decide(CHAR, "2026-12-29", 175, _brief(), CATALOG, FakeClient([reply]))
+        self.assertEqual(meta["source"], "llm")
+        self.assertEqual(wire["why"], "Sağlığım düşük, dinlenmeden kalkmak istemiyorum.")
 
     def test_turkish_uyu_sleep_block_is_playable_without_clipping(self) -> None:
         reply = json.dumps({
@@ -291,6 +400,34 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(int(blocks[0]["start_min"]) + int(blocks[0]["dur_min"]), 265)
         self.assertEqual(blocks[1]["intent"], "uyanma")
         self.assertEqual(int(blocks[1]["start_min"]), 265)
+
+    def test_sleep_join_keeps_each_reason(self) -> None:
+        day = {
+            "day": "2026-12-31",
+            "agent_id": "desp-cast-02",
+            "life": True,
+            "blocks": [
+                {"start_min": 0, "dur_min": 600, "intent": "sleep", "ai": "none",
+                 "atoms": ["uyu"], "note": "Gece yarısı, uyuyorum."},
+            ],
+            "reasons": [{"min": 9, "text": "Gece vardiyası öncesi dinleniyorum."}],
+        }
+        stretch = {
+            "day": "2026-12-31",
+            "agent_id": "desp-cast-02",
+            "why": "Sağlığım düşük, biraz daha yatacağım.",
+            "blocks": [
+                {"start_min": 600, "dur_min": 80, "intent": "sleep", "ai": "none",
+                 "atoms": ["uyu"], "note": "Biraz daha uyuyacağım."},
+            ],
+        }
+        merged = lm.merge_day(day, stretch, minute=600)
+        self.assertEqual(len(merged["blocks"]), 1)
+        self.assertEqual(merged["blocks"][0]["note"], "Sağlığım düşük, biraz daha yatacağım.")
+        self.assertEqual(
+            [r["text"] for r in merged["reasons"]],
+            ["Gece vardiyası öncesi dinleniyorum.", "Sağlığım düşük, biraz daha yatacağım."],
+        )
 
 
 if __name__ == "__main__":
